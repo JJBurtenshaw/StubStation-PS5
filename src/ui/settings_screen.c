@@ -333,7 +333,7 @@ static const Row ACHIEVEMENTS[] = {
 };
 
 static const Row LIBRARY[] = {
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     {"Shelf", "Theme", "The look of " SwanStationPS5_TITLE ": colours, fonts and the shelf's background. Your own themes come after the built-in ones: .ini files in the themes folder of " SwanStationPS5_DATA_ROOT " or at the top of an NFS share (example.ini.txt there shows how).", K_CHOICE, APPLY_NOW, SP_THEME,
      true, INT_FIELD(theme), (const char *const *)THEME_LABELS, THEME_COUNT, 0},
 #else
@@ -412,8 +412,6 @@ static const Row SYSTEM[] = {
      APPLY_NOW, SP_NONE, true, BOOL_FIELD(disc_ask), OFF_ON, 2, 0},
     {NULL, "Install to external memory", "A disc is installed on the extended storage when it has at least 1 GB free, in its " SwanStationPS5_TITLE "/games folder, instead of /data. Off: it is installed in /data.", K_TOGGLE,
      APPLY_NOW, SP_NONE, true, BOOL_FIELD(install_to_ext), OFF_ON, 2, 0},
-    {NULL, "Restart after a game", "Closing a game starts " SwanStationPS5_TITLE " again, which gives back all the memory the game used.", K_TOGGLE,
-     APPLY_NOW, SP_NONE, true, BOOL_FIELD(restart_after_game), OFF_ON, 2, 0},
     {NULL, "Games folders", "Folders of your own to look for games in, by their full path: on the console (/data/roms) or on one drive (/mnt/usb0/roms). The list, to add one, change one or take one off. The folders in them are looked in too.",
      K_ACTION, APPLY_NOW, SP_GAMEFOLDERS, true, NO_FIELD, NULL, 0, 0},
     {NULL, "NFS shares", "Games on NFS servers of your network: the list of their nfs:// addresses, to add one, change one or take one off. Example: nfs://192.168.1.85/" STATION_USB_FOLDER ". The shelf lists them like a drive's; only " SwanStationPS5_TITLE " sees them. The server has to export the folder to the console. Rescan library connects the ones that did not.",
@@ -1255,7 +1253,7 @@ static void refresh_bios_rows(void)
         }
 }
 
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
 /* Settings > Library > Theme: the built-in themes and the custom ones, read again as Settings opens */
 static void refresh_theme_rows(void)
 {
@@ -1300,7 +1298,7 @@ void settings_opened(void)
         video_out_at_start = app.global.video_out;
     sync_framegen_rows();
     refresh_bios_rows();
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     refresh_theme_rows();
 #endif
     S.cursor = -1;
@@ -2645,7 +2643,7 @@ static void draw_help(const Row *r)
     if (r->offset == (int)offsetof(Settings, theme) && y + 80 < top + 630)
     {
         /* the theme chosen: what it looks like */
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         const int t = app.global.theme;
         text_draw_fit(x + 32, y, 24, FONT_BOLD, TH_TEXT, ALIGN_LEFT, w - 64, tr(theme_label(t)));
         y += 38;
@@ -3127,7 +3125,7 @@ static void activate(const Row *r)
         S.nfs_cursor = 0;
         S.nfs_y = 0;
         return;
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
     case SP_EXPORT_ART:
     {
         char zip[SwanStationPS5_PATH_MAX], note[SwanStationPS5_PATH_MAX + 64];
@@ -3141,7 +3139,7 @@ static void activate(const Row *r)
     }
 #endif
     case SP_COVERS_ALL:
-#if defined(STATION_SUPERMODEL)
+#if defined(STATION_ARCADE_SHELF)
         app_toast(covers_fetch_all(false) ? "Looking for every game's cover on the console and your shares"
                                           : "Already looking");
         sfx_play(SFX_SELECT);
