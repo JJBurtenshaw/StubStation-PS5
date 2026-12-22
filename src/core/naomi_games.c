@@ -129,6 +129,12 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     const char *name = slash ? slash + 1 : path;
     const char *dot = strrchr(name, '.');
     const size_t n = dot ? (size_t)(dot - name) : strlen(name);
+    /* The games that run on several linked boards, which Flycast's libretro core leaves out (naomi_roms.cpp's
+     * NAOMI_MULTIBOARD): it answers "Unknown game", so they stay off the shelf */
+    static const char *const LINKED_BOARDS[] = {"f355", "f355twin", "f355twinp", "f355twn2", "sgdrvsim"};
+    for (size_t i = 0; i < sizeof(LINKED_BOARDS) / sizeof(LINKED_BOARDS[0]); ++i)
+        if (strlen(LINKED_BOARDS[i]) == n && !strncasecmp(LINKED_BOARDS[i], name, n))
+            return false;
     for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]); ++i)
         if (strlen(GAMES[i].name) == n && !strncasecmp(GAMES[i].name, name, n))
         {

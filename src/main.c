@@ -1180,6 +1180,7 @@ static Game dg;                  /* the disc played from the drive, while it is 
 static Game dp;                  /* a disc put in that is not in the library: its entry on the shelf asks again (see disc_ask_open) */
 static bool dp_active, dp_gone;
 static bool disc_after_game;
+static void restart_for_clean_memory(void);
 static int dp_removed_mark;
 static DiscId dp_id;
 static void dp_drop(void);
@@ -3877,6 +3878,20 @@ void app_start_game(int index, bool resume)
             app_message_box(error); /* it stays until X: it says what to do */
         else
             app_toast(error);
+#if defined(STATION_NAOMI) && defined(__PROSPERO__)
+        /* Flycast's failed load leaves it half set up, and the next game's load closed the app (the F355 sets):
+         * the title starts again, and says why the game didn't start as it comes back ("load-error") */
+        char marker[SwanStationPS5_PATH_MAX];
+        path_join(marker, sizeof(marker), app.paths.root, "load-error");
+        FILE *f = fopen(marker, "w");
+        if (f)
+        {
+            fprintf(f, "%s", error);
+            fclose(f);
+        }
+        restart_for_clean_memory();
+        remove(marker); /* (the restart was refused) */
+#endif
         return;
     }
     app.game = g;
@@ -5722,6 +5737,26 @@ int main(int argc, char **argv)
         disc_after_game = true;
         SwanStationPS5_log("started again after a game: the disc in the drive is shown on the shelf, with no question");
     }
+#if defined(STATION_NAOMI)
+    {
+        /* a game that didn't load (main.c's launch): why, from before the title started again */
+        char marker[SwanStationPS5_PATH_MAX], why[512] = "";
+        path_join(marker, sizeof(marker), app.paths.root, "load-error");
+        FILE *f = fopen(marker, "r");
+        if (f)
+        {
+            size_t n = fread(why, 1, sizeof(why) - 1, f);
+            why[n] = '\0';
+            fclose(f);
+            remove(marker);
+            if (why[0])
+            {
+                SwanStationPS5_log("started again after a game that didn't load: %s", why);
+                app_message_box(why);
+            }
+        }
+    }
+#endif
     SwanStationPS5_log(SwanStationPS5_TITLE " %s starting, data root %s", SwanStationPS5_VERSION, app.paths.root);
     SwanStationPS5_log("screen: %s", plat_screen_info());
 #if defined(__PROSPERO__) && !defined(STATION_EMBEDDED)
