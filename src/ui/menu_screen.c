@@ -75,6 +75,17 @@ enum Item
     MI_COUNT
 };
 
+#if defined(STATION_NAOMI)
+/* F355 Challenge Twin's two boards: the screen board's picture (the game), or the main board's (its test menu) */
+static void multiboard_screen_toggle(void)
+{
+    const int next = host_multiboard_screen() == 2 ? 1 : 2;
+    host_multiboard_screen_set(next);
+    app_toast(next == 2 ? tr("Main board") : tr("Screen board"));
+    sfx_play(SFX_CLICK);
+}
+#endif
+
 /* slot thumbnails, loaded when the menu opens */
 static PlatTexture *thumbs[10];
 static bool thumbs_loaded[10];
@@ -191,6 +202,10 @@ static bool item_shown_now(int i)
 #elif defined(STATION_MENU_REMAP)
     if (i == MI_BUTTONS) /* Settings' button mapping, from the game */
         return app.game != NULL;
+#endif
+#if defined(STATION_NAOMI)
+    if (i == MI_SCREENS) /* F355 Challenge Twin: the screen board's picture, or the main board's */
+        return host_multiboard_screen() > 0;
 #endif
     if (i == MI_COIN || i == MI_TEST || i == MI_BUTTONS || i == MI_SCREENS)
         return false;
@@ -589,6 +604,10 @@ void menu_screen(uint32_t pressed)
         sfx_play(SFX_CLICK);
     }
 #endif
+#if defined(STATION_NAOMI)
+    if (M.cursor == MI_SCREENS && host_multiboard_screen() > 0 && (left || right))
+        multiboard_screen_toggle();
+#endif
     if (M.cursor == MI_TEST_MENU && app_test_menu_offered() && (left || right))
         test_menu_toggle();
     int discs = host_disc_count();
@@ -760,10 +779,14 @@ void menu_screen(uint32_t pressed)
             return;
         case MI_SCREENS:
         {
+#if defined(STATION_NAOMI)
+            multiboard_screen_toggle();
+#else
             const bool both = embedded_screens() != 2;
             embedded_screens_set(both);
             app_toast(both ? tr("Both screens") : tr("Left screen only"));
             sfx_play(SFX_CLICK);
+#endif
             return;
         }
         case MI_COIN:
@@ -916,6 +939,14 @@ void menu_screen(uint32_t pressed)
                 value[0] = '\0';
             }
         }
+#if defined(STATION_NAOMI)
+        else if (i == MI_SCREENS)
+        {
+            str_copy(value, sizeof(value), host_multiboard_screen() == 2 ? tr("Main board") : tr("Screen board"));
+            draw_choice(x + w - 16, y + 12, 42, 22, TH_PILL, TH_TEXT_SOFT, value);
+            value[0] = '\0';
+        }
+#endif
 #if defined(STATION_EMBEDDED)
         else if (i == MI_SCREENS)
         {

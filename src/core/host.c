@@ -771,6 +771,10 @@ static void stereo_game_frame(void)
 }
 #endif
 
+#if defined(STATION_NAOMI) && defined(SwanStationPS5_VULKAN)
+static void mb_run(void); /* a multiboard game's slave board's frame (below host_load) */
+#endif
+
 /* a frame of the game (StereoStation: its 3D kept on first) */
 static void run_core(void)
 {
@@ -778,6 +782,9 @@ static void run_core(void)
     stereo_game_frame();
 #endif
     core->run();
+#if defined(STATION_NAOMI) && defined(SwanStationPS5_VULKAN)
+    mb_run();
+#endif
 }
 
 typedef struct
@@ -2417,8 +2424,15 @@ static bool hw_start(char *error, size_t size)
 
 /* The core asked for new geometry (internal resolution...): a new device
  * and renderer, between frames. */
+#if defined(STATION_NAOMI)
+static void mb_renderer_stop(void);
+static void mb_renderer_start(void);
+#endif
 static void hw_restart(void)
 {
+#if defined(STATION_NAOMI)
+    mb_renderer_stop(); /* (the slave board draws with the device made again here) */
+#endif
     if (hw.context_destroy)
         hw.context_destroy();
     hw_running = false;
@@ -2429,6 +2443,9 @@ static void hw_restart(void)
     else
         SwanStationPS5_log("host: the core's renderer rebuilt for %ux%u", av_info.geometry.max_width,
                   av_info.geometry.max_height);
+#if defined(STATION_NAOMI)
+    mb_renderer_start();
+#endif
 }
 
 static void hw_stop(void)
@@ -3903,6 +3920,239 @@ void host_set_arcade_set(const char *path)
 }
 #endif
 
+#if defined(STATION_NAOMI) && defined(SwanStationPS5_VULKAN)
+/* ---------------------------------------------------------------- Naomi multiboard (F355 Challenge Twin)
+ * A multiboard game runs on linked boards: the master, with the cartridge, runs the game, and a slave board, started
+ * with only its BIOS set (f355bios), gets its program and each frame's work from the master over the link and draws
+ * the picture. Each board is a copy of Flycast: the app links the core twice (tools/build-flycast.sh: the second
+ * copy's API fc2_retro_*), and the boards' link is a block of memory both copies are given
+ * (flycast_multiboard_setup, tools/flycast-ps5.patch). The slave runs after the master in each frame, draws with the
+ * master's Vulkan device, and is heard and played through nothing: the master has the sound and the controls. One
+ * board's picture is shown: the slave's (the game), or the master's (its boot, its errors and its test menu), as the
+ * game menu's Screen picks (host_multiboard_screen_set). The Deluxe's three screens (four boards) aren't offered. */
+void flycast_multiboard_setup(void *(*shared)(size_t size), int board);
+void fc2_flycast_multiboard_setup(void *(*shared)(size_t size), int board);
+void fc2_flycast_vulkan_share(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkDevice device);
+void fc2_retro_set_environment(retro_environment_t);
+void fc2_retro_set_video_refresh(retro_video_refresh_t);
+void fc2_retro_set_audio_sample(retro_audio_sample_t);
+void fc2_retro_set_audio_sample_batch(retro_audio_sample_batch_t);
+void fc2_retro_set_input_poll(retro_input_poll_t);
+void fc2_retro_set_input_state(retro_input_state_t);
+void fc2_retro_init(void);
+void fc2_retro_deinit(void);
+bool fc2_retro_load_game(const struct retro_game_info *);
+void fc2_retro_unload_game(void);
+void fc2_retro_run(void);
+
+static bool mb_loaded;    /* the slave board is running */
+static bool mb_rendering; /* its renderer made (mb_hw.context_reset) */
+static int mb_screen = 1; /* the board shown: 1 the slave (the game's picture), 2 the master */
+static struct retro_hw_render_callback mb_hw;
+static struct retro_hw_render_interface_vulkan mb_interface;
+static void *mb_block; /* kept for the app's life: the copies' own teardown may still write to it */
+static size_t mb_block_size;
+
+/* the boards' link: one block for both copies (the master makes its contents) */
+static void *mb_shared(size_t size)
+{
+    if (!mb_block)
+    {
+        mb_block = calloc(1, size);
+        mb_block_size = mb_block ? size : 0;
+    }
+    return mb_block;
+}
+
+/* the sets that run on a master and one slave: F355 Challenge Twin and F355 Challenge 2 (f355: the Deluxe, four
+ * boards, and Sega Driving Simulator, linked over a network, stay off the shelf: src/core/naomi_games.c) */
+static bool mb_twin_set(const char *set)
+{
+    return !strcasecmp(set, "f355twin") || !strcasecmp(set, "f355twinp") || !strcasecmp(set, "f355twn2");
+}
+
+static void mb_set_image_master(void *handle, const struct retro_vulkan_image *image, uint32_t n,
+                                const VkSemaphore *semaphores, uint32_t family)
+{
+    if (mb_screen == 2 || !mb_loaded)
+        hw_set_image(handle, image, n, semaphores, family);
+}
+static void mb_set_image_slave(void *handle, const struct retro_vulkan_image *image, uint32_t n,
+                               const VkSemaphore *semaphores, uint32_t family)
+{
+    if (mb_screen != 2)
+        hw_set_image(handle, image, n, semaphores, family);
+}
+static void RETRO_CALLCONV mb_video_master(const void *data, unsigned width, unsigned height, size_t pitch)
+{
+    if (mb_screen == 2 || !mb_loaded)
+        video_cb(data, width, height, pitch);
+}
+static void RETRO_CALLCONV mb_video_slave(const void *data, unsigned width, unsigned height, size_t pitch)
+{
+    if (mb_screen != 2)
+        video_cb(data, width, height, pitch);
+}
+static void RETRO_CALLCONV mb_audio(int16_t left, int16_t right)
+{
+    (void)left, (void)right;
+}
+static size_t RETRO_CALLCONV mb_audio_batch(const int16_t *data, size_t frames)
+{
+    (void)data;
+    return frames;
+}
+static void RETRO_CALLCONV mb_poll(void)
+{
+}
+static int16_t RETRO_CALLCONV mb_input(unsigned port, unsigned device, unsigned index, unsigned id)
+{
+    (void)port, (void)device, (void)index, (void)id;
+    return 0;
+}
+
+/* The slave's environment: the app's settings, folders and log, its own renderer's callbacks, the master's Vulkan
+ * device; what it would set for the app (options, its picture's size, its controllers...) is taken and left */
+static bool RETRO_CALLCONV mb_environment(unsigned cmd, void *data)
+{
+    switch (cmd)
+    {
+    case RETRO_ENVIRONMENT_SET_HW_RENDER:
+        mb_hw = *(const struct retro_hw_render_callback *)data;
+        return mb_hw.context_type == RETRO_HW_CONTEXT_VULKAN;
+    case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
+        if (!hw_running)
+            return false;
+        *(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&mb_interface;
+        return true;
+    case RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE:
+        *(bool *)data = false;
+        return true;
+    case RETRO_ENVIRONMENT_SHUTDOWN:
+        SwanStationPS5_log("host: the slave board stopped");
+        return true;
+    case RETRO_ENVIRONMENT_GET_VARIABLE:
+    case RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY:
+    case RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY:
+    case RETRO_ENVIRONMENT_GET_LOG_INTERFACE:
+    case RETRO_ENVIRONMENT_GET_PREFERRED_HW_RENDER:
+    case RETRO_ENVIRONMENT_GET_JIT_CAPABLE:
+    case RETRO_ENVIRONMENT_GET_INPUT_BITMASKS:
+    case RETRO_ENVIRONMENT_GET_LANGUAGE:
+    case RETRO_ENVIRONMENT_GET_PERF_INTERFACE:
+    case RETRO_ENVIRONMENT_GET_VFS_INTERFACE:
+    case RETRO_ENVIRONMENT_GET_CORE_OPTIONS_VERSION:
+        return environment(cmd, data);
+    case RETRO_ENVIRONMENT_SET_PIXEL_FORMAT:
+    case RETRO_ENVIRONMENT_SET_GEOMETRY:
+    case RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO:
+    case RETRO_ENVIRONMENT_SET_ROTATION:
+    case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
+    case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
+    case RETRO_ENVIRONMENT_SET_SUPPORT_NO_GAME:
+    case RETRO_ENVIRONMENT_SET_MESSAGE:
+    case RETRO_ENVIRONMENT_SET_CORE_OPTIONS_DISPLAY:
+        return true; /* taken and left: the master's are the app's */
+    default:
+        return false; /* (its options are the master's, already given; negotiation: the master's device) */
+    }
+}
+
+static void mb_renderer_start(void)
+{
+    if (!mb_loaded || mb_rendering || !hw_running || !mb_hw.context_reset)
+        return;
+    mb_interface = hw_interface;
+    mb_interface.set_image = mb_set_image_slave;
+    hw_interface.set_image = mb_set_image_master;
+    fc2_flycast_vulkan_share(hw_interface.get_instance_proc_addr, hw_interface.instance, hw_interface.device);
+    mb_hw.context_reset();
+    mb_rendering = true;
+}
+
+static void mb_renderer_stop(void)
+{
+    if (mb_rendering && mb_hw.context_destroy)
+        mb_hw.context_destroy();
+    mb_rendering = false;
+}
+
+/* After the master's load: the slave board, its BIOS set beside the game (an NFS game's copied with it) */
+static bool mb_start(const char *game_path, char *error, size_t error_size)
+{
+    char path[SwanStationPS5_PATH_MAX];
+    snprintf(path, sizeof(path), "%s", game_path);
+    char *slash = strrchr(path, '/');
+    snprintf(slash ? slash + 1 : path, sizeof(path) - (size_t)(slash ? slash + 1 - path : 0), "f355bios");
+    SwanStationPS5_log("host: multiboard: the slave board, from %s", path);
+    memset(&mb_hw, 0, sizeof(mb_hw));
+    fc2_retro_set_environment(mb_environment);
+    fc2_retro_set_video_refresh(mb_video_slave);
+    fc2_retro_set_audio_sample(mb_audio);
+    fc2_retro_set_audio_sample_batch(mb_audio_batch);
+    fc2_retro_set_input_poll(mb_poll);
+    fc2_retro_set_input_state(mb_input);
+    fc2_flycast_multiboard_setup(mb_shared, 1);
+    fc2_retro_init();
+    struct retro_game_info info = {path, NULL, 0, NULL};
+    if (!fc2_retro_load_game(&info))
+    {
+        fc2_retro_deinit();
+        snprintf(error, error_size, "The game's second board didn't start: f355bios.zip is needed beside the game.");
+        return false;
+    }
+    mb_loaded = true;
+    mb_screen = 1;
+    core->set_video_refresh(mb_video_master);
+    mb_renderer_start();
+    if (!mb_rendering)
+        SwanStationPS5_log("host: multiboard: the slave board has no renderer");
+    SwanStationPS5_log("host: multiboard: two boards running, the slave's picture shown");
+    return true;
+}
+
+static void mb_run(void)
+{
+    if (mb_loaded)
+        fc2_retro_run();
+}
+
+static void mb_stop(void)
+{
+    if (!mb_loaded)
+        return;
+    fc2_retro_unload_game();
+    mb_renderer_stop();
+    fc2_retro_deinit();
+    mb_loaded = false;
+    hw_interface.set_image = hw_set_image;
+    core->set_video_refresh(video_cb);
+    SwanStationPS5_log("host: multiboard: the slave board stopped");
+}
+
+int host_multiboard_screen(void)
+{
+    return mb_loaded ? mb_screen : 0;
+}
+
+void host_multiboard_screen_set(int screen)
+{
+    if (!mb_loaded || (screen != 1 && screen != 2))
+        return;
+    mb_screen = screen;
+    SwanStationPS5_log("host: multiboard: the %s's picture shown", screen == 1 ? "slave" : "master");
+}
+#else
+int host_multiboard_screen(void)
+{
+    return 0;
+}
+void host_multiboard_screen_set(int screen)
+{
+    (void)screen;
+}
+#endif
+
 bool host_load(const char *game_path, const char *serial, const Paths *paths, const Settings *settings,
                char *error, size_t error_size)
 {
@@ -3991,6 +4241,14 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         if (dot)
             *dot = '\0';
     }
+#if defined(SwanStationPS5_VULKAN)
+    if (mb_twin_set(naomi_set))
+    {
+        if (mb_block) /* a fresh link for each game */
+            memset(mb_block, 0, mb_block_size);
+        flycast_multiboard_setup(mb_shared, 0);
+    }
+#endif
 #endif
     apply_settings_to_options(settings);
 #if defined(STATION_EMU_THREAD)
@@ -4111,6 +4369,16 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         core->deinit();
         return false;
     }
+#if defined(STATION_NAOMI)
+    if (mb_twin_set(naomi_set) && !mb_start(game_path, error, error_size))
+    {
+        SwanStationPS5_log("%s", error);
+        core->unload_game();
+        hw_stop();
+        core->deinit();
+        return false;
+    }
+#endif
 #endif
     STEP("retro_get_system_av_info");
     core->get_system_av_info(&av_info);
@@ -4336,6 +4604,9 @@ void host_unload(void)
 #endif
     card_flush_now(true); /* written before the game goes */
     disc_remember();
+#if defined(STATION_NAOMI) && defined(SwanStationPS5_VULKAN)
+    mb_stop(); /* the slave board before the master */
+#endif
     core->unload_game();
 #if defined(SwanStationPS5_VULKAN)
     hw_stop();

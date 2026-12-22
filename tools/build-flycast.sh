@@ -116,7 +116,7 @@ options=(-G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER="$out/bin/cc" -D
     -DUSE_ALSA=OFF -DUSE_PULSEAUDIO=OFF -DUSE_LIBAO=OFF -DUSE_OSS=OFF
     -DUSE_HOST_GLSLANG=OFF -DUSE_HOST_LIBZIP=OFF -DUSE_HOST_LIBCHDR=OFF -DWITH_SYSTEM_ZSTD=OFF
     -DCMAKE_C_FLAGS="-DZSTD_TRACE=0 -ffunction-sections -fdata-sections $cpu"
-    -DCMAKE_CXX_FLAGS="-DZSTD_TRACE=0 -DLIBRETRO_ROTATE_IN_CORE -ffunction-sections -fdata-sections -fexceptions -frtti $cpu"
+    -DCMAKE_CXX_FLAGS="-DZSTD_TRACE=0 -DLIBRETRO_ROTATE_IN_CORE -DNAOMISTATION_MULTIBOARD -ffunction-sections -fdata-sections -fexceptions -frtti $cpu"
     "${ps5_options[@]}")
 
 # Configured again when the options or the source's version change
@@ -167,13 +167,19 @@ api_names+='|get_region|get_memory_data|get_memory_size'
     sort -u >"$work/api.txt"
 grep -q '^retro_run$' "$work/api.txt" || { echo "no retro_* symbols in Flycast's libretro core" >&2; exit 1; }
 sed 's/.*/& fc_&/' "$work/api.txt" >"$work/rename.txt"
-# and NaomiStation's own: how far a game's load is (tools/flycast-ps5.patch), for the loading bar
+# and NaomiStation's own (tools/flycast-ps5.patch): how far a game's load is, for the loading bar; a multiboard game's
+# board and shared memory; a second copy's use of the first copy's Vulkan device
 cp "$work/api.txt" "$work/keep.txt"
-echo flycast_load_progress >>"$work/keep.txt"
+printf '%s\n' flycast_load_progress flycast_multiboard_setup flycast_vulkan_share >>"$work/keep.txt"
 "$objcopy" --keep-global-symbols="$work/keep.txt" "$work/flycast.o" "$work/flycast-local.o"
 "$objcopy" --redefine-syms="$work/rename.txt" "$work/flycast-local.o" "$work/flycast-$target.o"
+# A second copy of the whole core, its own globals, for a multiboard game's slave board (F355 Challenge's): its API
+# fc2_retro_*, its own functions fc2_flycast_*
+{ sed 's/.*/& fc2_&/' "$work/api.txt"; printf '%s fc2_%s\n' flycast_load_progress flycast_load_progress \
+    flycast_multiboard_setup flycast_multiboard_setup flycast_vulkan_share flycast_vulkan_share; } >"$work/rename2.txt"
+"$objcopy" --redefine-syms="$work/rename2.txt" "$work/flycast-local.o" "$work/flycast2-$target.o"
 rm -f "$out/libflycast.a"
-"$ar" rcs "$out/libflycast.a" "$work/flycast-$target.o"
+"$ar" rcs "$out/libflycast.a" "$work/flycast-$target.o" "$work/flycast2-$target.o"
 # What the archive still needs from the app (libc, libm, libstdc++, Vulkan's loader...): listed for the PS5's link
 "$nm" --undefined-only "$work/flycast-$target.o" | awk '{print $NF}' | sort -u >"$out/imports.txt"
 echo "==> [flycast] $(wc -l <"$work/api.txt") libretro functions as fc_retro_*, $(wc -l <"$out/imports.txt") imports"
