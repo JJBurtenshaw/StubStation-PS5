@@ -120,6 +120,39 @@ static int players_of_set(const char *set)
     return 0;
 }
 
+/* The sets that can't be played on one cabinet here, and why (Details): Settings > Library > Hide non-working games
+ * and non-games hides them with the non-games. By whole set name, or by a family's prefix (its clones too). F355
+ * Challenge Twin and 2 stay: they run as two copies of Flycast (host.c's multiboard). */
+static const char *not_playable(const char *set)
+{
+    static const struct
+    {
+        const char *name; /* a set, or with a trailing '*' a family */
+        const char *why;
+    } NOT_PLAYABLE[] = {
+        {"f355", "The Deluxe cabinet runs on four linked boards, three of them screens; only the Twin's two boards run here."},
+        {"sgdrvsim", "It needs its networked cabinets and their instructor's station."},
+        {"mj1", "It plays against others over Sega's online network, which is gone, with a member card."},
+        {"wccf*", "It needs its card reader and printer, and the satellite seats linked to its main unit."},
+        {"shors*", "It runs on a main unit linked to satellite seats with touchscreens."},
+        {"bingogal*", "It runs on a main unit linked to satellite seats."},
+        {"galilfac", "It runs on a main unit linked to satellite seats."},
+        {"dragntr*", "A medal game run by a main unit linked to satellite seats."},
+        {"monomedal", "A medal game: its medal hopper isn't emulated for it."},
+        {"keyboard", "A typing game: it needs a keyboard."},
+        {"luptype", "A typing game: it needs a keyboard."},
+        {"hopper", "A test board for the medal hopper, not a game."},
+    };
+    for (size_t i = 0; i < sizeof(NOT_PLAYABLE) / sizeof(NOT_PLAYABLE[0]); ++i)
+    {
+        const char *name = NOT_PLAYABLE[i].name;
+        const size_t n = strlen(name);
+        if (name[n - 1] == '*' ? !strncasecmp(set, name, n - 1) : !strcasecmp(set, name))
+            return NOT_PLAYABLE[i].why;
+    }
+    return NULL;
+}
+
 bool arcade_game_info(const char *path, ArcadeGame *out)
 {
     if (!path || !out)
@@ -129,21 +162,6 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     const char *name = slash ? slash + 1 : path;
     const char *dot = strrchr(name, '.');
     const size_t n = dot ? (size_t)(dot - name) : strlen(name);
-    /* The games that can't be played on one cabinet here stay off the shelf (whole set names, or a family's prefix):
-     * - F355 Challenge's Deluxe (four linked boards) and Sega Driving Simulator (networked cabinets). The Twin sets run
-     *   as two copies of Flycast (host.c's multiboard).
-     * - World Club Champion Football: its card reader and printer, and its satellites' network, aren't emulated.
-     * - Star Horse: a main unit and satellites, with touchscreens, linked together.
-     * - Sega Network Taisen Mahjong MJ: Sega's online server and its member cards. */
-    static const char *const NOT_PLAYABLE[] = {"f355", "sgdrvsim", "mj1"};
-    static const char *const NOT_PLAYABLE_FAMILIES[] = {"wccf", "shors"};
-    for (size_t i = 0; i < sizeof(NOT_PLAYABLE) / sizeof(NOT_PLAYABLE[0]); ++i)
-        if (strlen(NOT_PLAYABLE[i]) == n && !strncasecmp(NOT_PLAYABLE[i], name, n))
-            return false;
-    for (size_t i = 0; i < sizeof(NOT_PLAYABLE_FAMILIES) / sizeof(NOT_PLAYABLE_FAMILIES[0]); ++i)
-        if (n >= strlen(NOT_PLAYABLE_FAMILIES[i]) &&
-            !strncasecmp(NOT_PLAYABLE_FAMILIES[i], name, strlen(NOT_PLAYABLE_FAMILIES[i])))
-            return false;
     for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]); ++i)
         if (strlen(GAMES[i].name) == n && !strncasecmp(GAMES[i].name, name, n))
         {
@@ -157,6 +175,12 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
             str_copy(out->board, sizeof(out->board), GAMES[i].system);
             str_copy(out->media, sizeof(out->media), GAMES[i].media);
             out->non_game = GAMES[i].non_game != 0;
+            const char *why = not_playable(GAMES[i].name);
+            if (why)
+            {
+                out->non_game = true; /* Settings > Library > Hide non-working games and non-games */
+                str_copy(out->about, sizeof(out->about), why);
+            }
             out->players = players_of_set(GAMES[i].parent[0] ? GAMES[i].parent : GAMES[i].name);
             return true;
         }
