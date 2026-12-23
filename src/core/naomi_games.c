@@ -129,11 +129,20 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     const char *name = slash ? slash + 1 : path;
     const char *dot = strrchr(name, '.');
     const size_t n = dot ? (size_t)(dot - name) : strlen(name);
-    /* The games that run on several linked boards: F355 Challenge Twin's two run as two copies of Flycast (host.c's
-     * multiboard), but the Deluxe's four boards and the Driving Simulator's network stay off the shelf */
-    static const char *const LINKED_BOARDS[] = {"f355", "sgdrvsim"};
-    for (size_t i = 0; i < sizeof(LINKED_BOARDS) / sizeof(LINKED_BOARDS[0]); ++i)
-        if (strlen(LINKED_BOARDS[i]) == n && !strncasecmp(LINKED_BOARDS[i], name, n))
+    /* The games that can't be played on one cabinet here stay off the shelf (whole set names, or a family's prefix):
+     * - F355 Challenge's Deluxe (four linked boards) and Sega Driving Simulator (networked cabinets). The Twin sets run
+     *   as two copies of Flycast (host.c's multiboard).
+     * - World Club Champion Football: its card reader and printer, and its satellites' network, aren't emulated.
+     * - Star Horse: a main unit and satellites, with touchscreens, linked together.
+     * - Sega Network Taisen Mahjong MJ: Sega's online server and its member cards. */
+    static const char *const NOT_PLAYABLE[] = {"f355", "sgdrvsim", "mj1"};
+    static const char *const NOT_PLAYABLE_FAMILIES[] = {"wccf", "shors"};
+    for (size_t i = 0; i < sizeof(NOT_PLAYABLE) / sizeof(NOT_PLAYABLE[0]); ++i)
+        if (strlen(NOT_PLAYABLE[i]) == n && !strncasecmp(NOT_PLAYABLE[i], name, n))
+            return false;
+    for (size_t i = 0; i < sizeof(NOT_PLAYABLE_FAMILIES) / sizeof(NOT_PLAYABLE_FAMILIES[0]); ++i)
+        if (n >= strlen(NOT_PLAYABLE_FAMILIES[i]) &&
+            !strncasecmp(NOT_PLAYABLE_FAMILIES[i], name, strlen(NOT_PLAYABLE_FAMILIES[i])))
             return false;
     for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]); ++i)
         if (strlen(GAMES[i].name) == n && !strncasecmp(GAMES[i].name, name, n))
