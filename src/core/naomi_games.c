@@ -219,6 +219,19 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
                 str_copy(out->controls, sizeof(out->controls), controls);
                 out->buttons = buttons;
             }
+            /* the medal pushers Flycast gives their medal board (systemsp.cpp's MedalIOManager): the pusher's motors and
+             * sensors faked, no medals of its own */
+            static const char *const MEDAL[] = {"unomedal", "puyomedal", "ochaken", "westdrmg", "magicpop"};
+            for (size_t m = 0; m < sizeof(MEDAL) / sizeof(MEDAL[0]); ++m)
+                if (!strcasecmp(GAMES[i].name, MEDAL[m]) || !strcasecmp(GAMES[i].parent, MEDAL[m]))
+                {
+                    str_copy(out->controls, sizeof(out->controls), "Medal pusher");
+                    out->buttons = 0;
+                    str_copy(out->about, sizeof(out->about),
+                             "A medal pusher: Cross, Circle and Square drop a medal into a slot, one at a time (several at "
+                             "once can stop it with an error). The pusher's medals aren't simulated: wins show on the "
+                             "game's counters.");
+                }
             const char *why = not_playable(GAMES[i].name);
             if (why)
             {
