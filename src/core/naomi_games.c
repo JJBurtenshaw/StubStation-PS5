@@ -157,8 +157,7 @@ bool naomi_game_touchscreen(const char *path)
 }
 
 /* The sets that can't be played on one cabinet here, and why (Details): Settings > Library > Hide non-working games
- * and non-games hides them with the non-games. By whole set name, or by a family's prefix (its clones too). F355
- * Challenge Twin and 2 stay: they run as two copies of Flycast (host.c's multiboard). */
+ * and non-games hides them with the non-games. By whole set name, or by a family's prefix (its clones too). */
 static const char *not_playable(const char *set)
 {
     static const struct
@@ -166,7 +165,7 @@ static const char *not_playable(const char *set)
         const char *name; /* a set, or with a trailing '*' a family */
         const char *why;
     } NOT_PLAYABLE[] = {
-        {"f355", "The Deluxe cabinet runs on four linked boards, three of them screens; only the Twin's two boards run here."},
+        {"f355*", "It runs on linked boards (a main board and its screen boards). They start here as two copies of Flycast, but Flycast's multiboard emulation stops before the race, in its own app too."},
         {"sgdrvsim", "It needs its networked cabinets and their instructor's station."},
         {"mj1", "It plays against others over Sega's online network, which is gone, with a member card."},
         {"wccf*", "It needs its card reader and printer, and the satellite seats linked to its main unit."},
