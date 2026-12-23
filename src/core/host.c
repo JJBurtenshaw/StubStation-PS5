@@ -3489,6 +3489,16 @@ static int16_t RETRO_CALLCONV input_state_cb(unsigned port, unsigned device, uns
         case RETRO_DEVICE_ID_LIGHTGUN_AUX_A: return (p->buttons >> BTN_CROSS) & 1;
         case RETRO_DEVICE_ID_LIGHTGUN_AUX_B: return (p->buttons >> BTN_CIRCLE) & 1;
         case RETRO_DEVICE_ID_LIGHTGUN_START: return (p->buttons >> BTN_START) & 1;
+#if defined(STATION_NAOMI)
+        /* the cabinet's other buttons, read from the gun by Flycast: the coin (a press of the touchpad), a third
+         * button and the D-pad */
+        case RETRO_DEVICE_ID_LIGHTGUN_SELECT: return (p->buttons >> BTN_SELECT) & 1;
+        case RETRO_DEVICE_ID_LIGHTGUN_AUX_C: return (p->buttons >> BTN_TRIANGLE) & 1;
+        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_UP: return (p->buttons >> BTN_UP) & 1;
+        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN: return (p->buttons >> BTN_DOWN) & 1;
+        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT: return (p->buttons >> BTN_LEFT) & 1;
+        case RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT: return (p->buttons >> BTN_RIGHT) & 1;
+#endif
         default: return 0;
         }
     default:
@@ -4982,6 +4992,17 @@ static void apply_devices_for(bool analog)
         core->set_controller_port_device(0, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_MOUSE, 0));
     if (special_device)
         SwanStationPS5_log("host: %s", special_device == 1 ? "NeGcon in each port" : "a mouse in port 1");
+#if defined(STATION_NAOMI)
+    /* Flycast: a light gun in ports 1 and 2 (the cabinet's two guns, or a touchscreen's two players), each aimed by
+     * its player's controller */
+    if (gun_device)
+    {
+        core->set_controller_port_device(0, RETRO_DEVICE_LIGHTGUN);
+        core->set_controller_port_device(1, RETRO_DEVICE_LIGHTGUN);
+        SwanStationPS5_log("host: light guns in ports 1 and 2");
+        return;
+    }
+#endif
     /* a light gun in port 1: GunCon is subclass 0, the Justifier 1, in both cores */
     if (gun_device)
     {

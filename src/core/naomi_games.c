@@ -120,6 +120,42 @@ static int players_of_set(const char *set)
     return 0;
 }
 
+/* Each set's cabinet controls, for the shelf's pill (tools/make-naomi-controls.py, from Flycast's lists) */
+static const struct
+{
+    const char *name, *controls;
+    int buttons;
+} CONTROLS[] = {
+#include "naomi_controls.inc"
+};
+
+static const char *controls_of(const char *set, int *buttons)
+{
+    for (size_t i = 0; i < sizeof(CONTROLS) / sizeof(CONTROLS[0]); ++i)
+        if (!strcasecmp(CONTROLS[i].name, set))
+        {
+            *buttons = CONTROLS[i].buttons;
+            return CONTROLS[i].controls;
+        }
+    return NULL;
+}
+
+/* NaomiStation: the games aimed at the screen, a light gun's or a touchscreen's (the controller's gyro aims them) */
+bool naomi_game_aimed(const char *path)
+{
+    ArcadeGame info;
+    if (!arcade_game_info(path, &info))
+        return false;
+    return !strcmp(info.controls, "Light gun") || !strcmp(info.controls, "Touchscreen");
+}
+
+/* NaomiStation: a touchscreen's games (the touchpad can point for them) */
+bool naomi_game_touchscreen(const char *path)
+{
+    ArcadeGame info;
+    return arcade_game_info(path, &info) && !strcmp(info.controls, "Touchscreen");
+}
+
 /* The sets that can't be played on one cabinet here, and why (Details): Settings > Library > Hide non-working games
  * and non-games hides them with the non-games. By whole set name, or by a family's prefix (its clones too). F355
  * Challenge Twin and 2 stay: they run as two copies of Flycast (host.c's multiboard). */
@@ -175,6 +211,15 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
             str_copy(out->board, sizeof(out->board), GAMES[i].system);
             str_copy(out->media, sizeof(out->media), GAMES[i].media);
             out->non_game = GAMES[i].non_game != 0;
+            int buttons = 0;
+            const char *controls = controls_of(GAMES[i].name, &buttons);
+            if (!controls && GAMES[i].parent[0])
+                controls = controls_of(GAMES[i].parent, &buttons);
+            if (controls)
+            {
+                str_copy(out->controls, sizeof(out->controls), controls);
+                out->buttons = buttons;
+            }
             const char *why = not_playable(GAMES[i].name);
             if (why)
             {

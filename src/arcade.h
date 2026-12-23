@@ -30,6 +30,12 @@ typedef struct
 /* What the game list knows of the game at path (or of a file name); false when it isn't a game it knows. */
 bool arcade_game_info(const char *path, ArcadeGame *out);
 
+#if defined(STATION_NAOMI)
+/* NaomiStation (src/core/naomi_games.c): a game aimed at the screen, with a light gun or a touchscreen; a touchscreen's */
+bool naomi_game_aimed(const char *path);
+bool naomi_game_touchscreen(const char *path);
+#endif
+
 #if defined(STATION_ARCADE_ART)
 /* Where a set's title screen (snap false) or gameplay picture (snap true) is downloaded from; false for a set not on
  * the list. NaomiStation: libretro-thumbnails' file, made a URL, or else ArcadeDB's by the set's name
