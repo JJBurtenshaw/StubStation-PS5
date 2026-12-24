@@ -53,14 +53,18 @@ static const Row NAOMI_PEOPLE[] = {
 
 static const StationSwap STATION_SWAPS[] = {
     DROP(DISPLAY, "Load HD textures"),
+    /* Flycast draws through Vulkan, so the CPU prescalers never see its picture: Internal resolution is the sharpness
+     * control, as in ChihiroStation */
+    DROP(DISPLAY, "Upscale filter"),
     DROP(DISPLAY, "Black frame insertion"), /* no black frame insertion until a fixed 120 Hz is known to work */
     DROP(DISPLAY, "BFI intensity"),
-    /* Graphics: SwanStation's renderer and its enhancements; Upscale (CPU) stays */
+    /* Graphics: SwanStation's renderer and its enhancements, and the CPU Upscale (see Upscale filter above) */
     DROP(GRAPHICS, "Renderer"),
     SWAP(GRAPHICS, "Internal resolution", NAOMI_RES),
     DROP(GRAPHICS, "Precise geometry (PGXP)"),
     DROP(GRAPHICS, "True colour"),
     DROP(GRAPHICS, "Supersampling"),
+    DROP(GRAPHICS, "Upscale"),
     /* Controls: no rumble (Flycast's libretro core sends none for the arcade boards) */
     DROP(CONTROLS, "Controller"),
     SWAP(CONTROLS, "Left stick as D-pad", NAOMI_PADS),
