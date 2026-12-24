@@ -5,15 +5,21 @@
 Konami's 3D arcade boards of the late 1990s on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
 on the Station interface ([SwanStationPS5](https://github.com/darkxex/SwanStationPS5)'s, by AngelXex).
 
-**0.1.0 is a test build**, to find out whether MAME's PowerPC recompiler works on the console and how fast it is. It plays
-two games:
+**A test build**: the games of the three oldest boards, with their speed on screen. MAME's PowerPC recompiler runs on the
+console.
 
-| Game | Board | Sets (MAME 0.289) |
+| Game | Board | Sets (MAME 0.289), in the version menu's order |
 |---|---|---|
-| Gradius IV | Hornet | `gradius4`, `gradius4u`, `gradius4a`, `gradius4ja`, `gradius4ua`, `gradius4aa` |
+| Midnight Run: Road Fighter 2 | ZR107 | `midnrun`, `midnruna2`, `midnruna`, `midnrunj` |
+| Winding Heat | ZR107 | `windheatu`, `windheat`, `windheata`, `windheatj` |
+| Jet Wave / Wave Shark | ZR107 | `waveshrk`, `jetwave`, `jetwavej` |
+| GTI Club | GTI Club | `gticlubu`, `gticlub`, `gticluba`, `gticlubj` |
 | Solar Assault | GTI Club | `slrasslt`, `slrassltj`, `slrassltj1` |
+| Hang Pilot | GTI Club | `hangpltu`, `hangplt` |
+| Gradius IV | Hornet | `gradius4u`, `gradius4ua`, `gradius4`, `gradius4a`, `gradius4ja`, `gradius4aa` |
+| NBA Play By Play | Hornet | `nbapbp`, `nbapbpua`, `nbaatw`, `nbaatwa`, `nbapbpa`, `nbapbpaa`, `nbapbpj`, `nbapbpja` |
 
-MAME marks Gradius IV's sound as imperfect, and Solar Assault's graphics and sound.
+MAME marks all of them as running with imperfect graphics or sound.
 
 ## Getting started
 
@@ -34,12 +40,28 @@ session logs in `/data/KonamiStation/logs/` hold the same every few seconds.
 
 ## Controls
 
-| DualSense | Gradius IV | Solar Assault |
-|---|---|---|
-| D-pad or left stick | move | fly (left stick) |
-| Cross, Circle, Square | the three buttons | trigger, missile, power up |
-| Touchpad | coin | coin |
-| Options | start | start |
+The touchpad is the coin and Options is Start in every game.
+
+| Game | DualSense |
+|---|---|
+| Gradius IV, NBA Play By Play | D-pad or left stick; Cross, Circle, Square: the three buttons |
+| Solar Assault | left stick; Cross trigger, Circle missile, Square power up |
+| GTI Club | left stick steers, R2 gas, L2 brake, Square handbrake, R1 and L1 shift, Triangle automatic or manual |
+| Midnight Run, Winding Heat | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Triangle automatic or manual |
+| Jet Wave | left stick steers, R2 throttle, L1 and R1 lean, Circle angle |
+| Hang Pilot | left stick, L1 and R1 select |
+
+## The test menu and the first start
+
+- **Enable Test Menu**, in the game menu and kept for each game: player 1's D-pad up is then the cabinet's Test button and
+  its down Service, each held for as long as it is pressed. The game doesn't see them; the left stick still moves.
+- **Gradius IV: "RTC CHECKSUM ERROR"**: press Test.
+- **Solar Assault: "EEPROM PARAMETER IS ILLIGAL"**: MAME stops there on a PC too
+  ([mametesters.org 9299](https://mametesters.org/view.php?id=9299)) until Test is held through a reset. The app does it
+  on the game's first start: Test held for 30 seconds, or until Cross is pressed.
+- **Another game with a memory error**: Enable Test Menu on, Reset in the game menu, and hold D-pad up until the game says
+  to let go.
+- MAME writes a game's memory to its file as the game is closed: leave it with Quit to shelf.
 
 ## Building from source
 

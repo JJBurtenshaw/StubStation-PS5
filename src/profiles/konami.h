@@ -1,7 +1,8 @@
 /*
  * KonamiStation - the konami profile (make SYSTEM=konami): Konami's 3D arcade boards of the late 1990s with a small part
  * of MAME (MAME_SUBSET=konami tools/build-mame.sh; APP_CORE=stub for the test core). Its shelf is NaomiStation's and
- * Supermodel's: MAME's sets. A test build: Gradius IV and Solar Assault, with their speed on screen.
+ * Supermodel's: MAME's sets. A test build, with
+ * the games' speed on screen.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #ifndef STATION_PROFILE_H
@@ -15,16 +16,17 @@
 #define STATION_MAME_FOLDER 1                          /* a MAME ROMs folder read as it is: the sets on the game list */
 #define STATION_BIOS_SETS "konami"                     /* (these boards have no BIOS set: a name no set has) */
 #define STATION_ARCADE_PADS 1                          /* a coin on a touchpad press */
+#define STATION_TEST_MENU 1                            /* Enable Test Menu in the game menu: D-pad up Test, down Service */
 #define STATION_GAME_HELP 1                            /* the buttons' help as a game starts (Settings > Controls) */
-#define STATION_NO_QUICK_RESUME 1                      /* Quick resume off at first: Solar Assault's states aren't sure to work */
+#define STATION_NO_QUICK_RESUME 1                      /* Quick resume off at first: MAME's states of these boards aren't sure to work */
 #define STATION_SPEED_READOUT 1                        /* Show FPS says the game's speed and how much faster it could run,
                                                         * and is on at first */
-#define STATION_ARCADE_SYSTEMS "Konami Hornet and GTI Club" /* under the logo as it starts */
+#define STATION_ARCADE_SYSTEMS "Konami GTI Club, ZR107 and Hornet" /* under the logo as it starts */
 #define SwanStationPS5_NAME "KonamiStation"            /* identifiers: network requests' User-Agent, Vulkan's app name */
 #define SwanStationPS5_TITLE "KonamiStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98665"          /* also in systems/konami/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/KonamiStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.1.0" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.1.1" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "Konami"                   /* the system, in the interface's texts */
 #define STATION_CORE_NAME "MAME"                     /* the emulator */
@@ -58,7 +60,7 @@
 #define STATION_BEZEL_FOLDER ""        /* e.g. "MegaDrive" (retroarch/overlay/GameBezels/MegaDrive) */
 
 /* The empty shelf's lines (src/ui/coverflow.c) */
-#define STATION_SHELF_TIP "Copy your games (MAME 0.289's .zip sets, gradius4.zip and slrasslt.zip) over FTP, or add NFS shares in Settings > System."
+#define STATION_SHELF_TIP "Copy your games (MAME 0.289's .zip sets, such as gradius4.zip) over FTP, or add NFS shares in Settings > System."
 #define STATION_DRIVES_TIP "Also: KonamiStation or konami folders in /mnt/usb0, /mnt/ext1"
 #define STATION_BIOS_TIP "No BIOS needed (BIOS folder: %s/)"
 

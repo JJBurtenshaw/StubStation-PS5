@@ -30,6 +30,13 @@ typedef struct
 /* What the game list knows of the game at path (or of a file name); false when it isn't a game it knows. */
 bool arcade_game_info(const char *path, ArcadeGame *out);
 
+#if defined(STATION_KONAMI)
+/* KonamiStation (src/core/konami_games.c): a game whose left stick is a wheel or a stick of its own, and one that has to
+ * be started once with Test held, to write its EEPROM */
+bool konami_analog_game(const char *path);
+bool konami_needs_setup(const char *path);
+#endif
+
 #if defined(STATION_ARCADE_ART)
 /* Where a set's title screen (snap false) or gameplay picture (snap true) is downloaded from; false for a set not on
  * the list. NaomiStation: libretro-thumbnails' file, made a URL, or else ArcadeDB's by the set's name

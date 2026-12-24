@@ -80,6 +80,70 @@ static void arcade_cabinet_buttons(PadState *pads)
 }
 #endif
 
+#if defined(STATION_KONAMI)
+#include "arcade.h" /* konami_needs_setup, konami_analog_game */
+/* KonamiStation: a game that needs it (konami_needs_setup) is started once with the cabinet's Test held: a second in, the
+ * board is reset with Test still held, and the game writes its EEPROM. Kept for each game in <user>/cabinet-setup.ini
+ * once it has been held to its end and the game closed (MAME writes the EEPROM's file then) */
+#define KONAMI_SETUP_SECONDS 30.0f
+static enum { SETUP_NONE, SETUP_START, SETUP_HOLD, SETUP_DONE } konami_setup;
+static float konami_setup_time;
+
+static void konami_setup_path(char *out, size_t size)
+{
+    path_join(out, size, app.paths.user, "cabinet-setup.ini");
+}
+
+/* as a game starts */
+static void konami_setup_load(const Game *g)
+{
+    char path[SwanStationPS5_PATH_MAX];
+    konami_setup_path(path, sizeof(path));
+    konami_setup = konami_needs_setup(g->path) && !config_peek_bool_or(path, g->id, false) ? SETUP_START : SETUP_NONE;
+    konami_setup_time = 0;
+}
+
+/* as it is closed */
+static void konami_setup_keep(const Game *g)
+{
+    if (konami_setup == SETUP_DONE)
+    {
+        char path[SwanStationPS5_PATH_MAX];
+        konami_setup_path(path, sizeof(path));
+        FILE *f = fopen(path, "a");
+        if (f)
+            fprintf(f, "%s=1\n", g->id);
+        const bool ok = f && fclose(f) == 0;
+        SwanStationPS5_log("cabinet setup: %s for %s", ok ? "kept" : "couldn't be kept", g->id);
+    }
+    konami_setup = SETUP_NONE;
+}
+
+/* each frame, on the first pad as the core gets it */
+static void konami_setup_run(PadState *pad)
+{
+    if (konami_setup != SETUP_START && konami_setup != SETUP_HOLD)
+        return;
+    konami_setup_time += app.dt;
+    if (konami_setup == SETUP_START && konami_setup_time >= 1.0f)
+    {
+        konami_setup = SETUP_HOLD;
+        SwanStationPS5_log("cabinet setup: reset with Test held");
+        host_reset();
+        app_toast_for("First start: Test is held for 30 seconds, so the game sets up its memory. {Cross}: let go of it",
+                      KONAMI_SETUP_SECONDS - 1.0f);
+    }
+    const bool let_go = konami_setup == SETUP_HOLD && konami_setup_time > 3.0f && (pad->buttons & BIT(BTN_CROSS));
+    if (let_go || konami_setup_time >= KONAMI_SETUP_SECONDS)
+    {
+        konami_setup = SETUP_DONE;
+        SwanStationPS5_log("cabinet setup: Test let go after %.0f s", konami_setup_time);
+        return;
+    }
+    pad->buttons = BIT(BTN_L3);
+}
+#endif
+
 #if defined(STATION_EMBEDDED)
 /* Inside another app (src/embed.h): the game picked on the shelf, handed to the host by station_embedded_run */
 static char embedded_path[SwanStationPS5_PATH_MAX];
@@ -3461,16 +3525,14 @@ static void game_help_draw(void)
         str_copy(menu, sizeof(menu), combo);
     const char *lines[5][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
     int n = 3;
-#if defined(STATION_KONAMI)
-    /* (no Test or Service: MAME's own keys, not on the controller) */
-#elif defined(STATION_TEST_MENU)
+#if defined(STATION_TEST_MENU)
     /* Enable Test Menu on for the game (the game menu): the D-pad's up is Test, its down Service; off, R3 is Service */
     if (app_test_menu_on())
     {
         lines[n][0] = "{Up}", lines[n++][1] = tr("Test menu");
         lines[n][0] = "{Down}", lines[n++][1] = tr("Service");
     }
-#if !defined(STATION_CHIHIRO) /* (ChihiroStation's Service is the D-pad's alone) */
+#if !defined(STATION_CHIHIRO) && !defined(STATION_KONAMI) /* (their Service is the D-pad's alone) */
     else
         lines[n][0] = "{R3}", lines[n++][1] = tr("Service");
 #endif
@@ -3826,6 +3888,9 @@ void app_start_game(int index, bool resume)
 #if defined(STATION_TEST_MENU)
     test_menu_load(g);
 #endif
+#if defined(STATION_KONAMI)
+    konami_setup_load(g);
+#endif
     bool translated = play_prepare_patch(g);
     play_rewind_reset();
     controls_start(g, &app.settings);
@@ -4179,6 +4244,10 @@ void app_stop_game(void)
         ra_game_unloaded();
     controls_stop();
     host_unload();
+#if defined(STATION_KONAMI)
+    if (app.game)
+        konami_setup_keep(app.game);
+#endif
     plat_audio_open(UI_RATE);
     plat_audio_clear();
     cheats_clear(&app.cheats);
@@ -4584,6 +4653,37 @@ static void game_screen(PadState *pads)
             }
         }
         if (0)
+#elif defined(STATION_KONAMI)
+        /* KonamiStation: Enable Test Menu on for the game, player 1's D-pad is the cabinet's Test (up) and Service (down)
+         * for as long as they are pressed (a reset with Test held has some games write their EEPROM anew), at least 6
+         * frames, and the game sees neither: the left stick still moves in its test menu. R3 is never Service. */
+        {
+            static uint32_t prev;
+            static int test_frames, service_frames;
+            pads[i].buttons &= ~BIT(BTN_R3);
+            if (i == 0)
+            {
+                const uint32_t b = pads[0].buttons, newly_b = b & ~prev;
+                prev = b;
+                if (app_test_menu_on())
+                {
+                    if (newly_b & BIT(BTN_UP))
+                        SwanStationPS5_log("arcade: up: Test");
+                    if (newly_b & BIT(BTN_DOWN))
+                        SwanStationPS5_log("arcade: down: Service");
+                    if (b & BIT(BTN_UP))
+                        test_frames = newly_b & BIT(BTN_UP) ? 6 : test_frames > 1 ? test_frames : 1;
+                    if (b & BIT(BTN_DOWN))
+                        service_frames = newly_b & BIT(BTN_DOWN) ? 6 : service_frames > 1 ? service_frames : 1;
+                    pads[0].buttons &= ~(BIT(BTN_UP) | BIT(BTN_DOWN));
+                }
+                if (test_frames > 0)
+                    pads[0].buttons |= BIT(BTN_L3), --test_frames;
+                if (service_frames > 0)
+                    pads[0].buttons |= BIT(BTN_R3), --service_frames;
+            }
+        }
+        if (0)
 #endif
         {
             /* NaomiStation: with Enable Test Menu on for the game (the game menu), a press of the D-pad's up is Test (a
@@ -4639,6 +4739,9 @@ static void game_screen(PadState *pads)
                    saturn_pad != SATURN_ARCADE_RACER;
 #elif defined(SwanStationPS5_STATION)
         bool map = app.settings.stick_dpad != STICK_DPAD_OFF; /* a digital pad: the stick drives the D-pad */
+#if defined(STATION_KONAMI)
+        map = map && !(app.game && konami_analog_game(app.game->path)); /* (not a wheel's: it would turn it twice) */
+#endif
 #else
         bool map = app.settings.stick_dpad == STICK_DPAD_ALWAYS ||
                    (app.settings.stick_dpad == STICK_DPAD_AUTO && !app.settings.analog);
@@ -4655,6 +4758,9 @@ static void game_screen(PadState *pads)
     controls_apply(pads, &app.settings, app.dt);
 #if defined(STATION_CHIHIRO)
     arcade_cabinet_buttons(pads);
+#endif
+#if defined(STATION_KONAMI)
+    konami_setup_run(&pads[0]);
 #endif
     host_set_pads(pads);
 

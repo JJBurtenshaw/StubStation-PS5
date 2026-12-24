@@ -22,7 +22,7 @@ static const Row KONAMI_PADS[] = {
 static const char *const KONAMI_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
 
 static const Row KONAMI_HELP[] = {
-    {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start. How long it stays, or Off.",
+    {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, and, with Enable Test Menu on in the game menu, {Up} for Test and {Down} for Service. How long it stays, or Off.",
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(game_help), KONAMI_HELP_TIMES, 5, 0, NULL},
 };
 
