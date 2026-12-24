@@ -579,7 +579,7 @@ index e618087..9891077 100644
  #define PAGE_SIZE 4096
  #endif
 diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
-index 1117ca1..8ad482c 100644
+index 1117ca1..fab05ea 100644
 --- a/shell/libretro/libretro.cpp
 +++ b/shell/libretro/libretro.cpp
 @@ -61,6 +61,7 @@
@@ -716,6 +716,20 @@ index 1117ca1..8ad482c 100644
 +#endif
  
  	setRotation();
+ 
+@@ -2922,6 +2992,13 @@ static void UpdateInputStateNaomi(u32 port)
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN);
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT);
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT);
++			// NaomiStation: the cabinet's Test and Service buttons too, which a light gun has no inputs for: from the
++			// same player's pad, as without a gun
++			if (allow_service_buttons)
++			{
++				setDeviceButtonState(port, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_ID_JOYPAD_L3);
++				setDeviceButtonState(port, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_ID_JOYPAD_R3);
++			}
+ 
+ 			bool force_offscreen = false;
  
 diff --git a/shell/libretro/oslib.cpp b/shell/libretro/oslib.cpp
 index 87c41a8..6148474 100644

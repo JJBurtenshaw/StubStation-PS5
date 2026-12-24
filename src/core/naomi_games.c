@@ -72,7 +72,8 @@ bool arcade_game_2d(const char *set)
 
 /* How many play at once on one cabinet, by the game's main set (its parent's for another): MAME's controls for each
  * game (naomi.cpp, dc_atomiswave.cpp), one cabinet's for the racing, flight, card and medal games, which link
- * cabinets for more; a game not here shows no "Players" pill */
+ * cabinets for more. The ones for four are Flycast's (maple_jvs.cpp, maple_cfg.cpp: it gives them all four pads).
+ * A game not here shows no "Players" pill */
 static const struct
 {
     const char *set;
@@ -83,7 +84,7 @@ static const struct
     {"capsnk", 2}, {"cfield", 2}, {"chocomk", 2}, {"claychal", 2}, {"cleoftp", 2}, {"clubk2k3", 1},
     {"clubkcyc", 1}, {"clubkprz", 1}, {"clubkpzb", 1}, {"confmiss", 2}, {"crackndj", 2}, {"crakndj2", 2},
     {"crzytaxi", 1}, {"csmash", 2}, {"cspike", 2}, {"cvs2", 2}, {"cvsgd", 2}, {"deathcox", 2},
-    {"demofist", 2}, {"derbyoc", 1}, {"derbyoc2", 1}, {"dirtypig", 2}, {"doa2m", 2}, {"dolphin", 2},
+    {"demofist", 2}, {"derbyoc", 1}, {"derbyoc2", 1}, {"dirtypig", 4}, {"doa2m", 2}, {"dolphin", 2},
     {"dragntr", 1}, {"dragntr2", 1}, {"dragntr3", 1}, {"dybb99", 2}, {"dybbnao", 2}, {"dygolf", 1},
     {"f355", 1}, {"f355twn2", 1}, {"fotns", 2}, {"ftspeed", 1}, {"ggisuka", 4}, {"ggram2", 2},
     {"ggx", 2}, {"ggx15", 2}, {"ggxx", 2}, {"ggxxac", 2}, {"ggxxrl", 2}, {"ggxxsla", 2},
@@ -95,7 +96,7 @@ static const struct
     {"mbaa", 2}, {"meltyb", 2}, {"meltybld", 2}, {"moeru", 2}, {"mok", 2}, {"monkeyba", 1},
     {"mslug6", 2}, {"mushi2k3", 2}, {"mushi2k61", 2}, {"mushi2k62", 2}, {"mushik2e", 2}, {"mushik4e", 2},
     {"mushike", 2}, {"mvsc2", 2}, {"ngbc", 2}, {"ninjaslt", 2}, {"ntvmys", 1}, {"otrigger", 1},
-    {"pjustic", 2}, {"pstone", 2}, {"pstone2", 2}, {"psyvar2", 2}, {"puyoda", 2}, {"puyofev", 2},
+    {"pjustic", 2}, {"pstone", 2}, {"pstone2", 4}, {"psyvar2", 2}, {"puyoda", 2}, {"puyofev", 2},
     {"qmegamis", 2}, {"quizqgd", 2}, {"radirgy", 2}, {"radirgyn", 2}, {"rangrmsn", 1}, {"rhytngk", 1},
     {"ringout", 4}, {"rumblef", 2}, {"rumblef2", 2}, {"salmankt", 2}, {"samba", 2}, {"samba2k", 2},
     {"samsptk", 2}, {"senko", 2}, {"senkosp", 2}, {"sfz3ugd", 2}, {"sgdrvsim", 1}, {"sgtetris", 2},

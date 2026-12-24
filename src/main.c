@@ -3463,13 +3463,13 @@ static void game_help_draw(void)
     const char *lines[5][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
     int n = 3;
 #if defined(STATION_TEST_MENU)
-    /* Enable Test Menu on for the game (the game menu): the D-pad's up is Test, its down Service; off, R3 is Service */
+    /* Enable Test Menu on for the game (the game menu): the D-pad's up is Test, its down Service */
     if (app_test_menu_on())
     {
         lines[n][0] = "{Up}", lines[n++][1] = tr("Test menu");
         lines[n][0] = "{Down}", lines[n++][1] = tr("Service");
     }
-#if !defined(STATION_CHIHIRO) /* (ChihiroStation's Service is the D-pad's alone) */
+#if !defined(STATION_CHIHIRO) && !defined(STATION_NAOMI) /* (theirs is the D-pad's alone: R3 never reaches a game) */
     else
         lines[n][0] = "{R3}", lines[n++][1] = tr("Service");
 #endif

@@ -1,6 +1,11 @@
-## 0.1.0
+## 0.2.0
 
-- The first version: Sega Naomi, Naomi 2 and Atomiswave games with Flycast, on the arcade shelf of Supermodel's shelf
-- 304 MAME sets named from Flycast's and MAME's lists, each game's versions as one game
-- MAME's own roms and chds folders on NFS shares
-- A coin on a press of the touchpad, Test on the D-pad's up held 2 seconds
+- The shared shelf, menus and settings of StubStation 1.3.0
+- Light gun and touchscreen games are aimed by tilting the controller: R2 fires, L3 re-centres. Player 2 aims with the
+  second controller. Settings > Controls has Light gun and the crosshair's rows
+- Enable Test Menu works in the light gun games too
+- Games that can't be played on one cabinet here are hidden, and Details says why
+- A pill on the shelf names each game's cabinet controls
+- Internal resolution for each game: Automatic is 2x for the 2D games and 1440x1080 for the 3D ones
+- Settings that did nothing here are gone: the disc and case rows, Multitap and Startup notice
+- The game menu shows the cover of a game that was started without passing the shelf
