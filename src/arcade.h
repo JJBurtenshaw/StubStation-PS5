@@ -34,6 +34,7 @@ bool arcade_game_info(const char *path, ArcadeGame *out);
 /* KonamiStation (src/core/konami_games.c): a game whose left stick is a wheel or a stick of its own, and one that has to
  * be started once with Test held, to write its EEPROM */
 bool konami_analog_game(const char *path);
+bool konami_gun_game(const char *path); /* its cabinet has a light gun */
 bool konami_needs_setup(const char *path);
 /* where a Viper game's disk image (.chd) may be: see konami_games.c */
 bool konami_disk_path(const char *name, const char *dir, int where, char *out, size_t size, char *own, size_t own_size);

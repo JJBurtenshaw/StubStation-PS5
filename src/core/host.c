@@ -1998,10 +1998,12 @@ static void apply_snes_options(const Settings *s)
     set_option("bsnes_aspect_ratio", aspects[(unsigned)s->snes_aspect % 4]);
 }
 #elif defined(STATION_MAME)
+static int gun_device; /* (below: host_set_gun) */
 /* KonamiStation: MAME's own threads on: the 3D is drawn in software, its polygons shared between them */
 static void apply_konami_options(void)
 {
     apply_mame_options(true);
+    set_option("mame_lightgun_mode", gun_device ? "lightgun" : "none"); /* Jurassic Park III's gun, aimed by controls.c */
 }
 
 /* MAME keeps what a Viper game writes to its memory card in <saves>/mame/diff/<disk>.dif, and won't start the game with
@@ -2520,6 +2522,9 @@ static void hw_stop(void)
 
 /* ---------------------------------------------------------------- callbacks */
 
+#if defined(STATION_KONAMI)
+static char missing_file[160];
+#endif
 static void RETRO_CALLCONV core_log(enum retro_log_level level, const char *fmt, ...)
 {
     if (level < RETRO_LOG_INFO)
@@ -2535,6 +2540,13 @@ static void RETRO_CALLCONV core_log(enum retro_log_level level, const char *fmt,
         return;
 #endif
     SwanStationPS5_log("core: %s", line);
+#if defined(STATION_KONAMI)
+    /* the first file MAME misses ("941b01.u25 NOT FOUND (tried in gticlub2ea gticlub2 kviper)"), for the notice when it
+     * refuses the game; one nobody has dumped isn't why */
+    for (char *save = NULL, *one = strtok_r(line, "\n", &save); one && !missing_file[0]; one = strtok_r(NULL, "\n", &save))
+        if (strstr(one, " NOT FOUND (tried in"))
+            snprintf(missing_file, sizeof(missing_file), "%.150s", one);
+#endif
 }
 
 static float rumble_scale = 1.0f; /* Settings > Controls > Vibration */
@@ -3585,10 +3597,17 @@ static int16_t RETRO_CALLCONV input_state_cb(unsigned port, unsigned device, uns
             return p->gun_x;
         case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y: return p->gun_y;
         case RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN: return p->gun_offscreen;
+#if defined(STATION_KONAMI)
+        case RETRO_DEVICE_ID_LIGHTGUN_TRIGGER: return ((p->buttons >> BTN_R2) | (p->buttons >> BTN_CROSS)) & 1;
+        case RETRO_DEVICE_ID_LIGHTGUN_RELOAD:
+        case RETRO_DEVICE_ID_LIGHTGUN_AUX_A:
+        case RETRO_DEVICE_ID_LIGHTGUN_AUX_B: return 0; /* a gun with a trigger alone */
+#else
         case RETRO_DEVICE_ID_LIGHTGUN_TRIGGER: return (p->buttons >> BTN_R2) & 1;
         case RETRO_DEVICE_ID_LIGHTGUN_RELOAD: return ((p->buttons >> BTN_L2) | (p->buttons >> BTN_SQUARE)) & 1;
         case RETRO_DEVICE_ID_LIGHTGUN_AUX_A: return (p->buttons >> BTN_CROSS) & 1;
         case RETRO_DEVICE_ID_LIGHTGUN_AUX_B: return (p->buttons >> BTN_CIRCLE) & 1;
+#endif
         case RETRO_DEVICE_ID_LIGHTGUN_START: return (p->buttons >> BTN_START) & 1;
         default: return 0;
         }
@@ -4219,11 +4238,18 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 #if defined(STATION_ODIN)
     odin_core_message[0] = '\0';
 #endif
+#if defined(STATION_KONAMI)
+    missing_file[0] = '\0';
+#endif
     if (!load_game_drawing(&info))
     {
         snprintf(error, error_size, "%s",
                  sbi_missing ? "This game has libcrypt protection: put its .sbi file next to the disc."
                              : "The core could not load this game.");
+#if defined(STATION_KONAMI)
+        if (missing_file[0])
+            snprintf(error, error_size, "%s %s", tr("The core could not load this game."), missing_file);
+#endif
 #if defined(STATION_ODIN)
         if (odin_core_message[0])
             snprintf(error, error_size, "%s", odin_core_message);
@@ -4735,6 +4761,11 @@ static int saturn_pads[2];
 #endif
 
 
+#if defined(STATION_KONAMI)
+#define STATION_GUN_BESIDE_PAD 1
+#else
+#define STATION_GUN_BESIDE_PAD 0
+#endif
 static void apply_devices_for(bool analog)
 {
     devices_analog = analog;
@@ -4844,8 +4875,8 @@ static void apply_devices_for(bool analog)
         core->set_controller_port_device(0, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_MOUSE, 0));
     if (special_device)
         SwanStationPS5_log("host: %s", special_device == 1 ? "NeGcon in each port" : "a mouse in port 1");
-    /* a light gun in port 1: GunCon is subclass 0, the Justifier 1, in both cores */
-    if (gun_device)
+    /* a light gun in port 1: GunCon is subclass 0, the Justifier 1, in both cores (MAME reads it beside the pad) */
+    if (gun_device && !STATION_GUN_BESIDE_PAD)
     {
         core->set_controller_port_device(0, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_LIGHTGUN, gun_device - 1));
         SwanStationPS5_log("host: port 1 is a %s", gun_device == 1 ? "GunCon" : "Justifier");

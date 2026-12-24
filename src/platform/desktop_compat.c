@@ -67,6 +67,7 @@ void nfs_set_disc_copies(const char *dir, uint64_t limit_bytes) { (void)dir, (vo
 bool nfs_reconnecting(void) { return false; }
 int nfs_unmounted(void) { return 0; }
 void nfs_set_sbi_dir(const char *dir) { (void)dir; }
+void nfs_forget_listings(void) {}
 void nfs_describe(char *out, size_t size)
 {
     if (out && size)

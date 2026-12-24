@@ -87,6 +87,9 @@ void nfs_copy_through(bool on); /* Settings > System > Load whole disc into memo
      * this folder instead. */
     void nfs_set_sbi_dir(const char *dir);
 
+    /* The folders' listings forgotten: the next look at a file asks its server. */
+    void nfs_forget_listings(void);
+
     /* One line per share with its state, for the log and the notices. */
     void nfs_describe(char *out, size_t size);
 

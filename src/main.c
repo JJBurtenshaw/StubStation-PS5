@@ -3774,6 +3774,34 @@ static bool nfs_copy_begin(int index, bool resume, const Game *g, char *path, si
         app_toast("The last copy from the NFS share is still waiting for the server. Try again in a moment.");
         return true;
     }
+#if defined(STATION_KONAMI)
+    {
+        /* the game's own zip out of reach (its share not connected, or just added to the list): its server asked again,
+         * past what is remembered of the folder; still not there, say so rather than have MAME refuse the game */
+        struct stat there;
+        if (stat(g->path, &there) != 0)
+        {
+            const int first = errno;
+            nfs_forget_listings();
+            const bool found = stat(g->path, &there) == 0;
+            const int second = found ? 0 : errno;
+            char shares[700];
+            nfs_describe(shares, sizeof(shares));
+            SwanStationPS5_log("nfs copy: %s can't be read (%s), asked again: %s; shares: %s", g->path, strerror(first),
+                               found ? "there" : strerror(second), shares);
+            if (!found)
+            {
+                char text[500];
+                snprintf(text, sizeof(text), "%s %.300s", tr("This game's file can't be read, is its NFS share connected? Settings > System > NFS shares."),
+                         strrchr(g->path, '/') + 1);
+                app_toast_for(text, 8.0f);
+                if (!nfs_mount_busy())
+                    app_rescan(); /* a share that dropped is connected again */
+                return true;
+            }
+        }
+    }
+#endif
     const char *file = strrchr(g->path, '/') + 1;
     const char *dot = strrchr(file, '.');
     char name[64];

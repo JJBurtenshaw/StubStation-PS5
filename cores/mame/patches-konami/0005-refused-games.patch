@@ -1,0 +1,49 @@
+--- a/src/frontend/mame/mame.cpp
++++ b/src/frontend/mame/mame.cpp
+@@ -73,6 +73,18 @@
+ 
+ 	delete retro_global_machine;
+ 	delete retro_global_config;
++	retro_global_machine = nullptr;
++	retro_global_config = nullptr;
++}
++
++// KonamiStation: a game that didn't start (a file missing): what it left goes too. Kept, the next game's start used the
++// last one's options and Lua after they were gone, and crashed
++void retro_abandon()
++{
++	if (!retro_manager)
++		return;
++	free_machineconfig();
++	free_man();
+ }
+ 
+ void retro_finish()
+--- a/src/frontend/mame/clifront.cpp
++++ b/src/frontend/mame/clifront.cpp
+@@ -57,6 +57,7 @@
+ {
+ 	util::archive_file::cache_clear();
+ 	delete retro_manager;
++	retro_manager = nullptr;
+ }
+ #endif
+ 
+--- a/src/osd/libretro/libretro-internal/libretro.cpp
++++ b/src/osd/libretro/libretro-internal/libretro.cpp
+@@ -23,6 +23,7 @@
+ /* forward decls / externs / prototypes */
+ 
+ extern void retro_finish();
++extern void retro_abandon();
+ extern void retro_main_loop();
+ 
+ int POSTNOTIFY     = 5; /* See retro_loop() */
+@@ -978,6 +979,7 @@
+       log_cb(RETRO_LOG_DEBUG, "%s osd_sleep\n", __func__);
+       osd_sleep(osd_ticks_per_second());
+       log_cb(RETRO_LOG_DEBUG, "%s osd_sleep done\n", __func__);
++      retro_abandon();
+       return false;
+    }
+ 

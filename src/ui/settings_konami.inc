@@ -18,6 +18,14 @@ static const Row KONAMI_PADS[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(stick_dpad), STATION_STICK, 2, 0, STATION_STICK_ORDER},
 };
 
+static const char *const KONAMI_GYRO[] = {"Automatic", "Off", "On"};
+
+static const Row KONAMI_AIM[] = {
+    {NULL, "Gyro aiming", "Jurassic Park III aimed by tilting the controller (its motion sensor) instead of the left stick: {R2} fires, and {L3} centres the sight where you point. Automatic and On: that game only.",
+     K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(lightgun), KONAMI_GYRO, 3, 0, NULL},
+    STATION_CROSSHAIR_ROWS,
+};
+
 /* the launch: a disc's (SwanStationPS5's rows) and a cartridge's (the snap case and box tests), each on its own */
 static const char *const KONAMI_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
 
@@ -63,7 +71,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(CONTROLS, "Swap {R2} / {L2} with {Cross} / {Square}"),
     DROP(CONTROLS, "NeGcon in compatible games"),
     DROP(CONTROLS, "Touchpad as a mouse"),
-    DROP(CONTROLS, "Light gun"),
+    SWAP(CONTROLS, "Light gun", KONAMI_AIM),
     DROP(CONTROLS, "Stick response"),
     DROP(CONTROLS, "Touchpad shortcuts"),
     DROP(LIBRARY, "Memory cards"), /* no Saves screen (STATION_NO_SAVES_SCREEN): MAME keeps its own */

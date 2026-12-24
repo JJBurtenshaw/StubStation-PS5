@@ -142,6 +142,12 @@ bool konami_analog_game(const char *path)
     return i >= 0 && strncmp(GAMES[i].controls, "Joystick", 8) != 0;
 }
 
+bool konami_gun_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && !strncmp(GAMES[i].controls, "Light gun", 9);
+}
+
 /* Solar Assault stops at "24G BAD : EEPROM PARAMETER IS ILLIGAL." with the EEPROM MAME starts it with, on a PC too
  * (mametesters.org 9299), until Test is held through a reset: the game then writes its EEPROM anew */
 bool konami_needs_setup(const char *path)

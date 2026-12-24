@@ -1,0 +1,525 @@
+MAME's own later fixes for the Voodoo 3 and the Viper board, not in 0.289 (github.com/mamedev/mame):
+797038492 Andrea Spitaleri video/voodoo_render.cpp: Fixed multibase texture LOD addresses. [spita90] (#16286)
+5aae4e1f8 Andrea Spitaleri konami/viper.cpp: Read the ADC0838 in differential mode. [spita90] (#16288)
+28951a023 Andrea Spitaleri video/voodoo_banshee.cpp: Implemented screen-to-screen blits. [spita90] (#16300)
+e02f3bc00 Andrea Spitaleri konami/viper.cpp: Use the full ADC range for the pedals and handbrake of the driving games. [spita90] (#16390)
+006f4ade8 Andrea Spitaleri video/voodoo_render.cpp: Added static rasterizers for the Konami Viper racing games. [spita90] (#16369)
+66bc6a03c Aesthetic Engine video/voodoo: keep the last mip level and bound texture LOD selection (#16546)
+6e95bdc80 Chris Trick video/voodoo: Fix Banshee/Voodoo 3 chroma range enable, latch the range per triangle (#16917)
+
+--- a/src/devices/video/voodoo.cpp
++++ b/src/devices/video/voodoo.cpp
+@@ -2997,6 +2997,7 @@
+ 	poly.color0 = m_reg.color0().argb();
+ 	poly.color1 = m_reg.color1().argb();
+ 	poly.chromakey = m_reg.chroma_key().argb();
++	poly.chromarange = m_reg.chroma_range().raw();
+ 	poly.fogcolor = m_reg.fog_color().argb();
+ 	poly.zacolor = m_reg.za_color();
+ 	poly.stipple = m_reg.stipple();
+--- a/src/devices/video/voodoo_banshee.cpp
++++ b/src/devices/video/voodoo_banshee.cpp
+@@ -1567,9 +1567,9 @@
+ 			break;
+ 
+ 		case 1:         // Screen-to-screen blit
+-			// TODO
+ 			if (LOG_BANSHEE_2D)
+ 				logerror("   blit_2d:screen_to_screen: src X %d, src Y %d\n", data & 0xfff, (data >> 16) & 0xfff);
++			screen_to_screen_blit(BIT(data, 0, 12), BIT(data, 16, 12));
+ 			break;
+ 
+ 		case 2:         // Screen-to-screen stretch blit
+@@ -1641,6 +1641,91 @@
+ }
+ 
+ 
++//-------------------------------------------------
++//  screen_to_screen_blit -- copy a rectangle
++//  within the frame buffer memory
++//-------------------------------------------------
++
++void voodoo_banshee_device::screen_to_screen_blit(u32 srcx, u32 srcy)
++{
++	static u8 const s_format_bpp[16] = { 1,1,1,2,3,4,1,1,2,2,1,1,1,1,1,1 };
++
++	// the launch data gives the source corner, dstXY and dstSize the destination
++	u32 const cmd = m_2d_regs.read(banshee_2d_regs::command);
++	u32 const srcaddr = m_2d_regs.read(banshee_2d_regs::srcBaseAddr);
++	u32 const dstaddr = m_2d_regs.read(banshee_2d_regs::dstBaseAddr);
++	u32 const srcfmt = m_2d_regs.read(banshee_2d_regs::srcFormat);
++	u32 const dstfmt = m_2d_regs.read(banshee_2d_regs::dstFormat);
++	u32 const srcbase = BIT(srcaddr, 0, 24);
++	u32 const dstbase = BIT(dstaddr, 0, 24);
++
++	// a tiled surface (bit 31 of the base address) has its stride in 128-byte tiles; the 3D
++	// side stores tiled colour buffers linearly with that stride (see reg_colbufstride_w), so
++	// they are read linearly here too
++	u32 const srcstride = BIT(srcaddr, 31) ? BIT(srcfmt, 0, 7) * 128 : BIT(srcfmt, 0, 14);
++	u32 const dststride = BIT(dstaddr, 31) ? BIT(dstfmt, 0, 7) * 128 : BIT(dstfmt, 0, 14);
++	u32 const bpp = s_format_bpp[BIT(dstfmt, 16, 3)];
++	s32 const width = m_blt_dst_width;
++	s32 const height = m_blt_dst_height;
++	u8 const rop = BIT(cmd, 24, 8);
++	if (s_format_bpp[BIT(srcfmt, 16, 4)] != bpp || width <= 0 || height <= 0)
++	{
++		logerror("%s: Unsupported blit_2d:screen_to_screen: src format %08X, dst format %08X, %dx%d\n", tag(), srcfmt, dstfmt, width, height);
++		return;
++	}
++	m_renderer->wait("screen_to_screen_blit");
++
++	// with a negative direction the coordinates give the right/bottom edge
++	s32 const dx = BIT(cmd, 14) ? -1 : 1;
++	s32 const dy = BIT(cmd, 15) ? -1 : 1;
++	s32 const srcx0 = (dx > 0) ? s32(srcx) : (s32(srcx) - width + 1);
++	s32 const srcy0 = (dy > 0) ? s32(srcy) : (s32(srcy) - height + 1);
++	s32 const dstx0 = (dx > 0) ? s32(m_blt_dst_x) : (s32(m_blt_dst_x) - width + 1);
++	s32 const dsty0 = (dy > 0) ? s32(m_blt_dst_y) : (s32(m_blt_dst_y) - height + 1);
++
++	// clip the destination to clip0 or clip1, moving the source corner with it
++	u32 const clipmin = m_2d_regs.read(BIT(cmd, 23) ? banshee_2d_regs::clip1Min : banshee_2d_regs::clip0Min);
++	u32 const clipmax = m_2d_regs.read(BIT(cmd, 23) ? banshee_2d_regs::clip1Max : banshee_2d_regs::clip0Max);
++	s32 const x0 = std::max<s32>(dstx0, BIT(clipmin, 0, 12)), x1 = std::min<s32>(dstx0 + width, BIT(clipmax, 0, 12));
++	s32 const y0 = std::max<s32>(dsty0, BIT(clipmin, 16, 12)), y1 = std::min<s32>(dsty0 + height, BIT(clipmax, 16, 12));
++	s32 const sx = srcx0 + (x0 - dstx0), sy = srcy0 + (y0 - dsty0);
++	s32 const span = (x1 - x0) * bpp;
++
++	// ROP3 of source and destination, a byte at a time; the pattern is taken as 0
++	u8 const r0 = BIT(rop, 0) ? 0xff : 0, r1 = BIT(rop, 1) ? 0xff : 0;
++	u8 const r2 = BIT(rop, 2) ? 0xff : 0, r3 = BIT(rop, 3) ? 0xff : 0;
++
++	// rows (and bytes) go in the direction the command gives, as on the hardware, so that
++	// overlapping rectangles copy correctly without a temporary buffer
++	s64 const fbsize = s64(m_fbmask) + 1;
++	for (s32 i = 0; i < y1 - y0 && span > 0; i++)
++	{
++		s32 const row = (dy > 0) ? i : (y1 - y0 - 1 - i);
++		s64 const srcrow = s64(srcbase) + s64(sy + row) * srcstride + s64(sx) * bpp;
++		s64 const dstrow = s64(dstbase) + s64(y0 + row) * dststride + s64(x0) * bpp;
++		if (srcrow < 0 || dstrow < 0 || srcrow + span > fbsize || dstrow + span > fbsize)
++			continue;
++		u8 const *const s = &m_fbram[srcrow];
++		u8 *const d = &m_fbram[dstrow];
++		if (rop == 0xcc)
++			memmove(d, s, span);
++		else
++			for (s32 b = 0; b < span; b++)
++			{
++				s32 const k = (dx > 0) ? b : (span - 1 - b);
++				u8 const src = s[k], dst = d[k];
++				d[k] = (~src & ~dst & r0) | (~src & dst & r1) | (src & ~dst & r2) | (src & dst & r3);
++			}
++	}
++
++	// advance dstXY after the command, as a line-by-line copy needs
++	if (BIT(cmd, 10))
++		m_blt_dst_x += width * dx;
++	if (BIT(cmd, 11))
++		m_blt_dst_y += height * dy;
++}
++
++
+ //**************************************************************************
+ //  VOODOO 3 DEVICE
+ //**************************************************************************
+@@ -1773,7 +1858,7 @@
+ 	REGISTER_ENTRY(fogColor,        invalid,     passive,     24, FBI,        SYNC,   FIFO)    // 12c
+ 	REGISTER_ENTRY(zaColor,         invalid,     passive,     32, FBI,        SYNC,   FIFO)    // 130
+ 	REGISTER_ENTRY(chromaKey,       invalid,     passive,     24, FBI,        SYNC,   FIFO)    // 134
+-	REGISTER_ENTRY(chromaRange,     invalid,     passive,     28, FBI,        SYNC,   FIFO)    // 138
++	REGISTER_ENTRY(chromaRange,     invalid,     passive,     29, FBI,        SYNC,   FIFO)    // 138
+ 	REGISTER_ENTRY(userIntrCMD,     invalid,     userintr,    10, FBI,        SYNC,   FIFO)    // 13c
+ 	//             name             rd handler   wr handler  bits chips     sync?     fifo?
+ 	REGISTER_ENTRY(stipple,         passive,     passive,     32, FBI,        SYNC,   FIFO)    // 140
+--- a/src/devices/video/voodoo_banshee.h
++++ b/src/devices/video/voodoo_banshee.h
+@@ -133,6 +133,7 @@
+ 
+ 	// rendering
+ 	void execute_blit(u32 data);
++	void screen_to_screen_blit(u32 srcx, u32 srcy);
+ 
+ 	// internal state
+ 	u32 m_lfb_base;                              // configured LFB base
+--- a/src/devices/video/voodoo_regs.h
++++ b/src/devices/video/voodoo_regs.h
+@@ -391,6 +391,7 @@
+ 	constexpr reg_chroma_range(u32 value) :
+ 		m_value(value) { }
+ 
++	constexpr u32 raw() const             { return m_value; }
+ 	constexpr u32 blue() const            { return BIT(m_value, 0, 8); }
+ 	constexpr u32 green() const           { return BIT(m_value, 8, 8); }
+ 	constexpr u32 red() const             { return BIT(m_value, 16, 8); }
+--- a/src/devices/video/voodoo_render.cpp
++++ b/src/devices/video/voodoo_render.cpp
+@@ -261,14 +261,14 @@
+ 	m_texmode1 = reg_texture_mode::NONE;
+ 	if (!regs.fbi_init3().disable_tmus())
+ 	{
+-		if (tmu0regs != nullptr && tmu0regs->texture_lod().lod_min() < 32)
++		if (tmu0regs != nullptr && tmu0regs->texture_lod().lod_min() <= 32)
+ 		{
+ 			m_texmode0 = tmu0regs->texture_mode().normalize();
+ 			m_generic |= GENERIC_TEX0;
+ 			if (tmu0regs->trexinit_send_tmu_config())
+ 				m_texmode0 |= reg_texture_mode::TMU_CONFIG_MASK;
+ 		}
+-		if (tmu1regs != nullptr && tmu1regs->texture_lod().lod_min() < 32)
++		if (tmu1regs != nullptr && tmu1regs->texture_lod().lod_min() <= 32)
+ 		{
+ 			m_texmode1 = tmu1regs->texture_mode().normalize();
+ 			m_generic |= GENERIC_TEX1;
+@@ -811,7 +811,7 @@
+ 	// extract LOD parameters
+ 	auto const texlod = regs.texture_lod();
+ 	m_lodmin = texlod.lod_min() << 6;
+-	m_lodmax = texlod.lod_max() << 6;
++	m_lodmax = std::min<u32>(texlod.lod_max(), 32) << 6;
+ 	m_lodbias = s8(texlod.lod_bias() << 2) << 4;
+ 
+ 	// determine which LODs are present
+@@ -834,51 +834,43 @@
+ 	u32 base = regs.texture_baseaddr();
+ 	if (addrshift == 0 && BIT(base, 0) != 0)
+ 		fatalerror("Unsupported tiled texture in Voodoo device");
+-	base = (base & addrmask) << addrshift;
+-	m_lodoffset[0] = base & mask;
+ 
+-	// LODs 1-3 are different depending on whether we are in multitex mode
++	// offset of each LOD from the start of the mipmap chain: the sum of the sizes
++	// of the LODs present before it (the small LODs take at least 4 texels)
++	u32 lodstart[9];
++	u32 offset = 0;
++	for (int lod = 0; lod <= 8; lod++)
++	{
++		lodstart[lod] = offset;
++		if (m_lodmask & (1 << lod))
++		{
++			u32 size = ((m_wmask >> lod) + 1) * ((m_hmask >> lod) + 1);
++			if (lod >= 3 && size < 4) size = 4;
++			offset += size << bppscale;
++		}
++	}
++
++	// LODs 1, 2 and 3-8 have their own base register in multibase mode, but the
++	// hardware still adds the LOD's offset within the chain: Glide's
++	// _grTexCalcBaseAddress subtracts it when it computes the base registers.
++	// This is why konami/viper.cpp games appear to set negative base addresses
++	// (e.g. 0xff0000, 0xffc000, 0xfff000 ...).
+ 	// Several Voodoo 2 games leave the upper bits of TLOD == 0xff, meaning we think
+ 	// they want multitex mode when they really don't -- disable for now
+ 	// Enable for Voodoo 3 or Viper breaks - VL.
+ 	// Add check for upper nibble not equal to zero to fix funkball -- TG
++	u32 lodbase[9];
++	for (int lod = 0; lod <= 8; lod++)
++		lodbase[lod] = base;
+ 	if (texlod.tmultibaseaddr() && texlod.magic() == 0)
+ 	{
+-		// TODO: konami/viper.cpp still don't work right here
+-		// it seems to expect relative offsets in every game,
+-		// where the base addresses are actually set with negative numbers
+-		// (i.e. 0xff0000, 0xffc000, 0xfff000 ...)
+-		base = (regs.texture_baseaddr_1() & addrmask) << addrshift;
+-		m_lodoffset[1] = base & mask;
+-		base = (regs.texture_baseaddr_2() & addrmask) << addrshift;
+-		m_lodoffset[2] = base & mask;
+-		base = (regs.texture_baseaddr_3_8() & addrmask) << addrshift;
+-		m_lodoffset[3] = base & mask;
+-	}
+-	else
+-	{
+-		if (m_lodmask & (1 << 0))
+-			base += (((m_wmask >> 0) + 1) * ((m_hmask >> 0) + 1)) << bppscale;
+-		m_lodoffset[1] = base & mask;
+-		if (m_lodmask & (1 << 1))
+-			base += (((m_wmask >> 1) + 1) * ((m_hmask >> 1) + 1)) << bppscale;
+-		m_lodoffset[2] = base & mask;
+-		if (m_lodmask & (1 << 2))
+-			base += (((m_wmask >> 2) + 1) * ((m_hmask >> 2) + 1)) << bppscale;
+-		m_lodoffset[3] = base & mask;
+-	}
+-
+-	// remaining LODs make sense
+-	for (int lod = 4; lod <= 8; lod++)
+-	{
+-		if (m_lodmask & (1 << (lod - 1)))
+-		{
+-			u32 size = ((m_wmask >> (lod - 1)) + 1) * ((m_hmask >> (lod - 1)) + 1);
+-			if (size < 4) size = 4;
+-			base += size << bppscale;
+-		}
+-		m_lodoffset[lod] = base & mask;
++		lodbase[1] = regs.texture_baseaddr_1();
++		lodbase[2] = regs.texture_baseaddr_2();
++		for (int lod = 3; lod <= 8; lod++)
++			lodbase[lod] = regs.texture_baseaddr_3_8();
+ 	}
++	for (int lod = 0; lod <= 8; lod++)
++		m_lodoffset[lod] = (((lodbase[lod] & addrmask) << addrshift) + lodstart[lod]) & mask;
+ 
+ 	// compute the detail parameters
+ 	auto const texdetail = regs.texture_detail();
+@@ -946,11 +938,14 @@
+ 	lod += m_lodbias;
+ 	if (texmode.enable_lod_dither())
+ 		lod += dither.raw_4x4(x) << 4;
+-	lod = std::clamp<s32>(lod, m_lodmin, m_lodmax);
++	// Apply the upper clamp last so reversed register limits also stay bounded.
++	lod = std::min<s32>(std::max<s32>(lod, m_lodmin), m_lodmax);
+ 
+ 	// now the LOD is in range; if we don't own this LOD, take the next one
+ 	s32 ilod = lod >> 8;
+ 	ilod += (~m_lodmask >> ilod) & 1;
++	// There is no level 9: retain the last available level for split textures.
++	ilod = std::min<s32>(ilod, (m_lodmask & 0x100) ? 8 : 7);
+ 
+ 	// fetch the texture base
+ 	u32 texbase = m_lodoffset[ilod];
+@@ -1533,7 +1528,7 @@
+ 
+ 	// handle chroma key
+ 	if (fbzmode.enable_chromakey())
+-		if (!chroma_key_test(threadstats, c_other, chromakey))
++		if (!chroma_key_test(threadstats, c_other, chromakey, poly.chromarange))
+ 			return false;
+ 
+ 	// compute a_other
+@@ -1821,12 +1816,11 @@
+ //  be checked by the caller
+ //-------------------------------------------------
+ 
+-inline bool ATTR_FORCE_INLINE voodoo_renderer::chroma_key_test(thread_stats_block &threadstats, rgbaint_t const &colorin, rgb_t chromakey)
++inline bool ATTR_FORCE_INLINE voodoo_renderer::chroma_key_test(thread_stats_block &threadstats, rgbaint_t const &colorin, rgb_t chromakey, reg_chroma_range const chromarange)
+ {
+ 	rgb_t color = colorin.to_rgba();
+ 
+ 	// non-range version
+-	auto const chromarange = m_fbi_reg.chroma_range();
+ 	if (!chromarange.enable())
+ 	{
+ 		if (((color ^ chromakey) & 0xffffff) == 0)
+@@ -2183,7 +2177,7 @@
+ 	rgbaint_t color(src_color);
+ 
+ 	// handle chroma key
+-	if (fbzmode.enable_chromakey() && !chroma_key_test(threadstats, color, m_fbi_reg.chroma_key().argb()))
++	if (fbzmode.enable_chromakey() && !chroma_key_test(threadstats, color, m_fbi_reg.chroma_key().argb(), m_fbi_reg.chroma_range()))
+ 		return;
+ 
+ 	// handle alpha mask
+@@ -2895,6 +2889,72 @@
+ 	// gtfore06
+ 	RASTERIZER( 0x05, 0x00482405, 0x00045119, 0x000000C1, 0x00010FF9, 0x00000ACD, 0xFFFFFFFF ) //    51144    2582597
+ 
++	// thrild2
++	RASTERIZER( 0x05, 0x11022401, 0x00000000, 0x00000000, 0x0002172B, 0x00000A07, 0xFFFFFFFF ) //    43623    3739836
++	RASTERIZER( 0x05, 0x11022401, 0x00045110, 0x00000000, 0x0002132B, 0x00000006, 0xFFFFFFFF ) //   137454    3092083
++	RASTERIZER( 0x0B, 0x10482405, 0x00000009, 0x00000000, 0x0002173B, 0x00000007, 0x00000007 ) //   106440    2033850
++	RASTERIZER( 0x05, 0x10482405, 0x00000009, 0x00000041, 0x0002173B, 0x00000007, 0xFFFFFFFF ) //   228278    1996644
++	RASTERIZER( 0x05, 0x10484104, 0x00041219, 0x00000000, 0x0002133B, 0x00000007, 0xFFFFFFFF ) //    25228    1613916
++	RASTERIZER( 0x05, 0x10482405, 0x00000009, 0x00000000, 0x0002173B, 0x00000007, 0xFFFFFFFF ) //   123461    1559194
++	RASTERIZER( 0x05, 0x11022401, 0x00000000, 0x00000000, 0x0002176B, 0x00000A07, 0xFFFFFFFF ) //    15736    1527114
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x0002132B, 0x000000C0, 0x000000C0 ) //    78532    1212047
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000041, 0x0002173B, 0x00000A07, 0xFFFFFFFF ) //   186677    1144757
++	RASTERIZER( 0x05, 0x10482405, 0x00000009, 0x00000041, 0x0002173B, 0x00000A07, 0xFFFFFFFF ) //    91440     821512
++	RASTERIZER( 0x0B, 0x10484104, 0x00044110, 0x00000000, 0x0002132B, 0x00000007, 0x00000007 ) //     2216     775639
++	RASTERIZER( 0x05, 0x10482405, 0x00045110, 0x00000000, 0x0002132B, 0x00000A06, 0xFFFFFFFF ) //    11290     773450
++	RASTERIZER( 0x05, 0x11022401, 0x00000009, 0x00000041, 0x0002173B, 0x00000A07, 0xFFFFFFFF ) //    78451     721321
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000041, 0x0002177B, 0x00000A07, 0xFFFFFFFF ) //    97071     662807
++	RASTERIZER( 0x0B, 0x10482405, 0x00000009, 0x00000041, 0x0002173B, 0x00000007, 0x00000007 ) //    51124     567994
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000041, 0x0002173B, 0x00000A07, 0x00000A07 ) //    40823     424190
++	RASTERIZER( 0x05, 0x11022401, 0x00045110, 0x00000000, 0x00021369, 0x00000AC7, 0xFFFFFFFF ) //     2160     403271
++	RASTERIZER( 0x05, 0x10484104, 0x00041219, 0x00000000, 0x0002137B, 0x00000007, 0xFFFFFFFF ) //     6000     388697
++	RASTERIZER( 0x05, 0x10484104, 0x00045119, 0x00000041, 0x0002133B, 0x00000007, 0xFFFFFFFF ) //     8500     293600
++	RASTERIZER( 0x05, 0x11022401, 0x00045110, 0x00000000, 0x0002136B, 0x00000006, 0xFFFFFFFF ) //     9282     256411
++	RASTERIZER( 0x05, 0x11022401, 0x00000009, 0x00000000, 0x0000172B, 0x00000A07, 0xFFFFFFFF ) //     6864     154727
++	// thrild2, Europe demo (later in attract mode; counts from 400 seconds)
++	RASTERIZER( 0x05, 0x11022401, 0x00000009, 0x00000000, 0x0002172B, 0x00000A07, 0xFFFFFFFF ) //     9975     848093
++	RASTERIZER( 0x0B, 0x11022401, 0x00046410, 0x00000000, 0x0002133B, 0x00000AC7, 0x00000AC7 ) //     2351     259407
++	// thrild2, races only (not drawn in attract mode)
++	RASTERIZER( 0x0B, 0x11022401, 0x00046410, 0x00000000, 0x0002137B, 0x00000AC7, 0x00000AC7 )
++	RASTERIZER( 0x05, 0x11022401, 0x00000009, 0x00000000, 0x0002176B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10484104, 0x00044110, 0x00000000, 0x0002136B, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045110, 0x00000000, 0x0002136B, 0x00000A06, 0xFFFFFFFF )
++
++	// gticlub2, gticlub2ea
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000041, 0x0002173B, 0x00000AC7, 0xFFFFFFFF ) //   327396    2888432
++	RASTERIZER( 0x00, 0x11024100, 0x00045119, 0x00000000, 0x0002132B, 0xFFFFFFFF, 0xFFFFFFFF ) //    99000    2261306
++	RASTERIZER( 0x05, 0x11022401, 0x0000000F, 0x00000000, 0x0002176B, 0x00000A87, 0xFFFFFFFF ) //    15134    2119223
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000AC7, 0x00000AC7 ) //   136017    1743133
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000A87, 0x00000A87 ) //    40753    1560607
++	RASTERIZER( 0x05, 0x10482405, 0x0004411F, 0x00000041, 0x00021359, 0x00000A07, 0xFFFFFFFF ) //   300470    1332777
++	RASTERIZER( 0x05, 0x10484104, 0x0004511F, 0x00000000, 0x0002136B, 0x00000006, 0xFFFFFFFF ) //    38826    1207631
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000000, 0x0002132B, 0x000000C0, 0x000000C0 ) //    79100    1147303
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511F, 0x00000041, 0x0002137B, 0x00000AC7, 0x00000AC7 ) //    69621    1046847
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x000000C7, 0x000000C7 ) //    43722     997641
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000087, 0xFFFFFFFF ) //    73937     941386
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002173B, 0x00000AC7, 0xFFFFFFFF ) //    28710     757819
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x000000C7, 0xFFFFFFFF ) //    53087     694671
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511F, 0x00000000, 0x0002136B, 0x000000C0, 0x000000C0 ) //    42600     656556
++	RASTERIZER( 0x05, 0x10482405, 0x0004511F, 0x00000041, 0x0002137B, 0x00000AC7, 0xFFFFFFFF ) //    40175     633138
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000AC7, 0xFFFFFFFF ) //   140908     601976
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000087, 0x00000087 ) //    34664     570298
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000007, 0x00000007 ) //    25354     551426
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000A87, 0xFFFFFFFF ) //    29986     521680
++	RASTERIZER( 0x05, 0x10482405, 0x0004411F, 0x00000000, 0x0002137B, 0x00000A07, 0xFFFFFFFF ) //     2016     475589
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000047, 0x00000047 ) //    29937     465507
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000041, 0x0002173B, 0x00000AC7, 0x00000AC7 ) //    36691     456257
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000047, 0xFFFFFFFF ) //    34409     420871
++	RASTERIZER( 0x05, 0x10482405, 0x0004411F, 0x00000000, 0x0002175B, 0x00000A07, 0xFFFFFFFF ) //    15805     382883
++	RASTERIZER( 0x05, 0x10482405, 0x0004411F, 0x00000041, 0x0002137B, 0x00000A07, 0xFFFFFFFF ) //     1476     348811
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000041, 0x0002173B, 0x00000A87, 0x00000A87 ) //    44850     326533
++	RASTERIZER( 0x05, 0x11022401, 0x0000000F, 0x00000000, 0x0002176B, 0x00000AC7, 0xFFFFFFFF ) //     3184     318208
++	RASTERIZER( 0x05, 0x10482405, 0x0004421F, 0x00000041, 0x000213FB, 0x00000AC7, 0xFFFFFFFF ) //      791     245665
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002132B, 0x00000A06, 0xFFFFFFFF ) //     1458     194946
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000007, 0xFFFFFFFF ) //     8065      43186
++	RASTERIZER( 0x05, 0x10482405, 0x0004511F, 0x00000000, 0x0002136B, 0x00000A06, 0xFFFFFFFF ) //     1420      33500
++	// gticlub2, races only (not drawn in attract mode)
++	RASTERIZER( 0x05, 0x10484104, 0x0004511F, 0x00000000, 0x0002136B, 0x000000C6, 0xFFFFFFFF )
++
+ 	{ nullptr, rasterizer_params(0xffffffff) }
+ };
+ 
+--- a/src/devices/video/voodoo_render.h
++++ b/src/devices/video/voodoo_render.h
+@@ -443,6 +443,7 @@
+ 
+ 	rgb_t color0, color1;       // colors consumed by the rasterizer
+ 	rgb_t chromakey;            // chromakey
++	u32 chromarange;            // chroma range limits, modes and enable
+ 	rgb_t fogcolor;             // fogcolor
+ 	u32 zacolor;                // depth/alpha value consumed by the rasterizer
+ 	u32 stipple;                // stipple pattern
+@@ -579,7 +580,7 @@
+ 	bool combine_color(rgbaint_t &color, thread_stats_block &threadstats, const voodoo::poly_data &extradata, voodoo::reg_fbz_colorpath const fbzcp, voodoo::reg_fbz_mode const fbzmode, rgbaint_t texel, s32 iterz, s64 iterw, rgb_t chromakey);
+ 	bool alpha_mask_test(thread_stats_block &stats, u32 alpha);
+ 	bool alpha_test(thread_stats_block &stats, voodoo::reg_alpha_mode const alphamode, u32 alpha, u32 alpharef);
+-	bool chroma_key_test(thread_stats_block &stats, rgbaint_t const &colorin, rgb_t chromakey);
++	bool chroma_key_test(thread_stats_block &stats, rgbaint_t const &colorin, rgb_t chromakey, voodoo::reg_chroma_range const chromarange);
+ 	void apply_fogging(rgbaint_t &color, rgb_t fogcolor, u32 depthbias, voodoo::reg_fbz_mode const fbzmode, voodoo::reg_fog_mode const fogmode, voodoo::reg_fbz_colorpath const fbzcp, s32 x, voodoo::dither_helper const &dither, s32 wfloat, s32 iterz, s64 iterw, const rgbaint_t &iterargb);
+ 	void alpha_blend(rgbaint_t &color, voodoo::reg_fbz_mode const fbzmode, voodoo::reg_alpha_mode const alphamode, s32 x, voodoo::dither_helper const &dither, int dpix, u16 *depth, rgbaint_t const &prefog);
+ 	void write_pixel(thread_stats_block &threadstats, voodoo::reg_fbz_mode const fbzmode, voodoo::dither_helper const &dither, u16 *destbase, u16 *depthbase, s32 x, rgbaint_t const &color, s32 depthval);
+--- a/src/mame/konami/viper.cpp
++++ b/src/mame/konami/viper.cpp
+@@ -807,13 +807,25 @@
+ 					// 0x1c: voltage, assume 5v
+ 					if (m_i2c.addr_latch == 0x1c)
+ 						return 0x80;
+-					const u16 adc_value = m_analog_input[m_i2c.addr_latch & 0x3]->read();
+-					// FIXME: upper nibble is currently discarded in port defs
+-					// is it expecting 7 bits of data and 1 of parity?
+-					// cfr. input tests returning different values for each nibble when both are equal.
+-					const u8 adc_nibble = BIT(m_i2c.addr_latch, 2) ? 0 : 8;
++					if (!BIT(m_i2c.addr_latch, 3))
++					{
++						// The low nibble is the ADC0838 multiplexer word: SGL/DIF, ODD/SIGN,
++						// SELECT1, SELECT0. In differential mode, ODD/SIGN = 0 converts
++						// CH(2n) - CH(2n+1) and ODD/SIGN = 1 converts CH(2n+1) - CH(2n); a
++						// negative difference reads as 0. The games read both polarities and
++						// rebuild the position as 0x100 + first - second.
++						// ANn holds CH(2n+1) - CH(2n) as a 9-bit signed value.
++						const s32 diff = util::sext(m_analog_input[m_i2c.addr_latch & 0x3]->read(), 9);
++						res = std::clamp<s32>(BIT(m_i2c.addr_latch, 2) ? diff : -diff, 0, 0xff);
++					}
++					else
++					{
++						const u16 adc_value = m_analog_input[m_i2c.addr_latch & 0x3]->read();
++						// FIXME: single-ended mode, only the supply voltage above is known
++						const u8 adc_nibble = BIT(m_i2c.addr_latch, 2) ? 0 : 8;
+ 
+-					res = (adc_value) >> adc_nibble;
++						res = (adc_value) >> adc_nibble;
++					}
+ 				}
+ 				else
+ 					LOG("I2C: unmapped read access %02x\n", m_i2c.addr_latch);
+@@ -1914,16 +1926,16 @@
+ 	PORT_BIT( 0xffff, IP_ACTIVE_LOW, IPT_UNUSED )
+ 
+ 	PORT_START("AN0")
+-	PORT_BIT( 0xffff, IP_ACTIVE_LOW, IPT_UNUSED )
++	PORT_BIT( 0xffff, IP_ACTIVE_HIGH, IPT_UNUSED )
+ 
+ 	PORT_START("AN1")
+-	PORT_BIT( 0xffff, IP_ACTIVE_LOW, IPT_UNUSED )
++	PORT_BIT( 0xffff, IP_ACTIVE_HIGH, IPT_UNUSED )
+ 
+ 	PORT_START("AN2")
+-	PORT_BIT( 0xffff, IP_ACTIVE_LOW, IPT_UNUSED )
++	PORT_BIT( 0xffff, IP_ACTIVE_HIGH, IPT_UNUSED )
+ 
+ 	PORT_START("AN3")
+-	PORT_BIT( 0xffff, IP_ACTIVE_LOW, IPT_UNUSED )
++	PORT_BIT( 0xffff, IP_ACTIVE_HIGH, IPT_UNUSED )
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( ppp2nd )
+@@ -1991,13 +2003,13 @@
+ 
+ 	// TODO: normal type steering wheel (non-K type)
+ 	PORT_MODIFY("AN0")
+-	PORT_BIT( 0xfff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x800,0x7ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50)
++	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ 
+ 	PORT_MODIFY("AN1")
+-	PORT_BIT( 0xff, 0x00, IPT_PEDAL ) PORT_NAME("Gas Pedal") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL ) PORT_NAME("Gas Pedal") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ 
+ 	PORT_MODIFY("AN2")
+-	PORT_BIT( 0xff, 0x00, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( gticlub2 )
+@@ -2005,10 +2017,10 @@
+ 
+ 	// K-Type steering wheel
+ 	PORT_MODIFY("AN0")
+-	PORT_BIT( 0xff, 0x80, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ 
+ 	PORT_MODIFY("AN3")
+-	PORT_BIT( 0xff, 0x00, IPT_PEDAL3 ) PORT_NAME("Handbrake Lever") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(25) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL3 ) PORT_NAME("Handbrake Lever") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(100) PORT_KEYDELTA(50) PORT_REVERSE
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( gticlub2ea )
+@@ -2331,16 +2343,16 @@
+ 
+ 	// virtually identical to gticlub
+ 	PORT_MODIFY("AN0")
+-	PORT_BIT( 0xff, 0x80, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ 
+ 	PORT_MODIFY("AN1")
+-	PORT_BIT( 0xff, 0x00, IPT_PEDAL ) PORT_NAME("Gas Pedal") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL ) PORT_NAME("Gas Pedal") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ 
+ 	PORT_MODIFY("AN2")
+-	PORT_BIT( 0xff, 0x00, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ 
+ 	PORT_MODIFY("AN3")
+-	PORT_BIT( 0xff, 0x00, IPT_PEDAL3 ) PORT_NAME("Handbrake Lever") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(25) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL3 ) PORT_NAME("Handbrake Lever") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(100) PORT_KEYDELTA(50) PORT_REVERSE
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( code1d )
+@@ -2363,13 +2375,13 @@
+ 	PORT_BIT( 0x01, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Action Button")
+ 
+ 	PORT_MODIFY("AN0")
+-	PORT_BIT( 0xff, 0x80, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ 
+ 	PORT_MODIFY("AN1")
+-	PORT_BIT( 0xff, 0x00, IPT_PEDAL ) PORT_NAME("Gas Pedal") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL ) PORT_NAME("Gas Pedal") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ 
+ 	PORT_MODIFY("AN2")
+-	PORT_BIT( 0xff, 0x00, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE
++	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+ INPUT_PORTS_END
+ 
+ /*****************************************************************************/

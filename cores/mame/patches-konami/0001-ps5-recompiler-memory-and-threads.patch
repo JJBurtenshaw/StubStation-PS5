@@ -142,7 +142,7 @@
  	return 1;
 +#elif defined(__PROSPERO__)
 +	// KonamiStation: the PS5 gives a title 13 hardware threads (its C++ library may say 0); the rest is the app's
-+	return heavy_mt ? 8 : 4;
++	return heavy_mt ? 8 : 6;
  #else
  	unsigned int threads = std::thread::hardware_concurrency();
  	// max out at 4 for now since scaling above that seems to do poorly

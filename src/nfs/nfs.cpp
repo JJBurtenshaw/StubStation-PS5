@@ -1677,6 +1677,14 @@ extern "C" int nfs_mount_points(char out[][NFS_PATH_MAX], int max)
     return n;
 }
 
+extern "C" void nfs_forget_listings(void)
+{
+    std::lock_guard<std::mutex> g(g_attr_mutex);
+    g_attrs.clear();
+    g_lower.clear();
+    g_listed.clear();
+}
+
 extern "C" void nfs_describe(char *out, size_t size)
 {
     std::string text;

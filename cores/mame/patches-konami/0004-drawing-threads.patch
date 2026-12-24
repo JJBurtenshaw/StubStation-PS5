@@ -1,0 +1,417 @@
+--- a/src/devices/video/poly.h
++++ b/src/devices/video/poly.h
+@@ -397,6 +397,12 @@
+ 		// do nothing if no queue; items will be processed on the next wait
+ 		if (m_queue == nullptr)
+ 			return;
++		if (m_batched)
++		{
++			if (m_unit.count() - m_flushed >= BATCH_UNITS)
++				flush();
++			return;
++		}
+ 
+ 		// enqueue the items in contiguous chunks
+ 		while (start < m_unit.count())
+@@ -409,6 +415,37 @@
+ 	}
+ 
+ 	static void *work_item_callback(void *param, int threadid);
++
++	// KonamiStation: batched drawing: the units aren't queued one by one (a lock for each small triangle, which every
++	// thread wants) but BATCH_UNITS or so at a time, each strip of the screen's as one item, in their order
++protected:
++	void set_batched(bool batched) { m_batched = batched; }
++	void flush()
++	{
++		u32 const count = m_unit.count();
++		if (!m_batched || (m_queue == nullptr) || (m_flushed >= count))
++			return;
++		for (uint32_t unitnum : m_unit_bucket)
++		{
++			if ((unitnum == 0xffffffff) || (unitnum < m_flushed))
++				continue;
++			// from the strip's last new unit back to its first, each told its next one. (The first may follow a unit
++			// still being drawn: work_item_callback has it wait its turn.)
++			for (uint32_t prev; ((prev = m_unit.byindex(unitnum).previtem) != 0xffffffff) && (prev >= m_flushed); unitnum = prev)
++				m_unit.byindex(prev).count_next |= unitnum << 8;
++			osd_work_item_queue(m_queue, work_item_callback, &m_unit.byindex(unitnum), WORK_ITEM_FLAG_AUTO_RELEASE);
++		}
++		m_flushed = count;
++	}
++public:
++	// how long the board's processors have waited for the drawing, in all
++	osd_ticks_t waited() const { return m_waited; }
++private:
++	static constexpr u32 BATCH_UNITS = 96;
++	bool m_batched = false;
++	u32 m_flushed = 0;
++	osd_ticks_t m_waited = 0;
++
+ 	void presave() { wait("pre-save"); }
+ 
+ 	// queue management
+@@ -666,7 +703,13 @@
+ 
+ 	// wait for all pending work items to complete
+ 	if (m_queue != nullptr)
++	{
++		osd_ticks_t const began = osd_ticks();
++		flush();
+ 		osd_work_queue_wait(m_queue, osd_ticks_per_second() * 100);
++		m_flushed = 0;
++		m_waited += osd_ticks() - began;
++	}
+ 
+ 	// if we don't have a queue, just run the whole list now
+ 	else
+--- a/src/devices/video/voodoo.cpp
++++ b/src/devices/video/voodoo.cpp
+@@ -2616,6 +2616,7 @@
+ 
+ 	// force a partial update
+ 	m_renderer->wait("swap_buffers");
++	m_renderer->log_drawing();
+ 	screen().update_partial(screen().vpos());
+ 	m_video_changed = true;
+ 
+--- a/src/devices/video/voodoo_render.cpp
++++ b/src/devices/video/voodoo_render.cpp
+@@ -1246,6 +1246,8 @@
+ 	m_fogdelta_mask(0xff),
+ 	m_thread_stats(WORK_MAX_THREADS)
+ {
++	set_batched(true); // KonamiStation: poly.h
++
+ 	// empty the hash table
+ 	std::fill(std::begin(m_raster_hash), std::end(m_raster_hash), nullptr);
+ 
+@@ -1360,7 +1362,54 @@
+ 	// set the info and render the triangle
+ 	info->polys++;
+ 	poly.info = info;
+-	return render_triangle<0>(global_cliprect, poly.info->callback, vert[0], vert[1], vert[2]);
++	u32 const pixels = render_triangle<0>(global_cliprect, poly.info->callback, vert[0], vert[1], vert[2]);
++
++	// KonamiStation: what is drawn the slow, general way, for the log
++	m_drawn_triangles++;
++	m_drawn_pixels += pixels;
++	if (info->is_generic)
++	{
++		auto &slow = m_slow[fullhash];
++		slow.params = poly.raster;
++		slow.polys++;
++		slow.pixels += pixels;
++	}
++	return pixels;
++}
++
++
++//-------------------------------------------------
++//  log_drawing - KonamiStation: every 1200 pictures,
++//  what the drawing took, and the combinations of
++//  settings with no rasterizer of their own
++//-------------------------------------------------
++
++void voodoo_renderer::log_drawing()
++{
++	if (++m_logged_swaps < 1200)
++		return;
++	u64 slow_pixels = 0;
++	std::vector<slow_drawing const *> list;
++	for (auto const &entry : m_slow)
++	{
++		slow_pixels += entry.second.pixels;
++		list.push_back(&entry.second);
++	}
++	std::sort(list.begin(), list.end(), [] (auto const *a, auto const *b) { return a->pixels > b->pixels; });
++	osd_printf_info("3D: %u pictures: %u triangles and %u thousand pixels each, %u%% of them the general way; the board waited %u us for each\n",
++			m_logged_swaps, u32(m_drawn_triangles / m_logged_swaps), u32(m_drawn_pixels / m_logged_swaps / 1000),
++			u32(m_drawn_pixels ? slow_pixels * 100 / m_drawn_pixels : 0),
++			u32((waited() - m_logged_wait) * 1000000 / osd_ticks_per_second() / m_logged_swaps));
++	for (int i = 0; i < 12 && i < int(list.size()); i++)
++		osd_printf_info("3D: RASTERIZER( 0x%02X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X ) // %u %u\n",
++				list[i]->params.generic(), list[i]->params.fbzcp().raw(), list[i]->params.alphamode().raw(),
++				list[i]->params.fogmode().raw(), list[i]->params.fbzmode().raw(), list[i]->params.texmode0().raw(),
++				list[i]->params.texmode1().raw(), list[i]->polys, u32(list[i]->pixels / 1000));
++	m_slow.clear();
++	m_logged_swaps = 0;
++	m_drawn_triangles = 0;
++	m_drawn_pixels = 0;
++	m_logged_wait = waited();
+ }
+ 
+ 
+--- a/src/devices/video/voodoo_render.h
++++ b/src/devices/video/voodoo_render.h
+@@ -495,6 +495,13 @@
+ 
+ class voodoo_renderer : public voodoo_poly_manager
+ {
++	// KonamiStation: log_drawing's
++	struct slow_drawing { rasterizer_params params; u32 polys = 0; u64 pixels = 0; };
++	std::unordered_map<u32, slow_drawing> m_slow;
++	u64 m_drawn_triangles = 0, m_drawn_pixels = 0;
++	u32 m_logged_swaps = 0;
++	osd_ticks_t m_logged_wait = 0;
++
+ 	static constexpr u32 RASTER_HASH_SIZE = 97; // size of the rasterizer hash table
+ 
+ public:
+@@ -523,6 +530,7 @@
+ 	// enqueue operations
+ 	u32 enqueue_fastfill(poly_data &poly);
+ 	u32 enqueue_triangle(poly_data &poly, vertex_t const *vert);
++	void log_drawing(); // KonamiStation: once a picture
+ 
+ 	// core triangle rasterizer
+ 	template<u32 GenericFlags, u32 FbzCp, u32 FbzMode, u32 AlphaMode, u32 FogMode, u32 TexMode0, u32 TexMode1>
+--- a/src/mame/konami/k001005.cpp
++++ b/src/mame/konami/k001005.cpp
+@@ -26,6 +26,9 @@
+ 	: poly_manager<float, k001005_polydata, 10>(screen.machine())
+ {
+ 	m_k001006 = k001006;
++	set_batched(true);
++	// KonamiStation: its palette and filter are read as the polygons are drawn: finished before they change
++	downcast<k001006_device *>(k001006)->set_before_change([this] () { finish(); });
+ 
+ 	int const width = 512;
+ 	int const height = 384;
+@@ -104,6 +107,7 @@
+ 
+ void k001005_renderer::reset()
+ {
++	finish();
+ 	m_3dfifo_ptr = 0;
+ 
+ 	m_vertexb_ptr = 0;
+@@ -122,6 +126,17 @@
+ 
+ void k001005_renderer::swap_buffers()
+ {
++	finish();
++
++	// KonamiStation: for the log
++	if (++m_logged_swaps >= 1200)
++	{
++		osd_printf_info("3D: %u pictures: the board waited %u us for each\n", m_logged_swaps,
++				u32((waited() - m_logged_wait) * 1000000 / osd_ticks_per_second() / m_logged_swaps));
++		m_logged_swaps = 0;
++		m_logged_wait = waited();
++	}
++
+ 	m_fb_page ^= 1;
+ 
+ 	m_fb[m_fb_page].fill(0, m_cliprect);
+@@ -199,7 +214,7 @@
+ 	bool const UseFog = extradata.fog_enable;
+ 
+ 	bool const WriteZ = true;
+-	bool const UseBilinear = k001006->bilinear_enabled();
++	bool const UseBilinear = extradata.bilinear;
+ 
+ 	uint32_t texel = 0;
+ 	uint32_t texel_alpha = 0;
+@@ -592,6 +607,7 @@
+ 		extra.fog_color = rgb_t(m_fog_r, m_fog_g, m_fog_b);
+ 		extra.fog_enable = (m_reg_fog_start != 0xffff) && !(cmd & 1);
+ 		extra.cmd = cmd;
++		extra.bilinear = downcast<k001006_device *>(m_k001006)->bilinear_enabled();
+ 
+ 		extra.poly_color = rgb_t((polygon_color >> 24) & 0xff, polygon_color & 0xff, (polygon_color >> 8) & 0xff, (polygon_color >> 16) & 0xff);
+ 
+@@ -668,6 +684,8 @@
+ 	uint32_t const *const fifo = m_3dfifo.get();
+ 	int index = 0;
+ 
++	finish(); // the batch before
++
+ 	do
+ 	{
+ 		uint32_t const cmd = fifo[index++];
+@@ -683,7 +701,7 @@
+ 	while (index < m_3dfifo_ptr);
+ 
+ 	m_3dfifo_ptr = 0;
+-	wait();
++	flush(); // KonamiStation: drawn while the board's processors go on
+ }
+ 
+ 
+--- a/src/mame/konami/k001005.h
++++ b/src/mame/konami/k001005.h
+@@ -26,6 +26,7 @@
+ 	rgb_t fog_color;
+ 	uint32_t cmd;
+ 	bool fog_enable;
++	bool bilinear;
+ };
+ 
+ class k001005_renderer : public poly_manager<float, k001005_polydata, 10>
+@@ -43,6 +44,7 @@
+ 
+ 	int parse_polygon(int index, uint32_t cmd);
+ 	void render_polygons();
++	void finish() { wait("k001005"); } // KonamiStation: the polygons still being drawn
+ 
+ 	template<bool UseTexture, bool UseVertexColor>
+ 	void draw_scanline_generic(int32_t scanline, const extent_t& extent, const k001005_polydata& extradata, int threadid);
+@@ -92,6 +94,8 @@
+ 	int16_t m_viewport_center_y;
+ 
+ 	device_t *m_k001006;
++	uint32_t m_logged_swaps = 0; // KonamiStation: the log
++	osd_ticks_t m_logged_wait = 0;
+ 
+ 	std::unique_ptr<int[]> m_tex_mirror_table[2][8];
+ };
+--- a/src/mame/konami/k001006.cpp
++++ b/src/mame/konami/k001006.cpp
+@@ -116,6 +116,9 @@
+ 			{
+ 				uint32_t const index = m_addr;
+ 
++				if (m_before_change)
++					m_before_change();
++
+ 				m_pal_ram[index >> 1] = data & 0xffff;
+ 
+ 				int const a = BIT(data, 15) ? 0x00 : 0xff;
+--- a/src/mame/konami/k001006.h
++++ b/src/mame/konami/k001006.h
+@@ -5,6 +5,8 @@
+ 
+ #pragma once
+ 
++#include <functional>
++
+ 
+ 
+ class k001006_device : public device_t, public device_palette_interface
+@@ -24,6 +26,9 @@
+ 
+ 	bool bilinear_enabled() { return m_enable_bilinear; }
+ 
++	// KonamiStation: called before the palette changes
++	void set_before_change(std::function<void ()> &&callback) { m_before_change = std::move(callback); }
++
+ protected:
+ 	// device-level overrides
+ 	virtual void device_start() override ATTR_COLD;
+@@ -34,6 +39,7 @@
+ 
+ private:
+ 	// internal state
++	std::function<void ()>          m_before_change;
+ 	std::unique_ptr<uint16_t[]>     m_pal_ram;
+ 	std::unique_ptr<uint16_t[]>     m_unknown_ram;
+ 	uint32_t       m_addr;
+--- a/src/osd/osdsync.cpp
++++ b/src/osd/osdsync.cpp
+@@ -143,6 +143,33 @@
+ };
+ 
+ 
++// KonamiStation: the queue's lock. It is held for a few instructions and wanted by every thread for each item: a mutex
++// has the PS5's kernel put the others to sleep and wake them again, which costs far more than the wait
++class queue_lock
++{
++public:
++	void lock()
++	{
++		for (int spins = 0; m_held.exchange(true, std::memory_order_acquire); )
++			while (m_held.load(std::memory_order_relaxed))
++			{
++#if defined(__x86_64__)
++				__builtin_ia32_pause();
++#endif
++				if (++spins >= 20000) // its holder set aside by the system: the processor given up for it
++				{
++					spins = 0;
++					std::this_thread::sleep_for(std::chrono::microseconds(50));
++				}
++			}
++	}
++	void unlock() { m_held.store(false, std::memory_order_release); }
++
++private:
++	std::atomic<bool> m_held{ false };
++};
++
++
+ struct osd_work_queue
+ {
+ 	osd_work_queue()
+@@ -165,7 +192,7 @@
+ 	{
+ 	}
+ 
+-	std::mutex          lock;           // lock for protecting the queue
++	queue_lock          lock;           // lock for protecting the queue
+ 	std::atomic<osd_work_item *> list;  // list of items in the queue
+ 	osd_work_item ** volatile tailptr;  // pointer to the tail pointer of work items in the queue
+ 	std::atomic<osd_work_item *> free;  // free list of work items
+@@ -504,7 +531,7 @@
+ 
+ 		// first allocate a new work item; try the free list first
+ 		{
+-			std::lock_guard<std::mutex> lock(queue->lock);
++			std::lock_guard<queue_lock> lock(queue->lock);
+ 			do
+ 			{
+ 				item = (osd_work_item *)queue->free;
+@@ -540,7 +567,7 @@
+ 
+ 	// enqueue the whole thing within the critical section
+ 	{
+-		std::lock_guard<std::mutex> lock(queue->lock);
++		std::lock_guard<queue_lock> lock(queue->lock);
+ 		*queue->tailptr = itemlist;
+ 		queue->tailptr = item_tailptr;
+ 	}
+@@ -596,7 +623,7 @@
+ 	// if we don't have an event, create one
+ 	if (item->event == nullptr)
+ 	{
+-		std::lock_guard<std::mutex> lock(item->queue.lock);
++		std::lock_guard<queue_lock> lock(item->queue.lock);
+ 		item->event = new osd_event(true, false);     // manual reset, not signalled
+ 	}
+ 	else
+@@ -640,7 +667,7 @@
+ 	osd_work_item_wait(item, 100 * osd_ticks_per_second());
+ 
+ 	// add us to the free list on our queue
+-	std::lock_guard<std::mutex> lock(item->queue.lock);
++	std::lock_guard<queue_lock> lock(item->queue.lock);
+ 	do
+ 	{
+ 		next = (osd_work_item *) item->queue.free;
+@@ -757,7 +784,7 @@
+ 
+ 		// use a critical section to synchronize the removal of items
+ 		{
+-			std::lock_guard<std::mutex> lock(queue->lock);
++			std::lock_guard<queue_lock> lock(queue->lock);
+ 
+ 			if (queue->list.load() == nullptr)
+ 			{
+@@ -799,7 +826,7 @@
+ 			// set the result and signal the event
+ 			else
+ 			{
+-				std::lock_guard<std::mutex> lock(queue->lock);
++				std::lock_guard<queue_lock> lock(queue->lock);
+ 
+ 				if (item->event != nullptr)
+ 				{
+@@ -826,7 +853,7 @@
+ 
+ bool queue_has_list_items(osd_work_queue *queue)
+ {
+-	std::lock_guard<std::mutex> lock(queue->lock);
++	std::lock_guard<queue_lock> lock(queue->lock);
+ 	bool has_list_items = (queue->list.load() != nullptr);
+ 	return has_list_items;
+ }

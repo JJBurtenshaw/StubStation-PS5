@@ -12,6 +12,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(STATION_KONAMI)
+#define LIGHTGUN_KEY "gyro_aiming" /* (before 0.2.1 "lightgun" was saved, always off: there was no such setting) */
+#else
+#define LIGHTGUN_KEY "lightgun"
+#endif
+
 void config_defaults(Settings *s)
 {
     memset(s, 0, sizeof(*s));
@@ -30,8 +36,8 @@ void config_defaults(Settings *s)
     s->upscale_filter = UPSCALE_SHARP;
     s->region = REGION_AUTO;
     s->dithering = true;
-#if defined(STATION_ODIN) || defined(STATION_CHIHIRO)
-    s->lightgun = 0; /* Automatic: OdinStation's Brave Firefighters and ChihiroStation's gun games aim with the motion
+#if defined(STATION_ODIN) || defined(STATION_CHIHIRO) || defined(STATION_KONAMI)
+    s->lightgun = 0; /* Automatic: OdinStation's Brave Firefighters and the others' gun games aim with the motion
                       * sensor */
 #else
     s->lightgun = 1; /* Off */
@@ -350,7 +356,7 @@ static bool config_apply(Settings *s, const char *path)
             s->racing_triggers = as_bool(value);
         else if (strcmp(key, "rumble_feel") == 0)
             s->rumble_feel = atoi(value) % 4;
-        else if (strcmp(key, "lightgun") == 0)
+        else if (strcmp(key, LIGHTGUN_KEY) == 0)
             s->lightgun = atoi(value) % 3;
         else if (strcmp(key, "overclock") == 0)
             s->overclock = atoi(value) % 3;
@@ -775,7 +781,7 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "free_play=%d\n", s->free_play ? 1 : 0);
     fprintf(f, "stick_deadzone=%d\nstick_response=%d\ntrigger_effects=%d\nracing_triggers=%d\nrumble_feel=%d\n",
             s->stick_deadzone, s->stick_response, s->trigger_effects, s->racing_triggers, s->rumble_feel);
-    fprintf(f, "lightgun=%d\noverclock=%d\nbrightness=%d\ncolour=%d\nautosave=%d\nbezel=%d\n", s->lightgun,
+    fprintf(f, LIGHTGUN_KEY "=%d\noverclock=%d\nbrightness=%d\ncolour=%d\nautosave=%d\nbezel=%d\n", s->lightgun,
             s->overclock, s->brightness, s->colour, s->autosave, s->bezel);
     fprintf(f, "msaa=%d\ntexture_filter=%d\nfilter_2d=%d\nsupersampling=%d\ndeinterlace=%d\npal60=%d\ngame_fixes=%d\n",
             s->msaa, s->texture_filter, s->filter_2d, s->supersampling, s->deinterlace, s->pal60, s->game_fixes);

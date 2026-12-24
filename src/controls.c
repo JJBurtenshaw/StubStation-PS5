@@ -8,6 +8,9 @@
  * right stick moves the crosshair.
  */
 #include "controls.h"
+#if defined(STATION_KONAMI)
+#include "arcade.h" /* konami_gun_game */
+#endif
 
 #include "cheats.h"
 #include "core/host.h"
@@ -353,6 +356,9 @@ int controls_gun_for(const Game *g, const Settings *s)
         const ChihiroGame *game = chihiro_game(g->path);
         return game && !strcmp(game->controls, "Light guns") ? 1 : 0;
     }
+#elif defined(STATION_KONAMI)
+    /* KonamiStation: Jurassic Park III's gun aimed by tilting player 1's controller (Settings > Controls > Gyro aiming) */
+    return s->lightgun != 1 && g && konami_gun_game(g->path) ? 1 : 0;
 #elif defined(SwanStationPS5_STATION)
     (void)g, (void)s;
     return 0; /* no light gun on this system */
@@ -557,7 +563,9 @@ static void update_gun(PadState *p, float dt, int player)
     p->gun_x = clamp16(A.x * 32767.0f);
     const float crop = plat_game_crop();
     p->gun_y = clamp16(((crop + (A.y + 1.0f) * 0.5f * (1.0f - 2.0f * crop)) * 2.0f - 1.0f) * 32767.0f);
-#if defined(STATION_ODIN)
+#if defined(STATION_KONAMI)
+    p->gun_offscreen = false; /* Jurassic Park III has no reload off the screen: the aim stops at the picture's edge */
+#elif defined(STATION_ODIN)
     p->gun_offscreen = A.offscreen; /* (L2 and Square are the game's own buttons: Brave Firefighters' fog) */
 #else
     p->gun_offscreen = A.offscreen || (p->buttons & (BIT(BTN_L2) | BIT(BTN_SQUARE)));
