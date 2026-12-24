@@ -81,8 +81,11 @@ The touchpad is the coin and Options is Start in every game.
 **Settings > Controls > Steering**: how the left stick turns a cabinet's wheel. Gradual takes a quarter of a second to full
 lock, Direct follows the stick at once. Automatic is Gradual in GTI Club 2 and Direct in the other games.
 
-Code One Dispatch calibrates its controls as it starts: if it doesn't steer in play, try turning the stick fully left and
-right then (not tested).
+GTI Club 2's cars roll over in sharp turns at full lock: that's the game (its demo shows it off). Part of the stick's travel
+steers without rolling.
+
+Code One Dispatch turns the cabinet's wheel itself as it starts, to measure it ("Do not touch the control devices"): it needs
+nothing from you, and takes about half a minute of the game's time, run fast.
 
 ## The test menu and the first start
 

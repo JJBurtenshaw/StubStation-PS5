@@ -154,7 +154,7 @@ bool konami_wheel_game(const char *path)
     return i >= 0 && !strncmp(GAMES[i].controls, "Steering wheel", 14);
 }
 
-/* GTI Club 2's cars were reported rolling over in sharp turns, steered with the stick: whether the cabinet's do isn't known */
+/* GTI Club 2's cars roll over in sharp turns at full lock, on the cabinet too (its demo shows it off: "ROLLING") */
 bool konami_tippy_game(const char *path)
 {
     const int i = find(path);

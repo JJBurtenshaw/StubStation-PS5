@@ -3234,7 +3234,7 @@ static float lit_part(const void *data, unsigned width, unsigned height, size_t 
         const uint32_t *row = (const uint32_t *)((const uint8_t *)data + y * pitch);
         for (unsigned x = 4; x < width; x += 8, ++all)
         {
-            lit += (row[x] & 0xe0e0e0) != 0;
+            lit += (row[x] & 0xe0e000) != 0; /* (plain blue is a Viper board's empty screen as it starts) */
             sum = (sum ^ (row[x] & 0xffffff)) * 16777619u;
         }
     }

@@ -144,17 +144,35 @@
  		m_io_ppp_sensors(*this, "SENSOR%u", 1U),
  		m_dmadac(*this, { "dacr", "dacl" })
  	{
-@@ -636,6 +639,9 @@
+@@ -636,6 +639,16 @@
  	required_ioport_array<8> m_io_ports;
  	required_ioport_array<4> m_analog_input;
  	required_ioport_array<4> m_gun_input;
 +	optional_ioport m_reload; // KonamiStation
 +	u8 m_adc_low[16] = {}, m_adc_high[16] = {}; bool m_adc_read[16] = {}; // KonamiStation: what the game read from each ADC channel, for the log
 +	int m_adc_frames = 0;
++	// KonamiStation: code1d's wheel, turned by its motor as the game starts
++	void motor_w(u8 data);
++	s32 motor_wheel();
++	bool m_wheel_test = false;
++	u8 m_motor = 0, m_motor_ways = 0;
++	double m_wheel = 0;
++	attotime m_wheel_time;
  	optional_ioport_array<4> m_io_ppp_sensors;
  	required_device_array<dmadac_sound_device, 2> m_dmadac;
  
-@@ -826,6 +832,10 @@
+@@ -815,7 +828,9 @@
+ 						// negative difference reads as 0. The games read both polarities and
+ 						// rebuild the position as 0x100 + first - second.
+ 						// ANn holds CH(2n+1) - CH(2n) as a 9-bit signed value.
+-						const s32 diff = util::sext(m_analog_input[m_i2c.addr_latch & 0x3]->read(), 9);
++						s32 diff = util::sext(m_analog_input[m_i2c.addr_latch & 0x3]->read(), 9);
++						if (m_wheel_test && m_motor_ways && !(m_i2c.addr_latch & 0x3))
++							diff = motor_wheel(); // KonamiStation: code1d turns the wheel itself
+ 						res = std::clamp<s32>(BIT(m_i2c.addr_latch, 2) ? diff : -diff, 0, 0xff);
+ 					}
+ 					else
+@@ -826,6 +841,10 @@
  
  						res = (adc_value) >> adc_nibble;
  					}
@@ -165,7 +183,7 @@
  				}
  				else
  					LOG("I2C: unmapped read access %02x\n", m_i2c.addr_latch);
-@@ -1613,7 +1623,10 @@
+@@ -1613,7 +1632,10 @@
  
  	return r;
  #else
@@ -177,7 +195,48 @@
  #endif
  }
  
-@@ -1790,6 +1803,9 @@
+@@ -1754,6 +1776,31 @@
+ 
+ /*****************************************************************************/
+ 
++// KonamiStation: code1d checks its wheel as it starts: its motor turns the wheel all the way to one side, then the other,
++// harder and harder until it moves (bit 7 on, bit 4 the way, bits 0-3 how hard), and the game takes the ends from there.
++// With a wheel that stays still it stops at "DEVICE ERROR: STEERING WHEEL", and past that in the test mode it steers
++// to one side alone. The wheel follows the motor until both ways are done, then it is the player's.
++s32 viper_state::motor_wheel()
++{
++	double const seconds = (machine().time() - m_wheel_time).as_double();
++	m_wheel_time = machine().time();
++	if (BIT(m_motor, 7) && (m_motor & 0x0f) >= 3)
++		m_wheel = std::clamp(m_wheel + (BIT(m_motor, 4) ? -255.0 : 255.0) * seconds / 0.5, -255.0, 255.0);
++	return s32(m_wheel);
++}
++
++void viper_state::motor_w(u8 data)
++{
++	if (!m_wheel_test)
++		return;
++	motor_wheel();
++	m_motor = data;
++	if (BIT(data, 7) && (data & 0x0f))
++		m_motor_ways |= BIT(data, 4) ? 2 : 1;
++	else if (!BIT(data, 7) && m_motor_ways == 3)
++		m_wheel_test = false;
++}
++
+ void viper_state::viper_map(address_map &map)
+ {
+ //  map.unmap_value_high();
+@@ -1772,7 +1819,7 @@
+ 	map(0xffe00000, 0xffe0000f).rw(m_duart_com, FUNC(pc16552_device::read), FUNC(pc16552_device::write));
+ 	map(0xffe08000, 0xffe08007).nopw(); // timestamp? watchdog?
+ 	map(0xffe10000, 0xffe10007).rw(FUNC(viper_state::input_r), FUNC(viper_state::output_w));
+-	map(0xffe20000, 0xffe20007).nopw(); // motor k-type for deluxe force feedback (xtrial, gticlub2, jpark3)
++	map(0xffe20000, 0xffe20007).lw8(NAME([this] (offs_t offset, u8 data) { if (offset == 0) motor_w(data); })); // motor k-type for deluxe force feedback (xtrial, gticlub2, jpark3)
+ 	map(0xffe28000, 0xffe28007).nopw(); // ppp2nd/boxingm extended leds
+ 	map(0xffe28000, 0xffe28007).nopr(); // sscopex busy flag for secondary screen?
+ 	// boxingm reads and writes here to read the pad sensor values, 2nd adc?
+@@ -1790,6 +1837,9 @@
  	map(0xffe9a000, 0xffe9bfff).rw(m_lanc, FUNC(k056230_viper_device::ram_r), FUNC(k056230_viper_device::ram_w));
  	map(0xffea0000, 0xffea0007).lr8(
  		NAME([this] (offs_t offset) {
@@ -187,7 +246,7 @@
  			const u8 res = m_gun_input[offset >> 1]->read() >> ((offset & 1) ? 0 : 8);
  			return res;
  		})
-@@ -1996,10 +2012,10 @@
+@@ -1996,10 +2046,10 @@
  	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
  
  	PORT_MODIFY("IN3")
@@ -200,7 +259,7 @@
  
  	// TODO: normal type steering wheel (non-K type)
  	PORT_MODIFY("AN0")
-@@ -2020,7 +2036,7 @@
+@@ -2020,7 +2070,7 @@
  	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
  
  	PORT_MODIFY("AN3")
@@ -209,7 +268,7 @@
  INPUT_PORTS_END
  
  INPUT_PORTS_START( gticlub2ea )
-@@ -2067,20 +2083,30 @@
+@@ -2067,20 +2117,30 @@
  	PORT_BIT( 0x0f, IP_ACTIVE_LOW, IPT_UNKNOWN )
  	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_SERVICE2 )
  	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_UNKNOWN )
@@ -246,7 +305,7 @@
  INPUT_PORTS_END
  
  INPUT_PORTS_START( p911 )
-@@ -2336,10 +2362,10 @@
+@@ -2336,10 +2396,10 @@
  	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
  
  	PORT_MODIFY("IN3")
@@ -259,7 +318,7 @@
  
  	// virtually identical to gticlub
  	PORT_MODIFY("AN0")
-@@ -2352,7 +2378,7 @@
+@@ -2352,7 +2412,7 @@
  	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
  
  	PORT_MODIFY("AN3")
@@ -268,7 +327,7 @@
  INPUT_PORTS_END
  
  INPUT_PORTS_START( code1d )
-@@ -2372,7 +2398,7 @@
+@@ -2372,7 +2432,7 @@
  	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
  
  	PORT_MODIFY("IN4")
@@ -277,7 +336,7 @@
  
  	PORT_MODIFY("AN0")
  	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
-@@ -2402,6 +2428,16 @@
+@@ -2402,6 +2462,16 @@
  {
  	if (state)
  		mpc8240_interrupt(MPC8240_IRQ0);
@@ -294,6 +353,18 @@
  }
  
  void viper_state::voodoo_pciint(int state)
+@@ -2495,6 +2565,11 @@
+ 	m_i2c.state = I2C_STATE_ADDRESS_CYCLE;
+ 	m_i2c.timer->reset();
+ 
++	// KonamiStation: code1d's wheel (motor_w)
++	m_wheel_test = !strncmp(machine().system().name, "code1d", 6);
++	m_motor = m_motor_ways = 0;
++	m_wheel = 0;
++
+ 	ide_hdd_device *hdd = m_ata->subdevice<ata_slot_device>("0")->subdevice<ide_hdd_device>("hdd");
+ 	uint16_t *identify_device = hdd->identify_device_buffer();
+ 
 --- a/src/osd/libretro/retromain.cpp
 +++ b/src/osd/libretro/retromain.cpp
 @@ -83,6 +83,13 @@
