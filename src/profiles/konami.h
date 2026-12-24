@@ -26,7 +26,7 @@
 #define SwanStationPS5_TITLE "KonamiStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98665"          /* also in systems/konami/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/KonamiStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.2.4" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.2.5" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "Konami"                   /* the system, in the interface's texts */
 #define STATION_CORE_NAME "MAME"                     /* the emulator */

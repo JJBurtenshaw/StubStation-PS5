@@ -35,7 +35,7 @@ static const Row KONAMI_STEER[] = {
 static const char *const KONAMI_GYRO[] = {"Automatic", "Off", "On"};
 
 static const Row KONAMI_AIM[] = {
-    {NULL, "Gyro aiming", "Jurassic Park III aimed by tilting the controller (its motion sensor) instead of the left stick: {R2} fires, and {L3} centres the sight where you point. Automatic and On: that game only.",
+    {NULL, "Gyro aiming", "Jurassic Park III aimed by tilting the controller (its motion sensor) instead of the left stick: {R2} fires, {L2} or a shot off the screen reloads, and {L3} centres the sight where you point. Automatic and On: that game only.",
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(lightgun), KONAMI_GYRO, 3, 0, NULL},
     STATION_CROSSHAIR_ROWS,
 };

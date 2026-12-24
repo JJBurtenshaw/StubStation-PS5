@@ -127,7 +127,67 @@
  GAME( 1996, jetwavej,  jetwave,  jetwave, jetwave,  jetwave_state, empty_init,  ROT0, "Konami", "Jet Wave (JAB, Japan v1.04)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
 --- a/src/mame/konami/viper.cpp
 +++ b/src/mame/konami/viper.cpp
-@@ -1996,10 +1996,10 @@
+@@ -424,6 +424,8 @@
+ #define LOGIRQ(...)     LOGMASKED(LOG_IRQ,     __VA_ARGS__)
+ #define LOGTIMER(...)   LOGMASKED(LOG_TIMER,   __VA_ARGS__)
+ 
++void retro_play_log(const char *line); // KonamiStation: the log while a game runs (retromain.cpp)
++
+ namespace {
+ 
+ #define PCI_CLOCK           (XTAL(33'868'800))
+@@ -448,6 +450,7 @@
+ 		m_io_ports(*this, "IN%u", 0U),
+ 		m_analog_input(*this, "AN%u", 0U),
+ 		m_gun_input(*this, "GUN%u", 0U),
++		m_reload(*this, "RELOAD"),
+ 		m_io_ppp_sensors(*this, "SENSOR%u", 1U),
+ 		m_dmadac(*this, { "dacr", "dacl" })
+ 	{
+@@ -636,6 +639,9 @@
+ 	required_ioport_array<8> m_io_ports;
+ 	required_ioport_array<4> m_analog_input;
+ 	required_ioport_array<4> m_gun_input;
++	optional_ioport m_reload; // KonamiStation
++	u8 m_adc_low[16] = {}, m_adc_high[16] = {}; bool m_adc_read[16] = {}; // KonamiStation: what the game read from each ADC channel, for the log
++	int m_adc_frames = 0;
+ 	optional_ioport_array<4> m_io_ppp_sensors;
+ 	required_device_array<dmadac_sound_device, 2> m_dmadac;
+ 
+@@ -826,6 +832,10 @@
+ 
+ 						res = (adc_value) >> adc_nibble;
+ 					}
++					const int channel = m_i2c.addr_latch & 0xf;
++					m_adc_low[channel] = m_adc_read[channel] ? std::min(m_adc_low[channel], res) : res;
++					m_adc_high[channel] = m_adc_read[channel] ? std::max(m_adc_high[channel], res) : res;
++					m_adc_read[channel] = true;
+ 				}
+ 				else
+ 					LOG("I2C: unmapped read access %02x\n", m_i2c.addr_latch);
+@@ -1613,7 +1623,10 @@
+ 
+ 	return r;
+ #else
+-	return (m_io_ports[offset & 7])->read();
++	u8 res = (m_io_ports[offset & 7])->read();
++	if ((offset & 7) == 4)
++		res &= ~(m_reload.read_safe(0) << 6); // KonamiStation: Reload pulls the trigger too
++	return res;
+ #endif
+ }
+ 
+@@ -1790,6 +1803,9 @@
+ 	map(0xffe9a000, 0xffe9bfff).rw(m_lanc, FUNC(k056230_viper_device::ram_r), FUNC(k056230_viper_device::ram_w));
+ 	map(0xffea0000, 0xffea0007).lr8(
+ 		NAME([this] (offs_t offset) {
++			// KonamiStation: no light seen, the gun being off the screen
++			if (BIT(m_reload.read_safe(0), offset >> 2))
++				return u8(0);
+ 			const u8 res = m_gun_input[offset >> 1]->read() >> ((offset & 1) ? 0 : 8);
+ 			return res;
+ 		})
+@@ -1996,10 +2012,10 @@
  	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
  
  	PORT_MODIFY("IN3")
@@ -140,7 +200,7 @@
  
  	// TODO: normal type steering wheel (non-K type)
  	PORT_MODIFY("AN0")
-@@ -2020,7 +2020,7 @@
+@@ -2020,7 +2036,7 @@
  	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
  
  	PORT_MODIFY("AN3")
@@ -149,7 +209,7 @@
  INPUT_PORTS_END
  
  INPUT_PORTS_START( gticlub2ea )
-@@ -2067,20 +2067,20 @@
+@@ -2067,20 +2083,30 @@
  	PORT_BIT( 0x0f, IP_ACTIVE_LOW, IPT_UNKNOWN )
  	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_SERVICE2 )
  	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_UNKNOWN )
@@ -157,26 +217,36 @@
 -	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Left Escape button")
 +	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_BUTTON6 ) PORT_NAME("Right Escape button")
 +	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_BUTTON5 ) PORT_NAME("Left Escape button")
++
++	// KonamiStation: a shot off the screen, which reloads. The game reads 12 bits of X and 10 of Y (the ones above the gun's
++	// must be 0, or every shot is off the screen), and the ranges are the picture's edges, measured from where shots land
++	PORT_START("RELOAD")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("P1 Reload") PORT_PLAYER(1)
++	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("P2 Reload") PORT_PLAYER(2)
  
  	PORT_MODIFY("GUN0")
 -	PORT_BIT( 0x07ff, 0x2f8, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX( 0x00e0, 0x0510 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
-+	PORT_BIT( 0x07ff, 0x2f8, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x00e0, 0x0510 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0xf800, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x07ff, 0x2af, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x0091, 0x04cc ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
  
  	PORT_MODIFY("GUN1")
 -	PORT_BIT( 0x01ff, 0x0e7, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0x0020, 0x01af) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
-+	PORT_BIT( 0x01ff, 0x0e7, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x0020, 0x01af) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0xfe00, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x01ff, 0x0de, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x001c, 0x01a0) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
  
  	PORT_MODIFY("GUN2")
 -	PORT_BIT( 0x07ff, 0x2f8, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX( 0x00e0, 0x0510 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
-+	PORT_BIT( 0x07ff, 0x2f8, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x00e0, 0x0510 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0xf800, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x07ff, 0x2af, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x0091, 0x04cc ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
  
  	PORT_MODIFY("GUN3")
 -	PORT_BIT( 0x01ff, 0x0e7, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0x0020, 0x01af) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
-+	PORT_BIT( 0x01ff, 0x0e7, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x0020, 0x01af) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0xfe00, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x01ff, 0x0de, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x001c, 0x01a0) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
  INPUT_PORTS_END
  
  INPUT_PORTS_START( p911 )
-@@ -2336,10 +2336,10 @@
+@@ -2336,10 +2362,10 @@
  	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
  
  	PORT_MODIFY("IN3")
@@ -189,7 +259,7 @@
  
  	// virtually identical to gticlub
  	PORT_MODIFY("AN0")
-@@ -2352,7 +2352,7 @@
+@@ -2352,7 +2378,7 @@
  	PORT_BIT( 0x1ff, 0x000, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
  
  	PORT_MODIFY("AN3")
@@ -198,7 +268,7 @@
  INPUT_PORTS_END
  
  INPUT_PORTS_START( code1d )
-@@ -2372,7 +2372,7 @@
+@@ -2372,7 +2398,7 @@
  	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
  
  	PORT_MODIFY("IN4")
@@ -207,6 +277,23 @@
  
  	PORT_MODIFY("AN0")
  	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
+@@ -2402,6 +2428,16 @@
+ {
+ 	if (state)
+ 		mpc8240_interrupt(MPC8240_IRQ0);
++	// KonamiStation: the wheel and pedals as the game read them (each ADC channel's lowest and highest), for the log
++	if (state && ++m_adc_frames % 600 == 0)
++	{
++		std::string line;
++		for (int i = 0; i < 16; i++)
++			if (std::exchange(m_adc_read[i], false))
++				line += util::string_format(" %x: %02x-%02x", i, m_adc_low[i], m_adc_high[i]);
++		if (!line.empty())
++			retro_play_log(("controls read, at " + std::to_string(int(machine().time().as_double())) + " s:" + line + "\n").c_str());
++	}
+ }
+ 
+ void viper_state::voodoo_pciint(int state)
 --- a/src/osd/libretro/retromain.cpp
 +++ b/src/osd/libretro/retromain.cpp
 @@ -83,6 +83,13 @@

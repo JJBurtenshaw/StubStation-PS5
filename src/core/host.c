@@ -3596,12 +3596,19 @@ static int16_t RETRO_CALLCONV input_state_cb(unsigned port, unsigned device, uns
 #endif
             return p->gun_x;
         case RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y: return p->gun_y;
+#if !defined(STATION_KONAMI)
         case RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN: return p->gun_offscreen;
+#endif
 #if defined(STATION_KONAMI)
+        /* a shot off the screen reloads: L2 or Square, or the trigger with the controller pointed past the picture's edge
+         * (Aux A: cores/mame/patches-konami/0003's Reload, which pulls the trigger too) */
+        case RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN: return 0;
         case RETRO_DEVICE_ID_LIGHTGUN_TRIGGER: return ((p->buttons >> BTN_R2) | (p->buttons >> BTN_CROSS)) & 1;
-        case RETRO_DEVICE_ID_LIGHTGUN_RELOAD:
         case RETRO_DEVICE_ID_LIGHTGUN_AUX_A:
-        case RETRO_DEVICE_ID_LIGHTGUN_AUX_B: return 0; /* a gun with a trigger alone */
+            return (((p->buttons >> BTN_L2) | (p->buttons >> BTN_SQUARE)) & 1) ||
+                   (p->gun_offscreen && (((p->buttons >> BTN_R2) | (p->buttons >> BTN_CROSS)) & 1));
+        case RETRO_DEVICE_ID_LIGHTGUN_RELOAD:
+        case RETRO_DEVICE_ID_LIGHTGUN_AUX_B: return 0;
 #else
         case RETRO_DEVICE_ID_LIGHTGUN_TRIGGER: return (p->buttons >> BTN_R2) & 1;
         case RETRO_DEVICE_ID_LIGHTGUN_RELOAD: return ((p->buttons >> BTN_L2) | (p->buttons >> BTN_SQUARE)) & 1;
