@@ -2,10 +2,10 @@
 
 # KonamiStation-PS5
 
-Konami's 3D arcade boards of the late 1990s on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
+Konami's 3D arcade boards of 1995 to 2002 on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
 on the Station interface ([SwanStationPS5](https://github.com/darkxex/SwanStationPS5)'s, by AngelXex).
 
-**A test build**: the games of the three oldest boards, with their speed on screen. MAME's PowerPC recompiler runs on the
+**A test build**: the games of four boards, with their speed on screen. MAME's PowerPC recompiler runs on the
 console.
 
 | Game | Board | Sets (MAME 0.289), in the version menu's order |
@@ -18,8 +18,14 @@ console.
 | Hang Pilot | GTI Club | `hangpltu`, `hangplt` |
 | Gradius IV | Hornet | `gradius4u`, `gradius4ua`, `gradius4`, `gradius4a`, `gradius4ja`, `gradius4aa` |
 | NBA Play By Play | Hornet | `nbapbp`, `nbapbpua`, `nbaatw`, `nbaatwa`, `nbapbpa`, `nbapbpaa`, `nbapbpj`, `nbapbpja` |
+| Thrill Drive 2 | Viper | `thrild2`, `thrild2a`, `thrild2j` |
+| GTI Club 2: Corso Italiano | Viper | `gticlub2ea`, `gticlub2` |
+| Xtrial Racing | Viper | `xtrial` |
+| Code One Dispatch | Viper | `code1d`, `code1db` |
+| Jurassic Park III | Viper | `jpark3u`, `jpark3` |
 
-MAME marks all of them as running with imperfect graphics or sound.
+MAME marks the first three boards' games as running with imperfect graphics or sound, and every Viper game as not working:
+how far one gets varies.
 
 ## Getting started
 
@@ -30,7 +36,24 @@ MAME marks all of them as running with imperfect graphics or sound.
    - **From a NAS**: Settings > System > NFS shares. The game and its parent are copied to the console as the game starts.
    - **On the console**: `/data/KonamiStation/games/`.
 
-No BIOS is needed.
+The Viper games also need `kviper.zip`, the board's BIOS, beside the zips, and their memory card as a disk image in a folder
+named after the set (or its parent), beside the zips too:
+
+| Set | Disk image |
+|---|---|
+| `thrild2` | `thrild2/a41b02.chd` |
+| `thrild2a`, `thrild2j` | `thrild2a/a41a02.chd`, `thrild2j/a41a02.chd` |
+| `gticlub2ea`, `gticlub2` | `gticlub2ea/941a02.chd`, `gticlub2/941b02.chd` |
+| `xtrial` | `xtrial/b4xb02.chd` |
+| `code1d`, `code1db` | `code1d/922d02.chd`, `code1db/922b02.chd` |
+| `jpark3u`, `jpark3` | `jpark3/b41c02.chd` |
+
+The other boards need no BIOS.
+
+## The startup
+
+A game's startup screens (GTI Club counts its checks down for most of a minute) run as fast as the console can, silent,
+until the game draws its picture, a button is pressed, or two minutes of the game's own time have gone.
 
 ## The speed on screen
 
@@ -50,6 +73,10 @@ The touchpad is the coin and Options is Start in every game.
 | Midnight Run, Winding Heat | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Triangle automatic or manual |
 | Jet Wave | left stick steers, R2 throttle, L1 and R1 lean, Circle angle |
 | Hang Pilot | left stick, L1 and R1 select |
+| Thrill Drive 2 | left stick steers, R2 gas, L2 brake, R1 and L1 shift |
+| GTI Club 2, Xtrial Racing | the same, Square handbrake |
+| Code One Dispatch | left stick steers, R2 gas, L2 brake, Square action |
+| Jurassic Park III | left stick aims, Cross fires, L1 and R1 escape left and right |
 
 ## The test menu and the first start
 

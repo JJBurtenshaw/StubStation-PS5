@@ -55,6 +55,13 @@ void host_set_fixes(unsigned flags, const GameInfo *info);
 /* How hard the game is rumbling this player's controller now, 0..1. */
 float host_rumble_level(int port);
 void host_run_frame(void);
+#if defined(STATION_KONAMI)
+/* how much of the game's last picture isn't black, 0 to 1 (its startup screens: a few lines of text on black) */
+float host_picture_lit(void);
+/* pictures that differ from the one before, since the last call: the game's own drawing rate, which its board's processor
+ * can hold below the screen's 60 a second at full emulation speed */
+uint32_t host_pictures_changed(void);
+#endif
 /* Run-ahead: frames run only to show the future are silent and don't rumble. */
 void host_set_speculative(bool on);
 uint64_t host_run_worst_us(bool reset); /* the longest core->run on this thread since the last reset */

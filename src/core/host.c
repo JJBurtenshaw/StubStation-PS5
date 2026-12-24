@@ -2003,6 +2003,34 @@ static void apply_konami_options(void)
 {
     apply_mame_options(true);
 }
+
+/* MAME keeps what a Viper game writes to its memory card in <saves>/mame/diff/<disk>.dif, and won't start the game with
+ * one cut short (the console switched off as it was made): such a file goes, and MAME makes it again */
+static void konami_clean_diffs(void)
+{
+    char folder[SwanStationPS5_PATH_MAX];
+    snprintf(folder, sizeof(folder), "%s/mame/diff", host_paths->saves);
+    DIR *d = opendir(folder);
+    if (!d)
+        return;
+    for (struct dirent *e; (e = readdir(d)) != NULL;)
+    {
+        const size_t length = strlen(e->d_name);
+        if (length < 5 || strcmp(e->d_name + length - 4, ".dif"))
+            continue;
+        char path[SwanStationPS5_PATH_MAX + 300];
+        snprintf(path, sizeof(path), "%s/%s", folder, e->d_name);
+        FILE *f = fopen(path, "rb");
+        if (!f)
+            continue;
+        char header[124]; /* a CHD's, version 5 */
+        const bool whole = fread(header, 1, sizeof(header), f) == sizeof(header) && !memcmp(header, "MComprHD", 8);
+        fclose(f);
+        if (!whole)
+            SwanStationPS5_log("host: %s was cut short: %s", path, remove(path) ? "can't be removed" : "removed");
+    }
+    closedir(d);
+}
 #elif defined(STATION_STEREO)
 /* StereoStation: Gearsystem's SegaScope 3-D Glasses always give both eyes, side by side, untouched (the TV's view and
  * the headset are src/core/stereo_rgb.c's); Mesen's own defaults (its Famicom 3D System's eye: cores/mesen/patches) */
@@ -2316,6 +2344,7 @@ static void apply_settings_to_options(const Settings *s)
     if (core == &MAME)
     {
         apply_konami_options();
+        konami_clean_diffs();
         return;
     }
 #elif defined(STATION_NAOMI)
@@ -3164,6 +3193,45 @@ void host_set_vr(bool on)
 #endif
 #endif
 
+#if defined(STATION_KONAMI)
+static float picture_lit;
+static uint32_t pictures_changed;
+
+float host_picture_lit(void)
+{
+    return picture_lit;
+}
+
+uint32_t host_pictures_changed(void)
+{
+    const uint32_t n = pictures_changed;
+    pictures_changed = 0;
+    return n;
+}
+
+/* one pixel in 8 each way (MAME's picture is XRGB8888); counts the pictures that differ, too */
+static float lit_part(const void *data, unsigned width, unsigned height, size_t pitch)
+{
+    if (data == RETRO_HW_FRAME_BUFFER_VALID || pitch < (size_t)width * 4)
+        return 1.0f;
+    static uint32_t before;
+    uint32_t sum = 2166136261u;
+    unsigned lit = 0, all = 0;
+    for (unsigned y = 4; y < height; y += 8)
+    {
+        const uint32_t *row = (const uint32_t *)((const uint8_t *)data + y * pitch);
+        for (unsigned x = 4; x < width; x += 8, ++all)
+        {
+            lit += (row[x] & 0xe0e0e0) != 0;
+            sum = (sum ^ (row[x] & 0xffffff)) * 16777619u;
+        }
+    }
+    pictures_changed += sum != before;
+    before = sum;
+    return all ? (float)lit / (float)all : 0.0f;
+}
+#endif
+
 static void RETRO_CALLCONV video_cb(const void *data, unsigned width, unsigned height,
                                     size_t pitch)
 {
@@ -3187,6 +3255,9 @@ static void RETRO_CALLCONV video_cb(const void *data, unsigned width, unsigned h
         return;
     }
     ++frames_new;
+#if defined(STATION_KONAMI)
+    picture_lit = lit_part(data, width, height, pitch);
+#endif
     if (data == RETRO_HW_FRAME_BUFFER_VALID)
     {
         /* rendered on the GPU: the image went through set_image */

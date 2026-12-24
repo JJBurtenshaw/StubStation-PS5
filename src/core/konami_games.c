@@ -1,6 +1,6 @@
 /*
- * KonamiStation's game list: the sets of the games MAME runs on Konami's GTI Club (gticlub.cpp), ZR107 (zr107.cpp) and
- * Hornet (hornet.cpp) boards, by their names in MAME (the zip's name).
+ * KonamiStation's game list: the sets of the games MAME runs on Konami's GTI Club (gticlub.cpp), ZR107 (zr107.cpp),
+ * Hornet (hornet.cpp) and Viper (viper.cpp) boards, by their names in MAME (the zip's name).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "../SwanStationPS5.h"
@@ -19,41 +19,52 @@ static const struct
     int year;
     const char *board, *controls;
     int buttons, players;
+    const char *disk; /* a Viper game's memory card, a disk image beside the zips: <set>/<disk>.chd */
 } GAMES[] = {
-    {"gticlubu", "gticlub", "GTI Club", "USA, UAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1},
-    {"gticlub", "", "GTI Club", "Europe, EAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1},
-    {"gticluba", "gticlub", "GTI Club", "Asia, AAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1},
-    {"gticlubj", "gticlub", "GTI Club", "Japan, JAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1},
-    {"slrasslt", "", "Solar Assault", "USA, UAA", 1997, "GTI Club", "Analog stick, %d buttons", 3, 1},
-    {"slrassltj", "slrasslt", "Solar Assault", "Japan, Revised, JAA", 1997, "GTI Club", "Analog stick, %d buttons", 3, 1},
-    {"slrassltj1", "slrasslt", "Solar Assault", "Japan, JAA", 1997, "GTI Club", "Analog stick, %d buttons", 3, 1},
-    {"hangpltu", "hangplt", "Hang Pilot", "USA, UAA", 1997, "GTI Club", "Control bar, two screens", 0, 1},
-    {"hangplt", "", "Hang Pilot", "Japan, JAB", 1997, "GTI Club", "Control bar, two screens", 0, 1},
-    {"midnrun", "", "Midnight Run: Road Fighter 2", "Europe, 1.11, EAA", 1995, "ZR107", "Steering wheel, pedals", 0, 1},
-    {"midnruna2", "midnrun", "Midnight Run: Road Fighter 2", "Asia, 1.10, AAA, newer sound", 1995, "ZR107", "Steering wheel, pedals", 0, 1},
-    {"midnruna", "midnrun", "Midnight Run: Road Fighter 2", "Asia, 1.10, AAA, older sound", 1995, "ZR107", "Steering wheel, pedals", 0, 1},
-    {"midnrunj", "midnrun", "Midnight Run: Road Fighter 2", "Japan, 1.10, JAD", 1995, "ZR107", "Steering wheel, pedals", 0, 1},
-    {"windheatu", "windheat", "Winding Heat", "USA, 2.22, UBC", 1996, "ZR107", "Steering wheel, pedals", 0, 1},
-    {"windheat", "", "Winding Heat", "Europe, 2.11, EAA", 1996, "ZR107", "Steering wheel, pedals", 0, 1},
-    {"windheata", "windheat", "Winding Heat", "Asia, 2.11, AAA", 1996, "ZR107", "Steering wheel, pedals", 0, 1},
-    {"windheatj", "windheat", "Winding Heat", "Japan, 2.11, JAA", 1996, "ZR107", "Steering wheel, pedals", 0, 1},
-    {"waveshrk", "jetwave", "Jet Wave", "USA, Wave Shark, 1.04, UAB", 1996, "ZR107", "Handlebar, throttle, %d button", 1, 1},
-    {"jetwave", "", "Jet Wave", "Europe, 1.04, EAB", 1996, "ZR107", "Handlebar, throttle, %d button", 1, 1},
-    {"jetwavej", "jetwave", "Jet Wave", "Japan, 1.04, JAB", 1996, "ZR107", "Handlebar, throttle, %d button", 1, 1},
-    {"gradius4u", "gradius4", "Gradius IV", "USA, UAC", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"gradius4ua", "gradius4", "Gradius IV", "USA, UAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"gradius4", "", "Gradius IV", "Japan, JAC", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"gradius4a", "gradius4", "Gradius IV", "Asia, AAC", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"gradius4ja", "gradius4", "Gradius IV", "Japan, JAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"gradius4aa", "gradius4", "Gradius IV", "Asia, AAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"nbapbp", "", "NBA Play By Play", "USA, UAB", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"nbapbpua", "nbapbp", "NBA Play By Play", "USA, UAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"nbaatw", "nbapbp", "NBA Play By Play", "Europe, NBA All The Way, EAB", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"nbaatwa", "nbapbp", "NBA Play By Play", "Europe, NBA All The Way, EAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"nbapbpa", "nbapbp", "NBA Play By Play", "Asia, AAB", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"nbapbpaa", "nbapbp", "NBA Play By Play", "Asia, AAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"nbapbpj", "nbapbp", "NBA Play By Play", "Japan, JAB", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
-    {"nbapbpja", "nbapbp", "NBA Play By Play", "Japan, JAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2},
+    {"gticlubu", "gticlub", "GTI Club", "USA, UAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1, NULL},
+    {"gticlub", "", "GTI Club", "Europe, EAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1, NULL},
+    {"gticluba", "gticlub", "GTI Club", "Asia, AAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1, NULL},
+    {"gticlubj", "gticlub", "GTI Club", "Japan, JAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1, NULL},
+    {"slrasslt", "", "Solar Assault", "USA, UAA", 1997, "GTI Club", "Analog stick, %d buttons", 3, 1, NULL},
+    {"slrassltj", "slrasslt", "Solar Assault", "Japan, Revised, JAA", 1997, "GTI Club", "Analog stick, %d buttons", 3, 1, NULL},
+    {"slrassltj1", "slrasslt", "Solar Assault", "Japan, JAA", 1997, "GTI Club", "Analog stick, %d buttons", 3, 1, NULL},
+    {"hangpltu", "hangplt", "Hang Pilot", "USA, UAA", 1997, "GTI Club", "Control bar, two screens", 0, 1, NULL},
+    {"hangplt", "", "Hang Pilot", "Japan, JAB", 1997, "GTI Club", "Control bar, two screens", 0, 1, NULL},
+    {"midnrun", "", "Midnight Run: Road Fighter 2", "Europe, 1.11, EAA", 1995, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
+    {"midnruna2", "midnrun", "Midnight Run: Road Fighter 2", "Asia, 1.10, AAA, newer sound", 1995, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
+    {"midnruna", "midnrun", "Midnight Run: Road Fighter 2", "Asia, 1.10, AAA, older sound", 1995, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
+    {"midnrunj", "midnrun", "Midnight Run: Road Fighter 2", "Japan, 1.10, JAD", 1995, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
+    {"windheatu", "windheat", "Winding Heat", "USA, 2.22, UBC", 1996, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
+    {"windheat", "", "Winding Heat", "Europe, 2.11, EAA", 1996, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
+    {"windheata", "windheat", "Winding Heat", "Asia, 2.11, AAA", 1996, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
+    {"windheatj", "windheat", "Winding Heat", "Japan, 2.11, JAA", 1996, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
+    {"waveshrk", "jetwave", "Jet Wave", "USA, Wave Shark, 1.04, UAB", 1996, "ZR107", "Handlebar, throttle, %d button", 1, 1, NULL},
+    {"jetwave", "", "Jet Wave", "Europe, 1.04, EAB", 1996, "ZR107", "Handlebar, throttle, %d button", 1, 1, NULL},
+    {"jetwavej", "jetwave", "Jet Wave", "Japan, 1.04, JAB", 1996, "ZR107", "Handlebar, throttle, %d button", 1, 1, NULL},
+    {"gradius4u", "gradius4", "Gradius IV", "USA, UAC", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"gradius4ua", "gradius4", "Gradius IV", "USA, UAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"gradius4", "", "Gradius IV", "Japan, JAC", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"gradius4a", "gradius4", "Gradius IV", "Asia, AAC", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"gradius4ja", "gradius4", "Gradius IV", "Japan, JAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"gradius4aa", "gradius4", "Gradius IV", "Asia, AAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"nbapbp", "", "NBA Play By Play", "USA, UAB", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"nbapbpua", "nbapbp", "NBA Play By Play", "USA, UAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"nbaatw", "nbapbp", "NBA Play By Play", "Europe, NBA All The Way, EAB", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"nbaatwa", "nbapbp", "NBA Play By Play", "Europe, NBA All The Way, EAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"nbapbpa", "nbapbp", "NBA Play By Play", "Asia, AAB", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"nbapbpaa", "nbapbp", "NBA Play By Play", "Asia, AAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"nbapbpj", "nbapbp", "NBA Play By Play", "Japan, JAB", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"nbapbpja", "nbapbp", "NBA Play By Play", "Japan, JAA", 1998, "Hornet", "Joystick, %d buttons", 3, 2, NULL},
+    {"thrild2", "", "Thrill Drive 2", "Europe, EBB", 2001, "Viper", "Steering wheel, pedals", 0, 1, "a41b02"},
+    {"thrild2a", "thrild2", "Thrill Drive 2", "Asia, AAA", 2001, "Viper", "Steering wheel, pedals", 0, 1, "a41a02"},
+    {"thrild2j", "thrild2", "Thrill Drive 2", "Japan, JAA", 2001, "Viper", "Steering wheel, pedals", 0, 1, "a41a02"},
+    {"gticlub2ea", "gticlub2", "GTI Club 2: Corso Italiano", "Europe, Driving Party, EAA", 2000, "Viper", "Steering wheel, pedals, handbrake", 0, 1, "941a02"},
+    {"gticlub2", "", "GTI Club 2: Corso Italiano", "Japan, JAB", 2000, "Viper", "Steering wheel, pedals, handbrake", 0, 1, "941b02"},
+    {"xtrial", "", "Xtrial Racing", "Japan, JAB", 2002, "Viper", "Steering wheel, pedals, handbrake", 0, 1, "b4xb02"},
+    {"code1d", "", "Code One Dispatch", "USA, 1.21, UAD", 2000, "Viper", "Steering wheel, pedals, %d button", 1, 1, "922d02"},
+    {"code1db", "code1d", "Code One Dispatch", "USA, 1.16, UAB", 2000, "Viper", "Steering wheel, pedals, %d button", 1, 1, "922b02"},
+    {"jpark3u", "jpark3", "Jurassic Park III", "USA, UBC", 2001, "Viper", "Light gun, %d button", 1, 2, "b41c02"},
+    {"jpark3", "", "Jurassic Park III", "Europe, EBC", 2001, "Viper", "Light gun, %d button", 1, 2, "b41c02"},
 };
 
 /* the set: a path's file name without its folder and extension (gradius4.zip, gradius4.7z, gradius4); -1 not listed */
@@ -72,13 +83,36 @@ static int find(const char *path)
 }
 
 /* The sets a game on an NFS share is copied with before it starts (src/main.c, nfs_copy_begin): its own and its parent's,
- * one a line; -1 for a set not on the list */
+ * and a Viper game's board's (kviper), one a line; -1 for a set not on the list */
 int arcade_sets_of(const char *name, char *out, size_t size)
 {
     const int i = find(name);
     if (i < 0)
         return -1;
-    return snprintf(out, size, GAMES[i].parent[0] ? "%s\n%s\n" : "%s\n", GAMES[i].name, GAMES[i].parent);
+    return snprintf(out, size, "%s\n%s%s%s", GAMES[i].name, GAMES[i].parent, GAMES[i].parent[0] ? "\n" : "",
+                    GAMES[i].disk ? "kviper\n" : "");
+}
+
+/* A game's disk image, for `where` 0, 1, 2...: each place it may be in, from the folder `dir` with its zip (MAME's own
+ * places, <set>/ and <parent>/, then the same in a chd or chds folder in it or beside it). False past the last one, and
+ * for a game without one. `own` gets where MAME looks first, from the zip's folder: <set>/<disk>.chd. */
+bool konami_disk_path(const char *name, const char *dir, int where, char *out, size_t size, char *own, size_t own_size)
+{
+    static const char *const FOLDERS[] = {"", "/chd", "/chds", "/CHD", "/CHDs", "/../chd", "/../chds", "/../CHD", "/../CHDs"};
+    const int i = find(name);
+    if (i < 0 || !GAMES[i].disk || where < 0 || where >= (int)(sizeof(FOLDERS) / sizeof(FOLDERS[0])) * 2)
+        return false;
+    snprintf(own, own_size, "%s/%s.chd", GAMES[i].name, GAMES[i].disk);
+    const char *folder = FOLDERS[where / 2], *slash = strrchr(dir, '/');
+    int up = (int)strlen(dir); /* beside the zip's folder: its own name taken off */
+    if (!strncmp(folder, "/..", 3))
+    {
+        folder += 3;
+        up = slash ? (int)(slash - dir) : up;
+    }
+    snprintf(out, size, "%.*s%s/%s/%s.chd", up, dir, folder,
+             where % 2 && GAMES[i].parent[0] ? GAMES[i].parent : GAMES[i].name, GAMES[i].disk);
+    return true;
 }
 
 bool arcade_game_info(const char *path, ArcadeGame *out)

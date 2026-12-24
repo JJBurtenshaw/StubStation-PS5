@@ -35,6 +35,8 @@ bool arcade_game_info(const char *path, ArcadeGame *out);
  * be started once with Test held, to write its EEPROM */
 bool konami_analog_game(const char *path);
 bool konami_needs_setup(const char *path);
+/* where a Viper game's disk image (.chd) may be: see konami_games.c */
+bool konami_disk_path(const char *name, const char *dir, int where, char *out, size_t size, char *own, size_t own_size);
 #endif
 
 #if defined(STATION_ARCADE_ART)

@@ -11,10 +11,11 @@
 #   tools/build-mame.sh   -> build/mame-ps5/libmame.a
 #
 # KonamiStation's subset, MAME_SUBSET=konami (cores/mame/patches-konami: the PowerPC and SHARC recompilers' code in the
-# PS5's executable memory, and the drawing threads), Konami's 3D boards of 1996 to 1999:
+# PS5's executable memory, and the drawing threads), Konami's 3D boards of 1995 to 2002:
 #   Hornet (Gradius IV)               src/mame/konami/hornet.cpp
 #   GTI Club (Solar Assault)          src/mame/konami/gticlub.cpp
-#   ZR107                             src/mame/konami/zr107.cpp
+#   ZR107 (Midnight Run, Jet Wave)    src/mame/konami/zr107.cpp
+#   Viper (Thrill Drive 2)            src/mame/konami/viper.cpp
 #
 #   MAME_SUBSET=konami tools/build-mame.sh   -> build/mame-konami-ps5/libmame.a
 #
@@ -45,7 +46,7 @@ stereo)
     ;;
 konami)
     out="$root/build/mame-konami-ps5"
-    games=src/mame/konami/hornet.cpp,src/mame/konami/gticlub.cpp,src/mame/konami/zr107.cpp
+    games=src/mame/konami/hornet.cpp,src/mame/konami/gticlub.cpp,src/mame/konami/zr107.cpp,src/mame/konami/viper.cpp
     patches=("$root"/cores/mame/patches/0003-ps5-no-ptys.patch "$root"/cores/mame/patches-konami/*.patch)
     ;;
 *) echo "MAME_SUBSET must be stereo or konami" >&2; exit 2 ;;
@@ -119,12 +120,16 @@ EOF
 chmod +x "$bin/cc"
 ln -sf cc "$bin/c++"
 
+# (another list of drivers: its projects made again)
+regenie=
+[[ ! -f $out/.games || $(cat "$out/.games") == "$games" ]] || regenie=1
 # REGENIE empty: its projects made again only when MAME's scripts change (made again, every file is compiled again)
 echo "==> [mame] building $version ($jobs jobs)"
-make -C "$src" -f Makefile.libretro SUBTARGET="$subset" SOURCES="$games" NOWERROR=1 REGENIE= \
+make -C "$src" -f Makefile.libretro SUBTARGET="$subset" SOURCES="$games" NOWERROR=1 REGENIE=$regenie \
     OVERRIDE_CC="$bin/cc" OVERRIDE_CXX="$bin/c++" OVERRIDE_AR="$ar" -j"$jobs" >"$out/build.log" 2>&1 ||
     { grep -E 'error:|Error [0-9]' "$out/build.log" | head -40 >&2; echo "building MAME failed: $out/build.log" >&2; exit 1; }
 
+echo "$games" >"$out/.games"
 echo "==> [mame] isolating its symbols"
 b="$src/build/libretro"
 o="$b/obj/x64/libretro"

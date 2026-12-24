@@ -533,6 +533,9 @@ static void menu_reset_confirmed(void)
         return;
     }
     host_reset();
+#if defined(STATION_KONAMI)
+    app_konami_restarted();
+#endif
     ra_reset();
     app_toast("Console reset");
     app.screen = SCREEN_GAME;

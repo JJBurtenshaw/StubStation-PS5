@@ -14,19 +14,19 @@
                                                         * menu as it starts; a set on an NFS share is copied, with its
                                                         * parent's, before it starts (src/main.c, nfs_copy_begin) */
 #define STATION_MAME_FOLDER 1                          /* a MAME ROMs folder read as it is: the sets on the game list */
-#define STATION_BIOS_SETS "konami"                     /* (these boards have no BIOS set: a name no set has) */
+#define STATION_BIOS_SETS "kviper"                     /* the Viper board's own zip, beside its games */
 #define STATION_ARCADE_PADS 1                          /* a coin on a touchpad press */
 #define STATION_TEST_MENU 1                            /* Enable Test Menu in the game menu: D-pad up Test, down Service */
 #define STATION_GAME_HELP 1                            /* the buttons' help as a game starts (Settings > Controls) */
 #define STATION_NO_QUICK_RESUME 1                      /* Quick resume off at first: MAME's states of these boards aren't sure to work */
 #define STATION_SPEED_READOUT 1                        /* Show FPS says the game's speed and how much faster it could run,
                                                         * and is on at first */
-#define STATION_ARCADE_SYSTEMS "Konami GTI Club, ZR107 and Hornet" /* under the logo as it starts */
+#define STATION_ARCADE_SYSTEMS "Konami ZR107, GTI Club, Hornet and Viper" /* under the logo as it starts */
 #define SwanStationPS5_NAME "KonamiStation"            /* identifiers: network requests' User-Agent, Vulkan's app name */
 #define SwanStationPS5_TITLE "KonamiStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98665"          /* also in systems/konami/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/KonamiStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.1.1" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.2.0" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "Konami"                   /* the system, in the interface's texts */
 #define STATION_CORE_NAME "MAME"                     /* the emulator */

@@ -61,6 +61,9 @@ typedef struct
 
 extern App app;
 
+#if defined(STATION_KONAMI)
+void app_konami_restarted(void); /* the game reset from its menu: its startup runs fast again */
+#endif
 void app_toast(const char *message); /* translated, shown for 2.5 s */
 /* A question over the screen: `title` and `message` (translated), X `yes` runs `action`, Circle leaves it (main.c) */
 void app_confirm_open(int icon, const char *title, const char *message, const char *yes, void (*action)(void));

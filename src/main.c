@@ -101,6 +101,7 @@ static void konami_setup_load(const Game *g)
     konami_setup_path(path, sizeof(path));
     konami_setup = konami_needs_setup(g->path) && !config_peek_bool_or(path, g->id, false) ? SETUP_START : SETUP_NONE;
     konami_setup_time = 0;
+    app_konami_restarted();
 }
 
 /* as it is closed */
@@ -117,6 +118,49 @@ static void konami_setup_keep(const Game *g)
         SwanStationPS5_log("cabinet setup: %s for %s", ok ? "kept" : "couldn't be kept", g->id);
     }
     konami_setup = SETUP_NONE;
+}
+
+/* A game's startup (GTI Club counts its cabinet's checks down for most of a minute) runs as fast as the emulator can,
+ * silent, until the game draws: its picture no longer text on black for half a second. Or a button is pressed, or two
+ * minutes of the game's time have gone (it has stopped at an error, say). */
+static bool startup_fast;
+static double startup_seconds; /* the game's own */
+static int startup_drawn;      /* its frames in a row that aren't text on black */
+
+void app_konami_restarted(void)
+{
+    startup_fast = true;
+    startup_seconds = 0;
+    startup_drawn = 0;
+}
+
+static void startup_over(const char *why)
+{
+    startup_fast = false;
+    SwanStationPS5_log("startup: %.1f s of the game's time run fast, until %s", startup_seconds, why);
+}
+
+/* each frame, with the first pad's buttons as the player presses them */
+static void startup_buttons(uint32_t buttons)
+{
+    static uint32_t before;
+    if (startup_fast && startup_seconds > 2.0 && (buttons & ~before))
+        startup_over("a button was pressed");
+    before = buttons;
+}
+
+/* after each of the game's frames; true while the next one is to follow at once */
+static bool startup_frame(void)
+{
+    if (!startup_fast)
+        return false;
+    startup_seconds += host_fps() > 1.0 ? 1.0 / host_fps() : 1.0 / 60.0;
+    startup_drawn = host_picture_lit() > 0.25f ? startup_drawn + 1 : 0;
+    if (startup_drawn >= 30)
+        startup_over("it drew its picture");
+    else if (startup_seconds > 120.0)
+        startup_over("two minutes had gone");
+    return startup_fast;
 }
 
 /* each frame, on the first pad as the core gets it */
@@ -3630,6 +3674,24 @@ static void nfs_copy_folder(char *out, size_t size)
     path_join(out, size, app.paths.cache, "nfs-game");
 }
 
+#if defined(STATION_KONAMI)
+/* a Viper game's disk image: found in `from`, and MAME's place for it in `own` ("<set>/<disk>.chd"). True when the game
+ * has none or it is there; for a game on the console, only where MAME reads it */
+static bool konami_disk_find(const char *name, const char *dir, char *from, size_t size, char *own, size_t own_size)
+{
+    const bool share = strncmp(dir, "/nfs/", 5) == 0;
+    struct stat st;
+    from[0] = own[0] = '\0';
+    int i = 0;
+    for (; konami_disk_path(name, dir, i, from, size, own, own_size) && (share || i < 2); ++i)
+        if (stat(from, &st) == 0 && S_ISREG(st.st_mode))
+            return true;
+    from[0] = '\0';
+    return i == 0;
+}
+static char nc_disk[SwanStationPS5_PATH_MAX]; /* its file on the share, for the copy whose name has a folder */
+#endif
+
 /* The next set that is on the share: its copy begun. False when none is left. */
 static bool nfs_copy_next(void)
 {
@@ -3638,6 +3700,15 @@ static bool nfs_copy_next(void)
     for (; nc.at < nc.count; ++nc.at)
     {
         snprintf(nc_from, sizeof(nc_from), "%s/%s", nc.dir, nc.sets[nc.at]);
+#if defined(STATION_KONAMI)
+        const char *in = strchr(nc.sets[nc.at], '/');
+        if (in)
+        {
+            str_copy(nc_from, sizeof(nc_from), nc_disk);
+            snprintf(nc_to, sizeof(nc_to), "%s/%.*s", folder, (int)(in - nc.sets[nc.at]), nc.sets[nc.at]);
+            mkdir(nc_to, 0777);
+        }
+#endif
         struct stat st;
         if (stat(nc_from, &st) != 0 || !S_ISREG(st.st_mode))
         {
@@ -3672,6 +3743,22 @@ static bool nfs_copy_next(void)
  * again); false when the game isn't on a share, or its copy is ready in `path` */
 static bool nfs_copy_begin(int index, bool resume, const Game *g, char *path, size_t size)
 {
+#if defined(STATION_KONAMI)
+    char disk_own[64] = "";
+    if (!(nc.ready[0] && nc.index == index))
+    {
+        const char *slash = strrchr(g->path, '/');
+        char disk_dir[SwanStationPS5_PATH_MAX];
+        snprintf(disk_dir, sizeof(disk_dir), "%.*s", slash ? (int)(slash - g->path) : 0, g->path);
+        if (!konami_disk_find(g->path, disk_dir, nc_disk, sizeof(nc_disk), disk_own, sizeof(disk_own)))
+        {
+            char text[300];
+            snprintf(text, sizeof(text), "%s %s", tr("This game also needs its disk image, in a folder beside its zip:"), disk_own);
+            app_toast_for(text, 8.0f);
+            return true;
+        }
+    }
+#endif
     if (strncmp(g->path, "/nfs/", 5) != 0)
         return false;
     char folder[SwanStationPS5_PATH_MAX];
@@ -3720,6 +3807,10 @@ static bool nfs_copy_begin(int index, bool resume, const Game *g, char *path, si
             ++nc.count;
         }
     snprintf(nc.dir, sizeof(nc.dir), "%.*s", (int)(file - 1 - g->path), g->path);
+#if defined(STATION_KONAMI)
+    if (disk_own[0] && nc.count < NFS_COPY_SETS)
+        str_copy(nc.sets[nc.count++], sizeof(nc.sets[0]), disk_own);
+#endif
     /* the copies of another game go: only this one's are kept */
     mkdir(app.paths.cache, 0777);
     mkdir(folder, 0777);
@@ -3738,6 +3829,30 @@ static bool nfs_copy_begin(int index, bool resume, const Game *g, char *path, si
             {
                 char old[SwanStationPS5_PATH_MAX];
                 path_join(old, sizeof(old), folder, e->d_name);
+#if defined(STATION_KONAMI)
+                /* a disk image's folder: this game's kept, another's emptied first */
+                bool own_disk = false;
+                for (int i = 0; i < nc.count; ++i)
+                {
+                    const char *in = strchr(nc.sets[i], '/');
+                    own_disk |= in && strlen(e->d_name) == (size_t)(in - nc.sets[i]) &&
+                                !strncmp(e->d_name, nc.sets[i], (size_t)(in - nc.sets[i]));
+                }
+                if (own_disk)
+                    continue;
+                DIR *inside = opendir(old);
+                struct dirent *f;
+                while (inside && (f = readdir(inside)) != NULL)
+                {
+                    char image[SwanStationPS5_PATH_MAX];
+                    if (f->d_name[0] == '.')
+                        continue;
+                    path_join(image, sizeof(image), old, f->d_name);
+                    remove(image);
+                }
+                if (inside)
+                    closedir(inside);
+#endif
                 remove(old);
             }
         }
@@ -4760,6 +4875,7 @@ static void game_screen(PadState *pads)
     arcade_cabinet_buttons(pads);
 #endif
 #if defined(STATION_KONAMI)
+    startup_buttons(pads[0].buttons);
     konami_setup_run(&pads[0]);
 #endif
     host_set_pads(pads);
@@ -4842,6 +4958,8 @@ static void game_screen(PadState *pads)
     /* Nuclear Rush's "Checking for head tracker": the Sega VR driver's own 5-second wait after resetting the headset,
      * a busy loop with nothing on screen moving, run through fast */
     const bool segavr_wait = host_segavr_waiting();
+#elif defined(STATION_KONAMI)
+    const bool segavr_wait = startup_fast && !back; /* a game's startup */
 #else
     const bool segavr_wait = false;
 #endif
@@ -5031,6 +5149,11 @@ static void game_screen(PadState *pads)
         host_run_frame();
         ra_frame();
         play_rewind_record();
+#if defined(STATION_KONAMI)
+        /* as many of the startup's frames as fit in one of the screen's; the first one after it at its own time */
+        if (segavr_wait && (!startup_frame() || plat_ticks_us() - emu_start > 12000))
+            runs = i + 1;
+#endif
         if (ahead > 0 && i == runs - 1 && ahead_state && host_state_size() == ahead_size &&
             host_serialize(ahead_state, ahead_size))
         {
@@ -5104,6 +5227,11 @@ static void game_screen(PadState *pads)
                                app.settings.framegen == 2 ? "x4" : app.settings.framegen ? "x2" : "off",
                                plat_framegen_times() > 1 ? plat_framegen_times() : 1);
         }
+#if defined(STATION_KONAMI)
+        const uint32_t changed = host_pictures_changed();
+        if (app.screen == SCREEN_GAME && !startup_fast)
+            SwanStationPS5_log("game: %u new pictures in %d frames", changed, (int)emu_frames);
+#endif
         emu_us = 0;
         emu_frames = 0;
         loops = 0;
