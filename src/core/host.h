@@ -123,6 +123,10 @@ bool embedded_host_capture(uint8_t *rgba, int w, int h);
 #endif
 
 int host_disc_count(void);
+/* NaomiStation, a game on two linked boards (F355 Challenge Twin): the board shown, 1 the screen board (the game) or 2
+ * the main board (its boot, errors and test menu); 0 when the game has one board */
+int host_multiboard_screen(void);
+void host_multiboard_screen_set(int screen);
 int host_disc_index(void);
 bool host_disc_select(int index);
 

@@ -292,8 +292,15 @@ static const Row CONTROLS[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(negcon), OFF_ON, 2, 0},
     {NULL, "Touchpad as a mouse", "Games that support the PlayStation Mouse (Discworld, Lemmings...): slide a finger on the {Touchpad} to move the pointer; {R2} or {Cross} clicks, {L2} or {Circle} right-clicks.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(touch_mouse), OFF_ON, 2, 0},
+#if defined(STATION_NAOMI)
+    {NULL, "Light gun", "Light gun and touchscreen games (Confidential Mission, The House of the Dead 2, Manic Panic Ghosts...): point the controller at the screen to aim (motion sensor), {R2} fires or touches, {L2} or {Square} shoots off the screen to reload, {L3} re-centres. Player 2 aims with the second controller. Automatic turns it on in those games.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(lightgun), LIGHTGUNS, 3, 0},
+    {NULL, "Touchpad for touchscreen games", "Manic Panic Ghosts, Touch de Zunou, Touch de Uno...: touch the {Touchpad} where you want to touch the screen, instead of aiming with the motion sensor. Pressing the {Touchpad} down still puts in a coin.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(touchpad_aim), OFF_ON, 2, 0},
+#else
     {NULL, "Light gun", "GunCon and Justifier games: point the controller at the screen to aim (motion sensor), {R2} fires, {L2} reloads, {L3} re-centres. Automatic turns it on in every game that supports a light gun.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(lightgun), LIGHTGUNS, 3, 0},
+#endif
     {"Buttons", "Touchpad shortcuts", "Hold the {Touchpad} and press: {R2} fast forward, {L2} rewind (turn Rewind on in System), {Square} screenshot, {Triangle} start/pause the timer, {Circle} reset it.",
      K_INFO, APPLY_NOW, SP_HOTKEYS, true, NO_FIELD, NULL, 0, 0},
     {NULL, "Button mapping", "Choose what each button of your controller presses.", K_ACTION,
@@ -389,7 +396,11 @@ static const Row LIBRARY[] = {
      APPLY_NOW, SP_STATS, true, NO_FIELD, NULL, 0, 0},
     {NULL, "Memory cards", "Every game's memory card: see the saves, export a card, import one.", K_ACTION,
      APPLY_NOW, SP_MEMCARDS, true, NO_FIELD, NULL, 0, 0},
-#if defined(STATION_NON_GAMES)
+#if defined(STATION_NON_GAMES) && defined(STATION_NAOMI)
+    {NULL, "Hide non-working games and non-games",
+     "Games that can't be played on one cabinet here (they need linked cabinets or satellite seats, an online network, a card reader or a keyboard), and sets that aren't games: test boards and the satellite units of linked cabinets. On hides them (from every category and from search). A hidden game's Details says why. Nothing is deleted.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(hide_unlicensed), SHOWN_HIDDEN, 2, 0},
+#elif defined(STATION_NON_GAMES)
     {NULL, "Hide non-games",
      "Sets that aren't games to play: firmware and update discs, setup and test utilities, the satellite units of linked cabinets. On hides them (from every category and from search). Nothing is deleted.",
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(hide_unlicensed), SHOWN_HIDDEN, 2, 0},
