@@ -1,0 +1,300 @@
+--- a/src/devices/cpu/powerpc/ppc.h
++++ b/src/devices/cpu/powerpc/ppc.h
+@@ -626,6 +626,8 @@
+ 	void note_code_page(uint32_t page) { if (page != m_codewrite_skip_page) { m_codepage_bits[page >> 3] |= 1 << (page & 7); m_core->m_codepage_any = 1; } }
+ 	bool code_page_has_code(offs_t addr) const { uint32_t const page = (addr >> 12) & 0xfffff; return BIT(m_codepage_bits[page >> 3], page & 7); }
+ 	bool invalidate_code_range(offs_t start, offs_t end);
++	void compile_time_tlb_fill(offs_t pc);
++	void tlb_fill_translated(offs_t pc, offs_t address, int intent);
+ 
+ 	// reservation granularity
+ 	uint32_t m_reservation_mask;
+@@ -737,6 +739,7 @@
+ 	void static_generate_exception(uint8_t exception, int recover, const char *name);
+ 	void static_generate_memory_accessor(int mode, int size, bool iswrite, bool ismasked, bool isreserve, const char *name, uml::code_handle *&handleptr, uml::code_handle *masked);
+ 	void static_generate_swap_tgpr();
++	void static_generate_memory_handlers();
+ 	void static_generate_lsw_entries(int mode);
+ 	void static_generate_stsw_entries(int mode);
+ 	void static_generate_fpscr_finish();
+--- a/src/devices/cpu/powerpc/ppccom.cpp
++++ b/src/devices/cpu/powerpc/ppccom.cpp
+@@ -979,7 +979,28 @@
+ 
+ 		// add the shared floating-point status-flag finalizer
+ 		static_generate_fpscr_finish();
++	}
++	catch (drcuml_block::abort_compilation &)
++	{
++		fatalerror("Error generating PPC static handlers\n");
++	}
++
++	/* mark the cache dirty so it is updated on next execute */
++	m_cache_dirty = true;
++}
+ 
++/*-------------------------------------------------
++    static_generate_memory_handlers - generate the
++    memory accessor subroutines.  These bake in
++    the fast RAM regions, so they are generated at
++    the first reset, after the driver has added
++    its fast RAM regions
++-------------------------------------------------*/
++
++void ppc_device::static_generate_memory_handlers()
++{
++	try
++	{
+ 		/* add subroutines for memory accesses */
+ 		for (int mode = 0; mode < 8; mode++)
+ 		{
+@@ -1009,9 +1030,6 @@
+ 	{
+ 		fatalerror("Error generating PPC static handlers\n");
+ 	}
+-
+-	/* mark the cache dirty so it is updated on next execute */
+-	m_cache_dirty = true;
+ }
+ 
+ void ppc_device::state_export(const device_state_entry &entry)
+@@ -1218,6 +1236,10 @@
+ 
+ void ppc_device::device_reset()
+ {
++	// the memory accessors are generated once, after the driver has added its fast RAM regions
++	if (!m_read8[0])
++		static_generate_memory_handlers();
++
+ 	/* initialize the OEA state */
+ 	if (m_cap & PPCCAP_OEA)
+ 	{
+@@ -1536,7 +1558,38 @@
+ 	offs_t address = m_core->param0;
+ 	if(ppccom_translate_address_internal(m_core->param1, false, address) > 1)
+ 		return;
+-	vtlb_fill(m_core->param0, address, m_core->param1);
++	tlb_fill_translated(m_core->param0, address, m_core->param1);
++}
++
++
++/*-------------------------------------------------
++    tlb_fill_translated - cache a translation,
++    first retiring a stale entry for the same
++    effective page that maps a different physical
++    page
++-------------------------------------------------*/
++
++void ppc_device::tlb_fill_translated(offs_t pc, offs_t address, int intent)
++{
++	vtlb_entry const entry = vtlb_table()[pc >> 12];
++	if ((entry & FLAG_VALID) && !(entry & FLAG_FIXED) && ((entry ^ address) & ~uint32_t(POWERPC_MIN_PAGE_MASK)))
++		vtlb_flush_address(pc);
++
++	vtlb_fill(pc, address, intent);
++}
++
++
++/*-------------------------------------------------
++    compile_time_tlb_fill - fill the fetch TLB
++    entry for a page the recompiler is about to
++    validate
++-------------------------------------------------*/
++
++void ppc_device::compile_time_tlb_fill(offs_t pc)
++{
++	offs_t address = pc;
++	if (ppccom_translate_address_internal(TR_FETCH, false, address) <= 1)
++		tlb_fill_translated(pc, address, TR_FETCH);
+ }
+ 
+ 
+@@ -1562,7 +1615,13 @@
+ void ppc_device::ppc_check_translation(ppc_entry_check *chk)
+ {
+ 	offs_t addr = chk->pc;
+-	if (ppccom_translate_address_internal(TR_FETCH, false, addr) <= 1 && addr == chk->physpc)
++	if (ppccom_translate_address_internal(TR_FETCH, false, addr) > 1)
++	{
++		// Not mapped right now, which on a 603 only means the page is not in the TLB.
++		// The code may still be valid, so take the fetch fault and check again afterwards.
++		m_core->param1 = 2;
++	}
++	else if (addr == chk->physpc)
+ 	{
+ 		// mapping unchanged; the block stays valid for the current generation
+ 		chk->generation = m_core->m_translation_generation;
+@@ -1570,7 +1629,7 @@
+ 	}
+ 	else
+ 	{
+-		// the code moved (or is no longer mapped); recompile at next entry
++		// the code moved; recompile at next entry
+ 		m_core->param1 = 1;
+ 	}
+ }
+@@ -1773,6 +1832,12 @@
+ 	if (m_core->spr[SPR603_RPA] & 0x80)
+ 		flags |= WRITE_ALLOWED | USER_WRITE_ALLOWED;
+ 
++	// The instruction and data TLB entries for a page share one entry here: loading one of them
++	// must not take away the write permission the other already gave to the same physical page.
++	vtlb_entry const old = vtlb_table()[address >> 12];
++	if (((old & (FLAG_FIXED | FLAG_VALID)) == (FLAG_FIXED | FLAG_VALID)) && !((old ^ m_core->spr[SPR603_RPA]) & 0xfffff000))
++		flags |= old & (WRITE_ALLOWED | USER_WRITE_ALLOWED);
++
+ 	// load the entry
+ 	vtlb_load(entrynum, 1, address, (m_core->spr[SPR603_RPA] & 0xfffff000) | flags);
+ }
+--- a/src/devices/cpu/powerpc/ppcdrc.cpp
++++ b/src/devices/cpu/powerpc/ppcdrc.cpp
+@@ -45,6 +45,9 @@
+ #define MODE_PROTECTION                 0x02        /* 4XX */
+ #define MODE_USER                       0x04
+ 
++// physical page and valid bit only: an entry's permissions may change without remapping the page
++#define VTLB_MAPPING_MASK               (~vtlb_entry(POWERPC_MIN_PAGE_MASK) | FLAG_VALID)
++
+ /* exit codes */
+ #define EXECUTE_OUT_OF_CYCLES           0
+ #define EXECUTE_MISSING_CODE            1
+@@ -308,8 +311,23 @@
+     regenerate static code
+ -------------------------------------------------*/
+ 
++// KonamiStation: for the log, what translating the game's code took since the last report
++static u32 s_blocks_compiled, s_cache_flushes;
++static osd_ticks_t s_compile_ticks;
++
++std::string ppc_drc_report()
++{
++	std::string line = util::string_format("CPU: %u pieces of code translated in %u ms, %u flushes\n",
++			s_blocks_compiled, u32(s_compile_ticks * 1000 / osd_ticks_per_second()), s_cache_flushes);
++	s_blocks_compiled = s_cache_flushes = 0;
++	s_compile_ticks = 0;
++	return line;
++}
++
+ void ppc_device::code_flush_cache()
+ {
++	s_cache_flushes++;
++
+ 	// empty the transient cache contents
+ 	m_drcuml->reset();
+ 
+@@ -339,6 +357,7 @@
+ 	bool override = false;
+ 
+ 	auto profile = g_profiler.start(PROFILER_DRC_COMPILE);
++	osd_ticks_t const compile_start = osd_ticks();
+ 
+ 	// get a description of this sequence
+ 	desclist = m_drcfe->describe_code(pc, (mode & MODE_LITTLE_ENDIAN) != 0);
+@@ -371,6 +390,15 @@
+ 				}
+ 				assert(seqlast != nullptr);
+ 
++				// a page that could not be translated is not compiled into this block; leave it to the code compiled there
++				if ((seqhead != desclist) && seqhead->compiler_page_fault())
++				{
++					UML_LABEL(block, seqhead->pc | 0x80000000);                                     // label   seqhead->pc | 0x80000000
++					UML_HASHJMP(block, m_core->mode, seqhead->pc, *m_nocode);                       // hashjmp <mode>,seqhead->pc,nocode
++					continue;
++				}
++				const bool unmapped_tail = (seqlast != desclist) && seqlast->compiler_page_fault();
++
+ 				// remember that the effective pages this sequence covers now hold compiled
+ 				// code, so a later TLB invalidation of one of them can trigger a flush
+ 				for (uint32_t pg = seqhead->pc >> 12; pg <= (seqlast->pc >> 12); pg++)
+@@ -413,7 +441,7 @@
+ 					UML_LABEL(block, seqhead->pc | 0x80000000);                                     // label   seqhead->pc | 0x80000000
+ 				}
+ 				// iterate over instructions in the sequence and compile them
+-				for (curdesc = seqhead; curdesc != seqlast->next(); curdesc = curdesc->next())
++				for (curdesc = seqhead; curdesc != (unmapped_tail ? seqlast : seqlast->next()); curdesc = curdesc->next())
+ 				{
+ 					generate_sequence_instruction(block, &compiler, curdesc);                  // <instruction>
+ 				}
+@@ -422,6 +450,11 @@
+ 				{
+ 					nextpc = pc;
+ 				}
++				// stop in front of a page that could not be translated
++				else if (unmapped_tail)
++				{
++					nextpc = seqlast->pc;
++				}
+ 				// otherwise we just go to the next instruction
+ 				else
+ 				{
+@@ -455,6 +488,9 @@
+ 	// The 601 write watcher holds one page's code bit clear across exactly this
+ 	// recompile, so clear it.
+ 	m_codewrite_skip_page = ~uint32_t(0);
++
++	s_blocks_compiled++;
++	s_compile_ticks += osd_ticks() - compile_start;
+ }
+ 
+ 
+@@ -795,7 +831,10 @@
+ 	UML_LOAD(block, I1, (void *)vtlb_table(), I1, SIZE_DWORD, SCALE_x4);    // load    i1,[vtlb],i1,dword
+ 	UML_TEST(block, I1, FETCH_ALLOWED);                                     // test    i1,FETCH_ALLOWED
+ 	UML_JMPc(block, COND_Z, isi = label++);                                 // jmp     isi,z
+-	UML_CMP(block, I2, 0);                                                  // cmp     i2,0
++	// If the stale entry didn't allow fetches (flushed, or only filled by data accesses
++	// so far), the block itself may still be valid: re-enter it and let its TLB check
++	// decide.  Only recompile if a fetchable mapping was replaced.
++	UML_TEST(block, I2, FETCH_ALLOWED);                                     // test    i2,FETCH_ALLOWED
+ 	UML_JMPc(block, COND_NZ, exit = label++);                               // jmp     exit,nz
+ 	UML_HASHJMP(block, mem(&m_core->mode), I0, *m_nocode);                  // hashjmp <mode>,i0,nocode
+ 	UML_LABEL(block, exit);                                                 // exit:
+@@ -1744,12 +1783,22 @@
+ 	chk->physpc = seqhead->physpc ^ ((mode & MODE_LITTLE_ENDIAN) ? 4 : 0);
+ 
+ 	uml::code_label const gen_current = compiler->labelnum++;
++
++	// the TLB mismatch handler recovers the PC from the map variables
++	UML_MAPVAR(block, MAPVAR_PC, seqhead->pc);                             // mapvar  PC,seqhead->pc
++	UML_MAPVAR(block, MAPVAR_CYCLES, compiler->cycles);                    // mapvar  CYCLES,compiler->cycles
+ 	UML_LOAD(block, I0, &chk->generation, 0, SIZE_DWORD, SCALE_x1);        // load    i0,chk->generation
+ 	UML_CMP(block, I0, mem(&m_core->m_translation_generation));            // cmp     i0,[m_translation_generation]
+ 	UML_JMPc(block, COND_E, gen_current);                                  // je      gen_current
+ 	UML_CALLC(block, cfunc_ppc_check_translation, chk);                    // callc   ppc_check_translation,chk
+-	UML_CMP(block, mem(&m_core->param1), 0);                               // cmp     [param1],0
+-	UML_EXHc(block, COND_NE, *m_nocode, seqhead->pc);                      // exhne   nocode,seqhead->pc
++
++	// if the code moved, recompile it
++	UML_CMP(block, mem(&m_core->param1), 1);                               // cmp     [param1],1
++	UML_EXHc(block, COND_E, *m_nocode, seqhead->pc);                       // exhe    nocode,seqhead->pc
++
++	// if the address does not translate, take the fault and keep the code
++	UML_CMP(block, mem(&m_core->param1), 2);                               // cmp     [param1],2
++	UML_EXHc(block, COND_E, *m_tlb_mismatch, 0);                           // exhe    tlb_mismatch,0
+ 
+ 	// gen_current:
+ 	UML_LABEL(block, gen_current);
+@@ -1881,6 +1930,12 @@
+ 	{
+ 		const vtlb_entry *tlbtable = vtlb_table();
+ 
++		// If the page's entry can't fetch at compile time (evicted, flushed, or only
++		// filled by data accesses so far), fill it for fetch as the TLB mismatch
++		// handler would.
++		if (!(tlbtable[desc->pc >> 12] & FETCH_ALLOWED))
++			compile_time_tlb_fill(desc->pc);
++
+ 		if (tlbtable[desc->pc >> 12] != 0)
+ 		{
+ 			if (PRINTF_MMU)
+@@ -1894,7 +1949,9 @@
+ 				UML_CALLC(block, cfunc_printf_debug, this);                                  // callc   printf_debug
+ 			}
+ 			UML_LOAD(block, I0, &tlbtable[desc->pc >> 12], 0, SIZE_DWORD, SCALE_x4);// load    i0,tlbtable[desc->pc >> 12],dword
+-			UML_CMP(block, I0, tlbtable[desc->pc >> 12]);                           // cmp     i0,*tlbentry
++			// only a different physical page makes the block stale, not the entry's permissions
++			UML_AND(block, I0, I0, VTLB_MAPPING_MASK);                              // and     i0,i0,VTLB_MAPPING_MASK
++			UML_CMP(block, I0, tlbtable[desc->pc >> 12] & VTLB_MAPPING_MASK);       // cmp     i0,*tlbentry & VTLB_MAPPING_MASK
+ 			UML_EXHc(block, COND_NE, *m_tlb_mismatch, 0);                  // exh     tlb_mismatch,0,NE
+ 		}
+ 

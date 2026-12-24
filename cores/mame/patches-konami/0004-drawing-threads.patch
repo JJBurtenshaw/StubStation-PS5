@@ -1,6 +1,16 @@
 --- a/src/devices/video/poly.h
 +++ b/src/devices/video/poly.h
-@@ -397,6 +397,12 @@
+@@ -162,7 +162,8 @@
+ 		else
+ 		{
+ 			// otherwise, reallocate and get rid of the chain
+-			realloc(m_max);
++			// leave room for growth, so a slightly busier picture doesn't take another allocation
++			realloc(std::max(m_max + 1, m_allocated + m_allocated / 4));
+ 			m_chain.reset();
+ 		}
+ 	}
+@@ -397,6 +398,12 @@
  		// do nothing if no queue; items will be processed on the next wait
  		if (m_queue == nullptr)
  			return;
@@ -13,7 +23,7 @@
  
  		// enqueue the items in contiguous chunks
  		while (start < m_unit.count())
-@@ -409,6 +415,37 @@
+@@ -409,6 +416,37 @@
  	}
  
  	static void *work_item_callback(void *param, int threadid);
@@ -51,7 +61,21 @@
  	void presave() { wait("pre-save"); }
  
  	// queue management
-@@ -666,7 +703,13 @@
+@@ -657,7 +695,13 @@
+ {
+ 	// early out if no units outstanding
+ 	if (m_unit.count() == 0)
++	{
++		// the object data of pictures clipped away entirely still has to go
++		if (m_object.count() > 1 || m_primitive.count() != 0)
++			for (auto array : m_arrays)
++				array->reset();
+ 		return;
++	}
+ 
+ #if TRACK_POLY_WAITS
+ 	int items = osd_work_queue_items(m_queue);
+@@ -666,7 +710,13 @@
  
  	// wait for all pending work items to complete
  	if (m_queue != nullptr)
@@ -77,7 +101,18 @@
  
 --- a/src/devices/video/voodoo_render.cpp
 +++ b/src/devices/video/voodoo_render.cpp
-@@ -1246,6 +1246,8 @@
+@@ -15,6 +15,10 @@
+ 
+ #include <bit>
+ 
++// KonamiStation: the log while a game runs (retromain.cpp), and what the PowerPC's recompiler did (ppcdrc.cpp)
++void retro_play_log(const char *line);
++std::string ppc_drc_report();
++
+ 
+ namespace voodoo {
+ 
+@@ -1246,6 +1250,8 @@
  	m_fogdelta_mask(0xff),
  	m_thread_stats(WORK_MAX_THREADS)
  {
@@ -86,7 +121,7 @@
  	// empty the hash table
  	std::fill(std::begin(m_raster_hash), std::end(m_raster_hash), nullptr);
  
-@@ -1360,7 +1362,54 @@
+@@ -1360,7 +1366,55 @@
  	// set the info and render the triangle
  	info->polys++;
  	poly.info = info;
@@ -125,15 +160,16 @@
 +		list.push_back(&entry.second);
 +	}
 +	std::sort(list.begin(), list.end(), [] (auto const *a, auto const *b) { return a->pixels > b->pixels; });
-+	osd_printf_info("3D: %u pictures: %u triangles and %u thousand pixels each, %u%% of them the general way; the board waited %u us for each\n",
++	retro_play_log(util::string_format("3D: %u pictures: %u triangles and %u thousand pixels each, %u%% of them the general way; the board waited %u us for each\n",
 +			m_logged_swaps, u32(m_drawn_triangles / m_logged_swaps), u32(m_drawn_pixels / m_logged_swaps / 1000),
 +			u32(m_drawn_pixels ? slow_pixels * 100 / m_drawn_pixels : 0),
-+			u32((waited() - m_logged_wait) * 1000000 / osd_ticks_per_second() / m_logged_swaps));
++			u32((waited() - m_logged_wait) * 1000000 / osd_ticks_per_second() / m_logged_swaps)).c_str());
 +	for (int i = 0; i < 12 && i < int(list.size()); i++)
-+		osd_printf_info("3D: RASTERIZER( 0x%02X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X ) // %u %u\n",
++		retro_play_log(util::string_format("3D: RASTERIZER( 0x%02X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X ) // %u %u\n",
 +				list[i]->params.generic(), list[i]->params.fbzcp().raw(), list[i]->params.alphamode().raw(),
 +				list[i]->params.fogmode().raw(), list[i]->params.fbzmode().raw(), list[i]->params.texmode0().raw(),
-+				list[i]->params.texmode1().raw(), list[i]->polys, u32(list[i]->pixels / 1000));
++				list[i]->params.texmode1().raw(), list[i]->polys, u32(list[i]->pixels / 1000)).c_str());
++	retro_play_log(ppc_drc_report().c_str());
 +	m_slow.clear();
 +	m_logged_swaps = 0;
 +	m_drawn_triangles = 0;
@@ -168,7 +204,18 @@
  	template<u32 GenericFlags, u32 FbzCp, u32 FbzMode, u32 AlphaMode, u32 FogMode, u32 TexMode0, u32 TexMode1>
 --- a/src/mame/konami/k001005.cpp
 +++ b/src/mame/konami/k001005.cpp
-@@ -26,6 +26,9 @@
+@@ -6,6 +6,10 @@
+ 
+ #include "corefloat.h"
+ 
++// KonamiStation: the log while a game runs (retromain.cpp), and what the PowerPC's recompiler did (ppcdrc.cpp)
++void retro_play_log(const char *line);
++std::string ppc_drc_report();
++
+ /*****************************************************************************/
+ /* Konami K001005 Polygon Renderer (KS10071) */
+ 
+@@ -26,6 +30,9 @@
  	: poly_manager<float, k001005_polydata, 10>(screen.machine())
  {
  	m_k001006 = k001006;
@@ -178,7 +225,7 @@
  
  	int const width = 512;
  	int const height = 384;
-@@ -104,6 +107,7 @@
+@@ -104,6 +111,7 @@
  
  void k001005_renderer::reset()
  {
@@ -186,7 +233,7 @@
  	m_3dfifo_ptr = 0;
  
  	m_vertexb_ptr = 0;
-@@ -122,6 +126,17 @@
+@@ -122,6 +130,18 @@
  
  void k001005_renderer::swap_buffers()
  {
@@ -195,8 +242,9 @@
 +	// KonamiStation: for the log
 +	if (++m_logged_swaps >= 1200)
 +	{
-+		osd_printf_info("3D: %u pictures: the board waited %u us for each\n", m_logged_swaps,
-+				u32((waited() - m_logged_wait) * 1000000 / osd_ticks_per_second() / m_logged_swaps));
++		retro_play_log(util::string_format("3D: %u pictures: the board waited %u us for each\n", m_logged_swaps,
++				u32((waited() - m_logged_wait) * 1000000 / osd_ticks_per_second() / m_logged_swaps)).c_str());
++		retro_play_log(ppc_drc_report().c_str());
 +		m_logged_swaps = 0;
 +		m_logged_wait = waited();
 +	}
@@ -204,7 +252,7 @@
  	m_fb_page ^= 1;
  
  	m_fb[m_fb_page].fill(0, m_cliprect);
-@@ -199,7 +214,7 @@
+@@ -199,7 +219,7 @@
  	bool const UseFog = extradata.fog_enable;
  
  	bool const WriteZ = true;
@@ -213,7 +261,7 @@
  
  	uint32_t texel = 0;
  	uint32_t texel_alpha = 0;
-@@ -592,6 +607,7 @@
+@@ -592,6 +612,7 @@
  		extra.fog_color = rgb_t(m_fog_r, m_fog_g, m_fog_b);
  		extra.fog_enable = (m_reg_fog_start != 0xffff) && !(cmd & 1);
  		extra.cmd = cmd;
@@ -221,7 +269,7 @@
  
  		extra.poly_color = rgb_t((polygon_color >> 24) & 0xff, polygon_color & 0xff, (polygon_color >> 8) & 0xff, (polygon_color >> 16) & 0xff);
  
-@@ -668,6 +684,8 @@
+@@ -668,6 +689,8 @@
  	uint32_t const *const fifo = m_3dfifo.get();
  	int index = 0;
  
@@ -230,7 +278,7 @@
  	do
  	{
  		uint32_t const cmd = fifo[index++];
-@@ -683,7 +701,7 @@
+@@ -683,7 +706,7 @@
  	while (index < m_3dfifo_ptr);
  
  	m_3dfifo_ptr = 0;

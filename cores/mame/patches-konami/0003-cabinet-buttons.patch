@@ -69,7 +69,22 @@
  	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_SERVICE1 )
  	PORT_BIT( 0x0b, IP_ACTIVE_LOW, IPT_UNKNOWN )
  
-@@ -657,8 +657,8 @@
+@@ -650,6 +650,14 @@
+ 	PORT_BIT( 0xff, 0x00, IPT_PEDAL2 ) PORT_NAME("Brake Pedal") PORT_MINMAX(0x00,0x80) PORT_SENSITIVITY(25) PORT_KEYDELTA(16)
+ INPUT_PORTS_END
+ 
++// KonamiStation: this game's wheel turns the other way from Midnight Run's
++static INPUT_PORTS_START( windheat )
++	PORT_INCLUDE( midnrun )
++
++	PORT_MODIFY("ANALOG1")
++	PORT_BIT( 0xff, 0x80, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(25) PORT_KEYDELTA(16) PORT_REVERSE
++INPUT_PORTS_END
++
+ static INPUT_PORTS_START( jetwave )
+ 	PORT_INCLUDE( zr107 )
+ 
+@@ -657,8 +665,8 @@
  	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_START1 ) PORT_NAME("Start/View")
  	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_CUSTOM ) PORT_CONDITION("IN0", 0x18, NOTEQUALS, 0x18) // T-Center
  	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Angle")
@@ -80,6 +95,21 @@
  	PORT_BIT( 0x07, IP_ACTIVE_LOW, IPT_UNKNOWN )
  
  	// digital controls when in dev mode
+@@ -1143,10 +1151,10 @@
+ GAME( 1995, midnrunj,  midnrun,  midnrun, midnrun,  midnrun_state, empty_init,  ROT0, "Konami", "Midnight Run: Road Fighter 2 (JAD, Japan v1.10)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+ GAME( 1995, midnruna,  midnrun,  midnrun, midnrun,  midnrun_state, empty_init,  ROT0, "Konami", "Midnight Run: Road Fighter 2 (AAA, Asia v1.10, older sound program)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+ GAME( 1995, midnruna2, midnrun,  midnrun, midnrun,  midnrun_state, empty_init,  ROT0, "Konami", "Midnight Run: Road Fighter 2 (AAA, Asia v1.10, newer sound program)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+-GAME( 1996, windheat,  0,        midnrun, midnrun,  midnrun_state, empty_init,  ROT0, "Konami", "Winding Heat (EAA, Euro v2.11)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+-GAME( 1996, windheatu, windheat, midnrun, midnrun,  midnrun_state, empty_init,  ROT0, "Konami", "Winding Heat (UBC, USA v2.22)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+-GAME( 1996, windheatj, windheat, midnrun, midnrun,  midnrun_state, empty_init,  ROT0, "Konami", "Winding Heat (JAA, Japan v2.11)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+-GAME( 1996, windheata, windheat, midnrun, midnrun,  midnrun_state, empty_init,  ROT0, "Konami", "Winding Heat (AAA, Asia v2.11)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
++GAME( 1996, windheat,  0,        midnrun, windheat, midnrun_state, empty_init,  ROT0, "Konami", "Winding Heat (EAA, Euro v2.11)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
++GAME( 1996, windheatu, windheat, midnrun, windheat, midnrun_state, empty_init,  ROT0, "Konami", "Winding Heat (UBC, USA v2.22)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
++GAME( 1996, windheatj, windheat, midnrun, windheat, midnrun_state, empty_init,  ROT0, "Konami", "Winding Heat (JAA, Japan v2.11)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
++GAME( 1996, windheata, windheat, midnrun, windheat, midnrun_state, empty_init,  ROT0, "Konami", "Winding Heat (AAA, Asia v2.11)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+ GAME( 1996, jetwave,   0,        jetwave, jetwave,  jetwave_state, empty_init,  ROT0, "Konami", "Jet Wave (EAB, Euro v1.04)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+ GAME( 1996, waveshrk,  jetwave,  jetwave, jetwave,  jetwave_state, empty_init,  ROT0, "Konami", "Wave Shark (UAB, USA v1.04)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
+ GAME( 1996, jetwavej,  jetwave,  jetwave, jetwave,  jetwave_state, empty_init,  ROT0, "Konami", "Jet Wave (JAB, Japan v1.04)", MACHINE_IMPERFECT_GRAPHICS | MACHINE_NODEVICE_LAN )
 --- a/src/mame/konami/viper.cpp
 +++ b/src/mame/konami/viper.cpp
 @@ -1996,10 +1996,10 @@
@@ -164,7 +194,21 @@
  	PORT_BIT( 0x1ff, 0x000, IPT_PADDLE ) PORT_NAME("Steering Wheel") PORT_MINMAX(0x101,0x0ff) PORT_SENSITIVITY(50) PORT_KEYDELTA(50) PORT_REVERSE
 --- a/src/osd/libretro/retromain.cpp
 +++ b/src/osd/libretro/retromain.cpp
-@@ -408,14 +408,21 @@
+@@ -83,6 +83,13 @@
+ 	}
+ };
+ 
++// KonamiStation: MAME's own output is only listened to until the game has loaded, so what the drawing and the recompiler
++// report while it runs goes to the front end's log directly.
++void retro_play_log(const char *line)
++{
++	log_cb(RETRO_LOG_INFO, line);
++}
++
+ //============================================================
+ //  OPTIONS
+ //============================================================
+@@ -408,14 +415,21 @@
  				entry.defseq(SEQ_TYPE_STANDARD).set(KEYCODE_6, input_seq::or_code, JOYCODE_SELECT_INDEXED(1), input_seq::or_code, GUNCODE_BUTTON6_INDEXED(1));
  				break;
  
