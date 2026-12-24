@@ -1,0 +1,733 @@
+Xtrial Racing and Thrill Drive 2: glitches and speed.
+
+- voodoo_banshee: the screen is scanned out with the overlay's own stride. It used the stride of
+  whatever was being drawn, so a whole picture was scrambled when the screen was updated while
+  the game drew into a smaller off-screen buffer.
+- voodoo_render: fast routines for what the two games draw, and a longer list in the log.
+- powerpc: the floating-point part of MAME commit 01736f8a33 (R. Belmont, 23 December 2026): add,
+  subtract, multiply and multiply-add only run the FPSCR operand checks when the result is
+  infinite or a NaN; fnmsub and fnmadd negate the rounded result.
+- powerpc: an instruction that branches to itself (xtrial's idle loop) gives up the rest of the
+  timeslice, and a driver can name the opcodes that end an idle loop (gticlub2, thrild2).
+
+--- a/src/devices/cpu/powerpc/ppc.h
++++ b/src/devices/cpu/powerpc/ppc.h
+@@ -19,6 +19,7 @@
+ 
+ #include "divtlb.h"
+ 
++#include <array>
+ #include <algorithm>
+ 
+ 
+@@ -237,6 +238,7 @@
+ 	void ppcdrc_set_options(uint32_t options);
+ 	void ppcdrc_add_fastram(offs_t start, offs_t end, uint8_t readonly, void *base);
+ 	void ppcdrc_add_hotspot(offs_t pc, uint32_t opcode, uint32_t cycles);
++	void ppcdrc_set_idle_loop(const std::array<uint32_t, 4> &opcodes, uint32_t cycles);
+ 
+ 	virtual TIMER_CALLBACK_MEMBER(decrementer_int_callback);
+ 	TIMER_CALLBACK_MEMBER(ppc4xx_buffered_dma_callback);
+@@ -665,6 +667,7 @@
+ 	uml::code_handle *   m_exception[EXCEPTION_COUNT]; // array of exception handlers
+ 	uml::code_handle *   m_exception_norecover[EXCEPTION_COUNT];   // array of exception handlers
+ 	uml::code_handle *   m_fpscr_finish;
++	uml::code_handle *   m_fp_add, *m_fp_sub, *m_fp_mul, *m_fp_madd;
+ 	uml::code_handle *   m_code_write_reset;           // 601: recompile after a write to compiled code
+ 
+ 	// fast RAM
+@@ -691,6 +694,10 @@
+ 	uint32_t              m_hotspot_select;
+ 	hotspot_info        m_hotspot[PPC_MAX_HOTSPOTS];
+ 
++	// end of the program's idle loop
++	std::array<uint32_t, 4> m_idle_loop{};
++	uint32_t              m_idle_loop_cycles = 0;
++
+ 	uint64_t m_debugger_temp;
+ 
+ 	/* internal compiler state */
+@@ -743,6 +750,7 @@
+ 	void static_generate_lsw_entries(int mode);
+ 	void static_generate_stsw_entries(int mode);
+ 	void static_generate_fpscr_finish();
++	void static_generate_fp_arithmetic();
+ 	void generate_set_fmod(drcuml_block &block);
+ 	void generate_update_mode(drcuml_block &block);
+ 	void generate_update_cycles(drcuml_block &block, compiler_state *compiler, uml::parameter param, bool allow_exception);
+@@ -753,6 +761,7 @@
+ 	void generate_compute_flags(drcuml_block &block, const opcode_desc *desc, int updatecr, uint32_t xermask, int invertcarry);
+ 	void generate_shift_flags(drcuml_block &block, const opcode_desc *desc, uint32_t op);
+ 	void generate_fp_flags(drcuml_block &block, const opcode_desc *desc);
++	bool generate_fp_arithmetic(drcuml_block &block, compiler_state *compiler, const opcode_desc *desc);
+ 	void generate_branch(drcuml_block &block, compiler_state *compiler, const opcode_desc *desc, int source, uint8_t link);
+ 	void generate_branch_bo(drcuml_block &block, compiler_state *compiler, const opcode_desc *desc, uint32_t bo, uint32_t bi, int source, int link);
+ 	bool generate_opcode(drcuml_block &block, compiler_state *compiler, const opcode_desc *desc);
+--- a/src/devices/cpu/powerpc/ppccom.cpp
++++ b/src/devices/cpu/powerpc/ppccom.cpp
+@@ -594,6 +594,7 @@
+ 	std::fill(std::begin(m_exception), std::end(m_exception), nullptr);
+ 	std::fill(std::begin(m_exception_norecover), std::end(m_exception_norecover), nullptr);
+ 	m_fpscr_finish = nullptr;
++	m_fp_add = m_fp_sub = m_fp_mul = m_fp_madd = nullptr;
+ 	m_code_write_reset = nullptr;
+ 
+ 	/* initialize the implementation state tables */
+@@ -979,6 +980,7 @@
+ 
+ 		// add the shared floating-point status-flag finalizer
+ 		static_generate_fpscr_finish();
++		static_generate_fp_arithmetic();
+ 	}
+ 	catch (drcuml_block::abort_compilation &)
+ 	{
+--- a/src/devices/cpu/powerpc/ppcdrc.cpp
++++ b/src/devices/cpu/powerpc/ppcdrc.cpp
+@@ -286,6 +286,20 @@
+ 
+ 
+ /*-------------------------------------------------
++    ppcdrc_set_idle_loop - the opcodes that end a
++    program's idle loop, and how many cycles each
++    pass gives up.  For programs that are linked at
++    different addresses, where a hotspot won't do.
++-------------------------------------------------*/
++
++void ppc_device::ppcdrc_set_idle_loop(const std::array<uint32_t, 4> &opcodes, uint32_t cycles)
++{
++	m_idle_loop = opcodes;
++	m_idle_loop_cycles = cycles;
++}
++
++
++/*-------------------------------------------------
+     ppcdrc_add_hotspot - add a new hotspot
+ -------------------------------------------------*/
+ 
+@@ -1880,6 +1894,16 @@
+ 			break;
+ 		}
+ 
++	// is this the end of the program's idle loop?
++	if (m_idle_loop_cycles != 0 && desc->opptr == m_idle_loop.back() && (desc->physpc & 0xfff) >= (m_idle_loop.size() - 1) * 4)
++	{
++		bool match = true;
++		for (size_t i = 0; match && i < m_idle_loop.size() - 1; i++)
++			match = *reinterpret_cast<const uint32_t *>(m_prptr(desc->physpc - (m_idle_loop.size() - 1 - i) * 4)) == m_idle_loop[i];
++		if (match)
++			compiler->cycles += m_idle_loop_cycles;
++	}
++
+ 	// update the icount map variable
+ 	UML_MAPVAR(block, MAPVAR_CYCLES, compiler->cycles);                                     // mapvar  CYCLES,compiler->cycles
+ 
+@@ -2253,12 +2277,10 @@
+     I8 = 1 if any operand was infinity
+ -------------------------------------------------*/
+ 
+-static void generate_fp_invalid_addsub(drcuml_block &block, const uml::parameter &fa, const uml::parameter &fb, bool subtract)
++static void generate_fp_invalid_addsub(drcuml_block &block, bool subtract)
+ {
+ 	using namespace uml;
+-	UML_MOV(block, I0, 0);                                        // clear the flags accumulator
+-	UML_ICOPYFD(block, I2, fa);                                   // capture the bit patterns of the two operands
+-	UML_ICOPYFD(block, I3, fb);
++	UML_MOV(block, I0, 0);                                        // mov     i0,0
+ 	generate_d_is_snan(block, I8, I2, I9);                        // set VXSNAN if either operand is SNaN
+ 	generate_d_is_snan(block, I8, I3, I9);
+ 	generate_d_is_inf(block, I4, I2);                             // I4 = operand A is infinity
+@@ -2281,12 +2303,10 @@
+ 	UML_OR(block, I8, I4, I8);                                  // I8 = either operand was infinity
+ }
+ 
+-static void generate_fp_invalid_mul(drcuml_block &block, const uml::parameter &fa, const uml::parameter &fc)
++static void generate_fp_invalid_mul(drcuml_block &block)
+ {
+ 	using namespace uml;
+ 	UML_MOV(block, I0, 0);
+-	UML_ICOPYFD(block, I2, fa);
+-	UML_ICOPYFD(block, I4, fc);
+ 	generate_d_is_snan(block, I8, I2, I9);
+ 	generate_d_is_snan(block, I8, I4, I9);
+ 
+@@ -2376,15 +2396,10 @@
+ 	generate_d_is_inf(block, I8, I3);
+ }
+ 
+-static void generate_fp_invalid_madd(drcuml_block &block, const uml::parameter &fa, const uml::parameter &fb, const uml::parameter &fc)
++static void generate_fp_invalid_madd(drcuml_block &block)
+ {
+ 	using namespace uml;
+ 	UML_MOV(block, I0, 0);
+-	UML_ICOPYFD(block, I2, fa);
+-	UML_ICOPYFD(block, I3, fb);
+-	UML_ICOPYFD(block, I4, fc);
+-
+-	// get the NaN flags out of the way for the 3 operands
+ 	generate_d_is_snan(block, I8, I2, I9);
+ 	generate_d_is_snan(block, I8, I3, I9);
+ 	generate_d_is_snan(block, I8, I4, I9);
+@@ -2423,30 +2438,30 @@
+ 
+ 
+ /*-------------------------------------------------
+-    generate_fp_flags - finalize FPSCR
+-
+-    On input:
+-    I0 = accumulated FPSCR flags
+-    I8 = 1 if any operand was infinity
+-
+-    I0 is updated and passed on to the fpscr_finish routine
++    generate_fp_overflow - add OX to I0 if the
++    result is infinite, no input was infinite (I8)
++    and division by zero was not the cause.
++    Leave the result bits in I1 for fpscr_finish.
+ -------------------------------------------------*/
+ 
+-void ppc_device::generate_fp_flags(drcuml_block &block, const opcode_desc *desc)
++static void generate_fp_overflow(drcuml_block &block, const uml::parameter &result)
+ {
+ 	using namespace uml;
+-	const uint32_t op = desc->opptr;
+-
+-	UML_ICOPYFD(block, I1, F64(G_RD(op)));                       // copy the result of the operation to I1
++	UML_ICOPYFD(block, I1, result);                              // icopyfd i1,result
+ 	generate_d_is_inf(block, I9, I1);                            // I9 = result is infinity
+ 	UML_XOR(block, I2, I8, 1);                                   // I2 = 1 if no operand was infinity
+ 	UML_AND(block, I9, I9, I2);                                  // I9 &= I2
+ 	UML_TEST(block, I0, FPSCR_ZX);                               // is the ZX flag set? (divide by zero)?
+-	UML_SETc(block, COND_Z, I2);                                 // I2 = 1 if ZX flag is set (divide by zero)
++	UML_SETc(block, COND_Z, I2);                                 // I2 = 1 if ZX is clear
+ 	UML_AND(block, I9, I9, I2);                                  // I9 &= I2
+ 	UML_ROLINS(block, I0, I9, FPSCR_OX_BIT, FPSCR_OX);           // set FPSCR_OX in I0 if I9 is set
++}
++
+ 
+-	// finish things up for FPSCR
++void ppc_device::generate_fp_flags(drcuml_block &block, const opcode_desc *desc)
++{
++	uint32_t const op = desc->opptr;
++	generate_fp_overflow(block, F64(G_RD(op)));
+ 	UML_CALLH(block, *m_fpscr_finish);
+ 
+ 	// set CR1 based on FPSCR flags FX, FEX, VX, and OX
+@@ -2457,6 +2472,145 @@
+ }
+ 
+ /*-------------------------------------------------
++    Keep the operand checks for non-finite results
++    out of the generated instruction stream.
++
++    F0: the rounded result
++    I2/I3/I4: the original operands A/B/C, respectively
++-------------------------------------------------*/
++
++void ppc_device::static_generate_fp_arithmetic()
++{
++	auto const generate = [this](uml::code_handle *&handle, const char *name, auto check)
++	{
++		drcuml_block &block(m_drcuml->begin_invariant_block(100));
++		alloc_handle(m_drcuml.get(), &handle, name);
++		UML_HANDLE(block, *handle);                 // handle  name
++		check(block);
++		generate_fp_overflow(block, uml::F0);
++		UML_CALLH(block, *m_fpscr_finish);          // callh   fpscr_finish
++		UML_RET(block);                             // ret
++		block.end();
++	};
++
++	generate(m_fp_add, "fp_add", [](drcuml_block &block) { generate_fp_invalid_addsub(block, false); });
++	generate(m_fp_sub, "fp_sub", [](drcuml_block &block) { generate_fp_invalid_addsub(block, true); });
++	generate(m_fp_mul, "fp_mul", generate_fp_invalid_mul);
++	generate(m_fp_madd, "fp_madd", generate_fp_invalid_madd);
++}
++
++
++bool ppc_device::generate_fp_arithmetic(drcuml_block &block, compiler_state *compiler, const opcode_desc *desc)
++{
++	using namespace uml;
++	uint32_t const op = desc->opptr;
++	uint32_t const func = G_XO(op) & 0x1f;
++	uml::code_handle *special;
++
++	// The destination may alias any source. Keep the result in F0 until
++	// we know whether we need the original operands to set exception bits.
++	switch (func)
++	{
++		case 0x15:  // FADD(S)
++			UML_FDADD(block, F0, F64(G_RA(op)), F64(G_RB(op)));                 // fdadd   f0,ra,rb
++			special = m_fp_add;
++			break;
++
++		case 0x14:  // FSUB(S)
++			UML_FDSUB(block, F0, F64(G_RA(op)), F64(G_RB(op)));                 // fdsub   f0,ra,rb
++			special = m_fp_sub;
++			break;
++
++		case 0x19:  // FMUL(S)
++			UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));               // fdmul   f0,ra,rc
++			special = m_fp_mul;
++			break;
++
++		case 0x1c:  // FMSUB(S)
++		case 0x1d:  // FMADD(S)
++		case 0x1e:  // FNMSUB(S)
++		case 0x1f:  // FNMADD(S)
++			UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));               // fdmul   f0,ra,rc
++			if (func & 1)
++				UML_FDADD(block, F0, F0, F64(G_RB(op)));                        // fdadd   f0,f0,rb
++			else
++				UML_FDSUB(block, F0, F0, F64(G_RB(op)));                        // fdsub   f0,f0,rb
++			special = m_fp_madd;
++			break;
++
++		default:
++			return false;
++	}
++
++	if ((op >> 26) == 0x3b && (m_drcoptions & PPCDRC_ACCURATE_SINGLES))
++		UML_FDRNDS(block, F0, F0);                                              // fdrnds  f0,f0
++
++	// FNMSUB and FNMADD negate the rounded result of FMSUB and FMADD,
++	// so terms that cancel give -0.
++	bool const negate = func >= 0x1e;
++	if (negate)
++		UML_FDNEG(block, F0, F0);                                               // fdneg   f0,f0
++
++	// For these operations, an invalid input combination or a signalling
++	// NaN produces NaN, and overflow can produce infinity after rounding.
++	// A finite result therefore needs none of the operand checks above.
++	uml::code_label const nonfinite = compiler->labelnum++;
++	uml::code_label const classify = compiler->labelnum++;
++	uml::code_label const done = compiler->labelnum++;
++	UML_ICOPYFD(block, I1, F0);                                                 // icopyfd i1,f0
++	UML_DAND(block, I2, I1, 0x7fffffffffffffffULL);                             // dand    i2,i1,0x7fffffffffffffff
++	UML_DCMP(block, I2, 0x7ff0000000000000ULL);                                 // dcmp    i2,0x7ff0000000000000
++	UML_JMPc(block, COND_AE, nonfinite);                                        // jmp     nonfinite,ae
++
++	// Normal result with exceptions masked. Preserve sticky flags, clear
++	// FEX, recompute VX from its causes, and set FPRF from the sign.
++	UML_DCMP(block, I2, 0x0010000000000000ULL);                                 // dcmp    i2,0x0010000000000000
++	UML_JMPc(block, COND_B, classify);                                          // jmp     classify,b
++	UML_TEST(block, FPSCR32, FPSCR_ENABLE_MASK);                                // test    [fpscr],FPSCR_ENABLE_MASK
++	UML_JMPc(block, COND_NZ, classify);                                         // jmp     classify,nz
++	UML_MOV(block, I3, FPRF_POS_NORMAL);                                        // mov     i3,FPRF_POS_NORMAL
++	UML_DTEST(block, I1, 0x8000000000000000ULL);                                // dtest   i1,0x8000000000000000
++	UML_MOVc(block, COND_NZ, I3, FPRF_NEG_NORMAL);                              // mov     i3,FPRF_NEG_NORMAL,nz
++	UML_AND(block, I2, FPSCR32, ~uint32_t(FPRF_MASK | FPSCR_FEX | FPSCR_VX));   // and     i2,[fpscr],~(FPRF_MASK | FPSCR_FEX | FPSCR_VX)
++	UML_TEST(block, I2, FPSCR_VX_ANY);                                          // test    i2,FPSCR_VX_ANY
++	UML_SETc(block, COND_NZ, I0);                                               // set     i0,nz
++	UML_ROLINS(block, I2, I0, 29, FPSCR_VX);                                    // rolins  i2,i0,29,FPSCR_VX
++	UML_OR(block, FPSCR32, I2, I3);                                             // or      [fpscr],i2,i3
++	UML_JMP(block, done);                                                       // jmp     done
++
++	// Signed zero, denormals and enabled exceptions still need the full
++	// result classification and summary calculation, with no new flags.
++	UML_LABEL(block, classify);                                                 // classify:
++	UML_MOV(block, I0, 0);                                                      // mov     i0,0
++	UML_CALLH(block, *m_fpscr_finish);                                          // callh   fpscr_finish
++	UML_JMP(block, done);                                                       // jmp     done
++
++	UML_LABEL(block, nonfinite);                                                // nonfinite:
++	if (negate)
++	{
++		// a NaN keeps its sign
++		uml::code_label const infinite = compiler->labelnum++;
++		UML_DCMP(block, I2, 0x7ff0000000000000ULL);                             // dcmp    i2,0x7ff0000000000000
++		UML_JMPc(block, COND_E, infinite);                                      // jmp     infinite,e
++		UML_FDNEG(block, F0, F0);                                               // fdneg   f0,f0
++		UML_LABEL(block, infinite);                                             // infinite:
++	}
++	UML_ICOPYFD(block, I2, F64(G_RA(op)));                                      // icopyfd i2,ra
++	if (func != 0x19)
++		UML_ICOPYFD(block, I3, F64(G_RB(op)));                                  // icopyfd i3,rb
++	if (func == 0x19 || func >= 0x1c)
++		UML_ICOPYFD(block, I4, F64(G_REGC(op)));                                // icopyfd i4,rc
++	UML_CALLH(block, *special);                                                 // callh   special
++
++	UML_LABEL(block, done);                                                     // done:
++	UML_FDMOV(block, F64(G_RD(op)), F0);                                        // fdmov   rd,f0
++	if (op & M_RC)
++		UML_ROLAND(block, CR32(1), FPSCR32, 4, 0x0f);                           // roland  cr(1),[fpscr],4,0x0f
++	return true;
++}
++
++
++/*-------------------------------------------------
+     generate_set_fmod - set the host FP rounding
+     mode from based on FPSCR.  Must be re-emitted
+     after opcodes that change FPSCR.
+@@ -2490,8 +2644,18 @@
+ 		UML_MOV(block, SPR32(SPR_LR), desc->pc + 4);                                    // mov     [lr],desc->pc + 4
+ 	}
+ 
++	// an instruction that branches to itself waits for an interrupt, which can't come before
++	// the end of this timeslice: give up the rest of it
++	if ((desc->opptr >> 26) == 0x12 && desc->targetpc == desc->pc && !link)
++	{
++		generate_update_cycles(block, &compiler_temp, desc->pc, false);            // <subtract cycles>
++		UML_CMP(block, mem(&m_core->icount), 0);                                   // cmp     [icount],0
++		UML_MOVc(block, COND_G, mem(&m_core->icount), 0);                          // mov     [icount],0,g
++		UML_EXH(block, *m_out_of_cycles, desc->pc);                                // exh     out_of_cycles,pc
++	}
++
+ 	// update the cycles and jump through the hash table to the target
+-	if (desc->targetpc != BRANCH_TARGET_DYNAMIC)
++	else if (desc->targetpc != BRANCH_TARGET_DYNAMIC)
+ 	{
+ 		generate_update_cycles(block, &compiler_temp, desc->targetpc, true);       // <subtract cycles>
+ 		if (desc->intrablock_branch())
+@@ -4349,33 +4513,6 @@
+ 
+ 	switch (opswitch)
+ 	{
+-		case 0x15:  // FADDSx
+-			if (!(m_drcoptions & PPCDRC_ACCURATE_SINGLES))
+-				return generate_instruction_3f(block, compiler, desc);
+-			generate_fp_invalid_addsub(block, F64(G_RA(op)), F64(G_RB(op)), false);
+-			UML_FDADD(block, F0, F64(G_RA(op)), F64(G_RB(op)));                     // fdadd   f0,ra,rb
+-			UML_FDRNDS(block, F64(G_RD(op)), F0);                                       // fdrnds  rd,f0
+-			generate_fp_flags(block, desc);
+-			return true;
+-
+-		case 0x14:  // FSUBSx
+-			if (!(m_drcoptions & PPCDRC_ACCURATE_SINGLES))
+-				return generate_instruction_3f(block, compiler, desc);
+-			generate_fp_invalid_addsub(block, F64(G_RA(op)), F64(G_RB(op)), true);
+-			UML_FDSUB(block, F0, F64(G_RA(op)), F64(G_RB(op)));                     // fdsub   f0,ra,rb
+-			UML_FDRNDS(block, F64(G_RD(op)), F0);                                       // fdrnds  rd,f0
+-			generate_fp_flags(block, desc);
+-			return true;
+-
+-		case 0x19:  // FMULSx
+-			if (!(m_drcoptions & PPCDRC_ACCURATE_SINGLES))
+-				return generate_instruction_3f(block, compiler, desc);
+-			generate_fp_invalid_mul(block, F64(G_RA(op)), F64(G_REGC(op)));
+-			UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-			UML_FDRNDS(block, F64(G_RD(op)), F0);                                       // fdrnds  rd,f0
+-			generate_fp_flags(block, desc);
+-			return true;
+-
+ 		case 0x12:  // FDIVSx
+ 			if (!(m_drcoptions & PPCDRC_ACCURATE_SINGLES))
+ 				return generate_instruction_3f(block, compiler, desc);
+@@ -4412,49 +4549,9 @@
+ 			generate_fp_flags(block, desc);
+ 			return true;
+ 
+-		case 0x1d:  // FMADDSx
+-			if (!(m_drcoptions & PPCDRC_ACCURATE_SINGLES))
+-				return generate_instruction_3f(block, compiler, desc);
+-			generate_fp_invalid_madd(block, F64(G_RA(op)), F64(G_RB(op)), F64(G_REGC(op)));
+-			UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-			UML_FDADD(block, F0, F0, F64(G_RB(op)));                                // fdadd   f0,f0,rb
+-			UML_FDRNDS(block, F64(G_RD(op)), F0);                                       // fdrnds  rd,f0
+-			generate_fp_flags(block, desc);
+-			return true;
+-
+-		case 0x1c:  // FMSUBSx
+-			if (!(m_drcoptions & PPCDRC_ACCURATE_SINGLES))
+-				return generate_instruction_3f(block, compiler, desc);
+-			generate_fp_invalid_madd(block, F64(G_RA(op)), F64(G_RB(op)), F64(G_REGC(op)));
+-			UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-			UML_FDSUB(block, F0, F0, F64(G_RB(op)));                                // fdsub   f0,f0,rb
+-			UML_FDRNDS(block, F64(G_RD(op)), F0);                                       // fdrnds  rd,f0
+-			generate_fp_flags(block, desc);
+-			return true;
+-
+-		case 0x1f:  // FNMADDSx
+-			if (!(m_drcoptions & PPCDRC_ACCURATE_SINGLES))
+-				return generate_instruction_3f(block, compiler, desc);
+-			generate_fp_invalid_madd(block, F64(G_RA(op)), F64(G_RB(op)), F64(G_REGC(op)));
+-			UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-			UML_FDADD(block, F0, F0, F64(G_RB(op)));                                // fdadd   f0,f0,rb
+-			UML_FDNEG(block, F0, F0);                                               // fdneg   f0,f0
+-			UML_FDRNDS(block, F64(G_RD(op)), F0);                                       // fdrnds  rd,f0
+-			generate_fp_flags(block, desc);
+-			return true;
+-
+-		case 0x1e:  // FNMSUBSx
+-			if (!(m_drcoptions & PPCDRC_ACCURATE_SINGLES))
+-				return generate_instruction_3f(block, compiler, desc);
+-			generate_fp_invalid_madd(block, F64(G_RA(op)), F64(G_RB(op)), F64(G_REGC(op)));
+-			UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-			UML_FDSUB(block, F0, F64(G_RB(op)), F0);                                // fdsub   f0,rb,f0
+-			UML_FDRNDS(block, F64(G_RD(op)), F0);                                       // fdrnds  rd,f0
+-			generate_fp_flags(block, desc);
+-			return true;
++		default:
++			return generate_fp_arithmetic(block, compiler, desc);
+ 	}
+-
+-	return false;
+ }
+ 
+ 
+@@ -4474,24 +4571,6 @@
+ 		opswitch &= 0x1f;
+ 		switch (opswitch)
+ 		{
+-			case 0x15:  // FADDx
+-				generate_fp_invalid_addsub(block, F64(G_RA(op)), F64(G_RB(op)), false);
+-				UML_FDADD(block, F64(G_RD(op)), F64(G_RA(op)), F64(G_RB(op)));              // fdadd   rd,ra,rb
+-				generate_fp_flags(block, desc);
+-				return true;
+-
+-			case 0x14:  // FSUBx
+-				generate_fp_invalid_addsub(block, F64(G_RA(op)), F64(G_RB(op)), true);
+-				UML_FDSUB(block, F64(G_RD(op)), F64(G_RA(op)), F64(G_RB(op)));              // fdsub   rd,ra,rb
+-				generate_fp_flags(block, desc);
+-				return true;
+-
+-			case 0x19:  // FMULx
+-				generate_fp_invalid_mul(block, F64(G_RA(op)), F64(G_REGC(op)));
+-				UML_FDMUL(block, F64(G_RD(op)), F64(G_RA(op)), F64(G_REGC(op)));            // fdmul   rd,ra,rc
+-				generate_fp_flags(block, desc);
+-				return true;
+-
+ 			case 0x12:  // FDIVx
+ 				generate_fp_invalid_div(block, F64(G_RA(op)), F64(G_RB(op)));
+ 				UML_FDDIV(block, F64(G_RD(op)), F64(G_RA(op)), F64(G_RB(op)));              // fddiv   rd,ra,rb
+@@ -4528,34 +4607,8 @@
+ 				UML_FDMOVc(block, COND_B, F64(G_RD(op)), F64(G_RB(op)));                    // fdmov   rd,rb,B
+ 				return true;
+ 
+-			case 0x1d:  // FMADDx
+-				generate_fp_invalid_madd(block, F64(G_RA(op)), F64(G_RB(op)), F64(G_REGC(op)));
+-				UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-				UML_FDADD(block, F64(G_RD(op)), F0, F64(G_RB(op)));                         // fdadd   rd,f0,rb
+-				generate_fp_flags(block, desc);
+-				return true;
+-
+-			case 0x1f:  // FNMADDx
+-				generate_fp_invalid_madd(block, F64(G_RA(op)), F64(G_RB(op)), F64(G_REGC(op)));
+-				UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-				UML_FDADD(block, F0, F0, F64(G_RB(op)));                                    // fdadd   f0,f0,rb
+-				UML_FDNEG(block, F64(G_RD(op)), F0);                                        // fdneg   rd,f0
+-				generate_fp_flags(block, desc);
+-				return true;
+-
+-			case 0x1c:  // FMSUBx
+-				generate_fp_invalid_madd(block, F64(G_RA(op)), F64(G_RB(op)), F64(G_REGC(op)));
+-				UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-				UML_FDSUB(block, F64(G_RD(op)), F0, F64(G_RB(op)));                         // fdsub   rd,f0,rb
+-				generate_fp_flags(block, desc);
+-				return true;
+-
+-			case 0x1e:  // FNMSUBx
+-				generate_fp_invalid_madd(block, F64(G_RA(op)), F64(G_RB(op)), F64(G_REGC(op)));
+-				UML_FDMUL(block, F0, F64(G_RA(op)), F64(G_REGC(op)));                       // fdmul   f0,ra,rc
+-				UML_FDSUB(block, F64(G_RD(op)), F64(G_RB(op)), F0);                         // fdsub   rd,rb,f0
+-				generate_fp_flags(block, desc);
+-				return true;
++			default:
++				return generate_fp_arithmetic(block, compiler, desc);
+ 		}
+ 	}
+ 	else
+--- a/src/devices/video/voodoo.cpp
++++ b/src/devices/video/voodoo.cpp
+@@ -2685,7 +2685,7 @@
+ //  update_common -- shared update function
+ //-------------------------------------------------
+ 
+-int voodoo_1_device::update_common(bitmap_rgb32 &bitmap, const rectangle &cliprect, rgb_t const *pens)
++int voodoo_1_device::update_common(bitmap_rgb32 &bitmap, const rectangle &cliprect, rgb_t const *pens, u32 rowpixels)
+ {
+ 	// flush the pipes
+ 	if (operation_pending())
+@@ -2707,7 +2707,8 @@
+ 		drawbuf = m_backbuf;
+ 
+ 	// copy from the current front buffer
+-	u32 rowpixels = m_renderer->rowpixels();
++	if (rowpixels == 0)
++		rowpixels = m_renderer->rowpixels();
+ 	u16 *buffer_base = draw_buffer(drawbuf);
+ 	if (LOG_VBLANK_SWAP) logerror("--- update_common %d-%d @ %d from %08X\n", cliprect.min_y, cliprect.max_y, screen().vpos(), u32((u8 *)buffer_base - m_fbram));
+ 	for (s32 y = cliprect.min_y; y <= cliprect.max_y; y++)
+--- a/src/devices/video/voodoo_banshee.cpp
++++ b/src/devices/video/voodoo_banshee.cpp
+@@ -394,8 +394,19 @@
+ {
+ 	// if bypassing the clut, don't worry about the rest
+ 	u32 config = m_io_regs.read(banshee_io_regs::vidProcCfg);
++
++	// the overlay is scanned out with its own stride (in 128-byte tiles when bit 25 marks it
++	// as tiled), not with the stride of whatever is being drawn now: xtrial and thrild2 draw
++	// into smaller off-screen buffers, and may be doing so when the screen is updated
++	u32 rowpixels = 0;
++	if (BIT(config, 8))
++	{
++		u32 const stride = m_io_regs.read(banshee_io_regs::vidDesktopOverlayStride);
++		rowpixels = BIT(config, 25) ? (BIT(stride, 16, 7) << 6) : (BIT(stride, 16, 15) >> 1);
++	}
++
+ 	if (BIT(config, 11))
+-		return update_common(bitmap, cliprect, m_shared->rgb565);
++		return update_common(bitmap, cliprect, m_shared->rgb565, rowpixels);
+ 
+ 	// if the CLUT is dirty, recompute the pens array
+ 	if (m_clut_dirty)
+@@ -428,7 +439,7 @@
+ 		m_clut_dirty = false;
+ 		m_video_changed = true;
+ 	}
+-	return update_common(bitmap, cliprect, &m_pen[0]);
++	return update_common(bitmap, cliprect, &m_pen[0], rowpixels);
+ }
+ 
+ 
+--- a/src/devices/video/voodoo_render.cpp
++++ b/src/devices/video/voodoo_render.cpp
+@@ -1404,7 +1404,7 @@
+ 			m_logged_swaps, u32(m_drawn_triangles / m_logged_swaps), u32(m_drawn_pixels / m_logged_swaps / 1000),
+ 			u32(m_drawn_pixels ? slow_pixels * 100 / m_drawn_pixels : 0),
+ 			u32((waited() - m_logged_wait) * 1000000 / osd_ticks_per_second() / m_logged_swaps)).c_str());
+-	for (int i = 0; i < 12 && i < int(list.size()); i++)
++	for (int i = 0; i < 40 && i < int(list.size()); i++)
+ 		retro_play_log(util::string_format("3D: RASTERIZER( 0x%02X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X, 0x%08X ) // %u %u\n",
+ 				list[i]->params.generic(), list[i]->params.fbzcp().raw(), list[i]->params.alphamode().raw(),
+ 				list[i]->params.fogmode().raw(), list[i]->params.fbzmode().raw(), list[i]->params.texmode0().raw(),
+@@ -3073,6 +3073,117 @@
+ 	RASTERIZER( 0x00, 0x11024100, 0x0004511F, 0x00000041, 0x0002177B, 0xFFFFFFFF, 0xFFFFFFFF )
+ 	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000000, 0x0002173B, 0x00000A87, 0x00000A87 )
+ 
++	// KonamiStation: thrild2 and xtrial, from play
++	RASTERIZER( 0x0B, 0x10482405, 0x0000000D, 0x00000041, 0x00021779, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x000217F9, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x00021379, 0x00000AC7, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x00045110, 0x00000000, 0x000013F9, 0x00000A06, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0000000D, 0x00000000, 0x00001779, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004411D, 0x00000000, 0x000217F9, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000041, 0x00021379, 0x00000AC7, 0xFFFFFFFF )
++	RASTERIZER( 0x00, 0x11024100, 0x00041610, 0x00000000, 0x00021369, 0xFFFFFFFF, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x00001379, 0x00000A87, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x0004511F, 0x00000000, 0x000217F9, 0x00000A06, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x11022401, 0x00045110, 0x00000000, 0x000013F9, 0x00000A06, 0x00000A06 )
++	RASTERIZER( 0x0B, 0x11022401, 0x0004411D, 0x00000041, 0x00021379, 0x00000AC7, 0x00000AC7 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002173B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10484104, 0x00045119, 0x00000000, 0x0002133B, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x00021779, 0x00000AC7, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10484104, 0x00045119, 0x00000041, 0x0002137B, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000000, 0x00001379, 0x00000AC7, 0x00000AC7 )
++	RASTERIZER( 0x05, 0x10484104, 0x00045119, 0x00000000, 0x0002173B, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000041, 0x0002177B, 0x00000A07, 0x00000A07 )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x000217F9, 0x000000C0, 0x000000C0 )
++	RASTERIZER( 0x0B, 0x10484104, 0x00040110, 0x00000000, 0x00001329, 0x00000006, 0x00000006 )
++	RASTERIZER( 0x05, 0x10484104, 0x00041010, 0x00000000, 0x00001329, 0x00000006, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x000217F9, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10484104, 0x00045119, 0x00000000, 0x0002137B, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x0B, 0x11022401, 0x00000009, 0x00000000, 0x0002173B, 0x00000A07, 0x00000A07 )
++	RASTERIZER( 0x05, 0x10484104, 0x00045119, 0x00000000, 0x0002177B, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511F, 0x00000000, 0x000013F9, 0x00000A06, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x00045110, 0x00000000, 0x00021329, 0x00000AC7, 0xFFFFFFFF )
++	RASTERIZER( 0x00, 0x11024100, 0x00045110, 0x00000000, 0x00021369, 0xFFFFFFFF, 0xFFFFFFFF )
++	RASTERIZER( 0x00, 0x11024100, 0x00041610, 0x00000000, 0x00021329, 0xFFFFFFFF, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00000009, 0x00000041, 0x0002173B, 0x00000A07, 0x00000A07 )
++	RASTERIZER( 0x0B, 0x10482405, 0x0000000D, 0x00000000, 0x00001779, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x05, 0x10484104, 0x00045110, 0x00000000, 0x000217F9, 0x00000006, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x0002136B, 0x000000C0, 0x000000C0 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000041, 0x0002137B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x11022401, 0x00000009, 0x00000041, 0x0002173B, 0x00000A07, 0x00000A07 )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x00021379, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x0002132B, 0x00000A06, 0x00000A06 )
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000000, 0x000013F9, 0x00000A06, 0x00000A06 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x000013F9, 0x00000A06, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x00021779, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0000000D, 0x00000000, 0x00001779, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000000, 0x0002177B, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x00, 0x11024100, 0x00045110, 0x00000000, 0x0002136B, 0xFFFFFFFF, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x0002132B, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045110, 0x00000000, 0x0002132B, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x00021379, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x05, 0x10484104, 0x0004411F, 0x00000041, 0x00021779, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000000, 0x00001779, 0x00000AC7, 0x00000AC7 )
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000217F9, 0x00000A07, 0x00000A07 )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002173B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000041, 0x00021779, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511F, 0x00000041, 0x00021779, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x00001779, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002177B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004411D, 0x00000041, 0x00021379, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x0000000D, 0x00000000, 0x00001779, 0x00000A87, 0x00000A87 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000041, 0x00021379, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x00045110, 0x00000000, 0x0002132B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x00001379, 0x00000A87, 0x00000A87 )
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000041, 0x000217F9, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x0000000D, 0x00000000, 0x00001779, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x0000000D, 0x00000041, 0x00021779, 0x00000A07, 0x00000A07 )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x00021769, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10484104, 0x0004511F, 0x00000041, 0x00021779, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004411D, 0x00000000, 0x00021379, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000041, 0x0000173B, 0x00000A07, 0x00000A07 )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000000, 0x0002167B, 0x00000AC7, 0x00000AC7 )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000000, 0x0002167B, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000000, 0x0002167B, 0x00000087, 0x00000087 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002167B, 0x000000C7, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000000, 0x0002167B, 0x000000C7, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002126B, 0x00000AC7, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000000, 0x0002167B, 0x00000087, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000000, 0x0002126B, 0x00000AC7, 0x00000AC7 )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000000, 0x0002167B, 0x00000AC6, 0x00000AC6 )
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000000, 0x0002167B, 0x00000047, 0x00000047 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002167B, 0x00000AC6, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x00044119, 0x00000000, 0x0002127B, 0x000000C7, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x00044119, 0x00000000, 0x0002127B, 0x00000AC7, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002127B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00045119, 0x00000000, 0x0002167B, 0x000000C7, 0x000000C7 )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000000, 0x0002167B, 0x00000A47, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000000, 0x0002167B, 0x00000A87, 0x00000A87 )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000041, 0x0002167B, 0x00000047, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x0004511F, 0x00000041, 0x00021779, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x000217F9, 0x00000A06, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x000217F9, 0x00000006, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0000000D, 0x00000041, 0x00021779, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x0000000D, 0x00000041, 0x00021779, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x00021779, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0000000D, 0x00000041, 0x00021779, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511F, 0x00000041, 0x00021779, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000000, 0x000217F9, 0x00000A06, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x00021379, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x0000000D, 0x00000000, 0x00021379, 0x00000A87, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000041, 0x00001779, 0x00000AC7, 0x00000AC7 )
++	RASTERIZER( 0x0B, 0x11022401, 0x00045119, 0x00000000, 0x0002177B, 0x00000006, 0x00000006 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002177B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000000, 0x0002177B, 0x00000A06, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10484104, 0x00041010, 0x00000000, 0x00001369, 0x00000006, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10484104, 0x00040110, 0x00000000, 0x00001369, 0x00000006, 0x00000006 )
++	RASTERIZER( 0x05, 0x10482405, 0x00045119, 0x00000041, 0x0002133B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x00, 0x11024100, 0x00045119, 0x00000000, 0x0002136B, 0xFFFFFFFF, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x11022401, 0x00045119, 0x00000000, 0x0002177B, 0x00000A07, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10484104, 0x00045119, 0x00000000, 0x0002133B, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x0B, 0x10482405, 0x00000009, 0x00000041, 0x0000173B, 0x00000007, 0x00000007 )
++	RASTERIZER( 0x05, 0x10482405, 0x00000009, 0x00000041, 0x0000173B, 0x00000007, 0xFFFFFFFF )
++	RASTERIZER( 0x05, 0x10484104, 0x00045110, 0x00000000, 0x0002132B, 0x00000006, 0xFFFFFFFF )
++
+ 	{ nullptr, rasterizer_params(0xffffffff) }
+ };
+ 
+--- a/src/mame/konami/viper.cpp
++++ b/src/mame/konami/viper.cpp
+@@ -2515,6 +2515,10 @@
+ 	/* set conservative DRC options */
+ 	m_maincpu->ppcdrc_set_options(PPCDRC_COMPATIBLE_OPTIONS);
+ 
++	// gticlub2 and thrild2 poll a list of tasks when they have nothing to do: give up
++	// 10 us (of 200 MHz cycles) after each pass through it
++	m_maincpu->ppcdrc_set_idle_loop({ 0x3b5d0000, 0x3b000000, 0x32fafffd, 0x4bffff44 }, 2000);
++
+ 	/* configure fast RAM regions for DRC */
+ 	m_maincpu->ppcdrc_add_fastram(0x00000000, 0x00ffffff, false, m_workram);
+ 
+--- a/src/devices/video/voodoo.h
++++ b/src/devices/video/voodoo.h
+@@ -595,7 +595,7 @@
+ 	virtual void rotate_buffers();
+ 
+ 	// video timing and updates
+-	int update_common(bitmap_rgb32 &bitmap, const rectangle &cliprect, rgb_t const *pens);
++	int update_common(bitmap_rgb32 &bitmap, const rectangle &cliprect, rgb_t const *pens, u32 rowpixels = 0);
+ 	void recompute_video_timing(u32 hsyncon, u32 hsyncoff, u32 hvis, u32 hbp, u32 vsyncon, u32 vsyncoff, u32 vvis, u32 vbp);
+ 	virtual void recompute_video_memory();
+ 	void recompute_video_memory_common(u32 config, u32 rowpixels);
