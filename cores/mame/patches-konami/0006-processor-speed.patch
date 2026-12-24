@@ -298,3 +298,21 @@
  			UML_EXHc(block, COND_NE, *m_tlb_mismatch, 0);                  // exh     tlb_mismatch,0,NE
  		}
  
+--- a/src/devices/cpu/powerpc/ppcfe.cpp
++++ b/src/devices/cpu/powerpc/ppcfe.cpp
+@@ -920,6 +920,7 @@
+ 			return true;
+ 
+ 		case 0x018: // SLWx
++		case 0x218: // SRWx
+ 		case 0x01c: // ANDx
+ 		case 0x03c: // ANDCx
+ 		case 0x07c: // NORx
+@@ -938,7 +939,6 @@
+ 			}
+ 			return true;
+ 
+-		case 0x218: // SRWx
+ 		case 0x318: // SRAWx
+ 			desc.set_gpr_used(G_RS(op));
+ 			desc.set_gpr_used(G_RB(op));

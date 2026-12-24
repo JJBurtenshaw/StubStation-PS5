@@ -148,6 +148,19 @@ bool konami_gun_game(const char *path)
     return i >= 0 && !strncmp(GAMES[i].controls, "Light gun", 9);
 }
 
+bool konami_wheel_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && !strncmp(GAMES[i].controls, "Steering wheel", 14);
+}
+
+/* GTI Club 2's cars were reported rolling over in sharp turns, steered with the stick: whether the cabinet's do isn't known */
+bool konami_tippy_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && (!strcmp(GAMES[i].name, "gticlub2") || !strcmp(GAMES[i].parent, "gticlub2"));
+}
+
 /* Solar Assault stops at "24G BAD : EEPROM PARAMETER IS ILLIGAL." with the EEPROM MAME starts it with, on a PC too
  * (mametesters.org 9299), until Test is held through a reset: the game then writes its EEPROM anew */
 bool konami_needs_setup(const char *path)

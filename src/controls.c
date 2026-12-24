@@ -392,6 +392,10 @@ static struct
         bool offscreen;
         bool held;     /* the player's controller is connected (no crosshair for a gun no one holds) */
     } aim[2];          /* each gun's, player 1's and player 2's */
+#if defined(STATION_KONAMI)
+    bool has_wheel, tippy; /* the cabinet has a wheel; its cars tip over (konami_tippy_game) */
+    float wheel[SwanStationPS5_MAX_PADS]; /* where the wheel is, -1..1 (steer) */
+#endif
 } C;
 
 void controls_start(const Game *g, const Settings *s)
@@ -412,6 +416,10 @@ void controls_start(const Game *g, const Settings *s)
         C.pedal = game && strstr(game->controls, "pedals");
         C.racing = C.pedal;
     }
+#endif
+#if defined(STATION_KONAMI)
+    C.has_wheel = g && konami_wheel_game(g->path);
+    C.tippy = g && konami_tippy_game(g->path);
 #endif
     C.special = controls_special_for(g, s);
     plat_pad_motion(C.gun != 0);
@@ -682,6 +690,19 @@ static void update_triggers(int port, const Settings *s)
     plat_pad_triggers(port, l2, r2);
 }
 
+#if defined(STATION_KONAMI)
+/* Settings > Controls > Steering, Gradual: a wheel can't go from the centre to full lock at once as a stick does. It takes
+ * a quarter of a second, comes back in less, and the stick is gentler near its centre. */
+static void steer(PadState *p, int port, float dt)
+{
+    const float in = p->lx / 32767.0f, want = copysignf(powf(fminf(fabsf(in), 1.0f), 1.5f), in);
+    const bool back = fabsf(want) < fabsf(C.wheel[port]) || want * C.wheel[port] < 0;
+    const float step = fminf(dt, 0.05f) / (back ? 0.15f : 0.25f), off = want - C.wheel[port];
+    C.wheel[port] = fabsf(off) <= step ? want : C.wheel[port] + copysignf(step, off);
+    p->lx = (int16_t)(C.wheel[port] * 32767.0f);
+}
+#endif
+
 void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, float dt)
 {
     for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
@@ -693,6 +714,12 @@ void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, f
             continue;
         shape_stick(&p->lx, &p->ly, s->stick_deadzone, s->stick_response);
         shape_stick(&p->rx, &p->ry, s->stick_deadzone, s->stick_response);
+#if defined(STATION_KONAMI)
+        if (s->steering == 2 ? C.has_wheel : s->steering == 0 && C.tippy)
+            steer(p, i, dt);
+        else
+            C.wheel[i] = 0;
+#endif
         /* in every game when it's on; with a NeGcon the triggers are analog already: no digital remap */
         if (s->racing_triggers && C.special != 1 && !(C.gun && i < C.guns))
         {

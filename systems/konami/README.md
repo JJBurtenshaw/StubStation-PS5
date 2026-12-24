@@ -78,6 +78,12 @@ The touchpad is the coin and Options is Start in every game.
 | Code One Dispatch | left stick steers, R2 gas, L2 brake, Square action |
 | Jurassic Park III | point the controller to aim, R2 or Cross fires, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: left stick aims, Cross fires; Trigger effects: R2's click on or off) |
 
+**Settings > Controls > Steering**: how the left stick turns a cabinet's wheel. Gradual takes a quarter of a second to full
+lock, Direct follows the stick at once. Automatic is Gradual in GTI Club 2 and Direct in the other games.
+
+Code One Dispatch calibrates its controls as it starts: if it doesn't steer in play, try turning the stick fully left and
+right then (not tested).
+
 ## The test menu and the first start
 
 - **Enable Test Menu**, in the game menu and kept for each game: player 1's D-pad up is then the cabinet's Test button and

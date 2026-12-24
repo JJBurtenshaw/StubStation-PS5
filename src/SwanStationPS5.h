@@ -204,6 +204,7 @@ typedef struct
     int bios_start;       /* Start BIOS boots this region's BIOS: 0 NTSC-U (default), 1 NTSC-J, 2 PAL; not saved */
     int lightbar;         /* 0 left to the system, 1 player colours, 2 the game's cover colour, 3 red in analog mode / off in digital */
     int stick_deadzone;   /* 0 off, 1..4: 5, 10, 15, 20 % of the stick's travel ignored */
+    int steering;         /* KonamiStation's wheels: 0 automatic (GTI Club 2 gradual), 1 direct, 2 gradual */
     int stick_response;   /* 0 normal, 1 precise (slow near the centre), 2 quick */
     bool free_play;       /* ChihiroStation: the games on free play (else a credit takes a coin) */
     int trigger_effects;  /* DualSense triggers: 0 off, 1 automatic (pedal / gun click), then one feel for every game: click, light click, firm, buzz */

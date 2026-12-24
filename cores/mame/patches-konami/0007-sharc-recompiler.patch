@@ -1,0 +1,239 @@
+Hang Pilot's two SHARCs on the recompiler (gticlub.cpp, 0003): a chained DMA starts from the write of its chain pointer, as
+the hardware does, for the games that ask for it, and only the end of a chain sets the interrupt flag. MAME's own later
+fixes for the recompiler, not in 0.289 (github.com/mamedev/mame): fac12419a (rounding mode) and 666893f2e (circular buffers).
+
+--- a/src/devices/cpu/sharc/sharc.cpp
++++ b/src/devices/cpu/sharc/sharc.cpp
+@@ -297,6 +297,39 @@
+ 	m_core->delayed_iop_timer->adjust(cycles_to_attotime(cycles), 0);
+ }
+ 
++// A chain starts once chaining is enabled and the chain pointer is written, in either order.  The recompiler only counts
++// cycles at the end of a block, so starting it a few cycles after the enabling write could come before the chain pointer.
++void adsp21062_device::dma_control_w(int channel, uint32_t data, int cycles)
++{
++	m_core->dma[channel].control = data;
++	m_core->dma_chain_wait[channel - 6] = false;
++	if (data & 0x1)
++	{
++		if (m_enable_drc && m_dma_chain_on_pointer && (data & 0x2) && !m_core->dma_chain_ready[channel - 6])
++		{
++			m_core->dma_chain_wait[channel - 6] = true;
++			return;
++		}
++		m_core->dma_chain_ready[channel - 6] = false;
++		sharc_iop_delayed_w(0x1c + channel - 6, data, cycles);
++	}
++}
++
++void adsp21062_device::dma_chain_ptr_w(int channel, uint32_t data)
++{
++	bool const valid = (data & 0x1ffff) != 0;
++	m_core->dma[channel].chain_ptr = data;
++	if (m_core->dma_chain_wait[channel - 6] && valid)
++	{
++		m_core->dma_chain_wait[channel - 6] = false;
++		sharc_iop_delayed_w(0x1c + channel - 6, m_core->dma[channel].control, 1);
++	}
++	else
++	{
++		m_core->dma_chain_ready[channel - 6] = valid;
++	}
++}
++
+ // 0 012 0h 0l 1h
+ // 1 453 2h 2l 1l
+ // 2 678 3h 3l 4h
+@@ -400,11 +433,7 @@
+ 		// DMA 6
+ 		case 0x1c:
+ 		{
+-			m_core->dma[6].control = data;
+-			if (data & 0x1)
+-			{
+-				sharc_iop_delayed_w(0x1c, data, 1);
+-			}
++			dma_control_w(6, data, 1);
+ 			break;
+ 		}
+ 
+@@ -413,7 +442,7 @@
+ 		case 0x40: m_core->dma[6].int_index = data; return;
+ 		case 0x41: m_core->dma[6].int_modifier = data; return;
+ 		case 0x42: m_core->dma[6].int_count = data; return;
+-		case 0x43: m_core->dma[6].chain_ptr = data; return;
++		case 0x43: dma_chain_ptr_w(6, data); return;
+ 		case 0x44: m_core->dma[6].gen_purpose = data; return;
+ 		case 0x45: m_core->dma[6].ext_index = data; return;
+ 		case 0x46: m_core->dma[6].ext_modifier = data; return;
+@@ -422,18 +451,14 @@
+ 		// DMA 7
+ 		case 0x1d:
+ 		{
+-			m_core->dma[7].control = data;
+-			if (data & 0x1)
+-			{
+-				sharc_iop_delayed_w(0x1d, data, 30);
+-			}
++			dma_control_w(7, data, 30);
+ 			break;
+ 		}
+ 
+ 		case 0x48: m_core->dma[7].int_index = data; return;
+ 		case 0x49: m_core->dma[7].int_modifier = data; return;
+ 		case 0x4a: m_core->dma[7].int_count = data; return;
+-		case 0x4b: m_core->dma[7].chain_ptr = data; return;
++		case 0x4b: dma_chain_ptr_w(7, data); return;
+ 		case 0x4c: m_core->dma[7].gen_purpose = data; return;
+ 		case 0x4d: m_core->dma[7].ext_index = data; return;
+ 		case 0x4e: m_core->dma[7].ext_modifier = data; return;
+@@ -743,6 +768,8 @@
+ 	m_core->dma_status = 0;
+ 	m_core->iop_delayed_reg = 0;
+ 	m_core->iop_delayed_data = 0;
++	std::fill(std::begin(m_core->dma_chain_ready), std::end(m_core->dma_chain_ready), false);
++	std::fill(std::begin(m_core->dma_chain_wait), std::end(m_core->dma_chain_wait), false);
+ 	m_core->delay_slot1 = 0;
+ 	m_core->delay_slot2 = 0;
+ 	m_core->systemreg_latency_cycles = 0;
+@@ -850,6 +877,8 @@
+ 
+ 	save_item(NAME(m_core->iop_delayed_reg));
+ 	save_item(NAME(m_core->iop_delayed_data));
++	save_item(NAME(m_core->dma_chain_ready));
++	save_item(NAME(m_core->dma_chain_wait));
+ 
+ 	save_item(NAME(m_core->delay_slot1));
+ 	save_item(NAME(m_core->delay_slot2));
+--- a/src/devices/cpu/sharc/sharc.h
++++ b/src/devices/cpu/sharc/sharc.h
+@@ -35,6 +35,9 @@
+ 	void set_boot_mode(const sharc_boot_mode boot_mode) { m_boot_mode = boot_mode; }
+ 	void enable_recompiler();
+ 
++	// start a chained DMA from the write of its chain pointer, as the hardware does (for games that enable chaining first)
++	void set_dma_chain_on_pointer(bool enable) { m_dma_chain_on_pointer = enable; }
++
+ 	void external_iop_write(offs_t address, uint32_t data);
+ 	void external_dma_write(offs_t address, uint64_t data);
+ 
+@@ -308,6 +311,7 @@
+ 	bool m_write_stalled_pending;
+ 	bool m_input_update_pending;
+ 	bool m_enable_drc;
++	bool m_dma_chain_on_pointer = false;
+ 
+ 	static std::string disassemble_one(uint32_t pc, uint64_t opcode) ATTR_COLD;
+ 	void build_opcode_table() ATTR_COLD;
+@@ -319,6 +323,8 @@
+ 	inline void CHANGE_PC(uint32_t newpc);
+ 	inline void CHANGE_PC_DELAYED(uint32_t newpc);
+ 	void sharc_iop_delayed_w(uint32_t reg, uint32_t data, int cycles);
++	void dma_control_w(int channel, uint32_t data, int cycles);
++	void dma_chain_ptr_w(int channel, uint32_t data);
+ 	uint32_t pm_read32(uint32_t address);
+ 	void pm_write32(uint32_t address, uint32_t data);
+ 	uint64_t pm_read48(uint32_t address);
+--- a/src/devices/cpu/sharc/sharcdma.hxx
++++ b/src/devices/cpu/sharc/sharcdma.hxx
+@@ -326,12 +326,16 @@
+ 
+ 	m_core->dma_op[channel].timer->adjust(attotime::never, 0);
+ 
+-	m_core->irptl |= (1 << (channel+10));
+-
+-	// DMA interrupt
+-	if (m_core->imask & (1 << (channel+10)))
++	// no interrupt between the links of a chain, unless the chain pointer asks for it (PCI)
++	if (!m_dma_chain_on_pointer || ((m_core->dma_op[channel].chain_ptr & 0x1ffff) == 0) || (m_core->dma_op[channel].chain_ptr & 0x20000))
+ 	{
+-		m_core->irq_pending |= 1 << (channel+10);
++		m_core->irptl |= (1 << (channel+10));
++
++		// DMA interrupt
++		if (m_core->imask & (1 << (channel+10)))
++		{
++			m_core->irq_pending |= 1 << (channel+10);
++		}
+ 	}
+ 
+ 	dma_op(channel);
+--- a/src/devices/cpu/sharc/sharcdrc.cpp
++++ b/src/devices/cpu/sharc/sharcdrc.cpp
+@@ -1356,6 +1356,8 @@
+ 	alloc_handle(m_entry, "entry");
+ 	UML_HANDLE(block, *m_entry);                                                            // handle  entry
+ 
++	UML_SETFMOD(block, uml::ROUND_ROUND);                                                   // setfmod round
++
+ 	load_fast_iregs(block);                                                                 // <load fastregs>
+ 
+ 	/* check for interrupts */
+@@ -1719,13 +1721,13 @@
+ 
+ 		UML_ADD(block, I0, PM_B(i), PM_L(i));
+ 		UML_CMP(block, PM_I(i), I0);
+-		UML_JMPc(block, COND_LE, label2);
++		UML_JMPc(block, COND_L, label2);
+ 		UML_SUB(block, PM_I(i), PM_I(i), PM_L(i));
+ 		UML_JMP(block, end);
+ 
+ 		UML_LABEL(block, label2);
+ 		UML_CMP(block, PM_I(i), PM_B(i));
+-		UML_JMPc(block, COND_G, end);
++		UML_JMPc(block, COND_GE, end);
+ 		UML_ADD(block, PM_I(i), PM_I(i), PM_L(i));
+ 
+ 		UML_LABEL(block, end);
+@@ -1740,13 +1742,13 @@
+ 
+ 		UML_ADD(block, I0, DM_B(i), DM_L(i));
+ 		UML_CMP(block, DM_I(i), I0);
+-		UML_JMPc(block, COND_LE, label2);
++		UML_JMPc(block, COND_L, label2);
+ 		UML_SUB(block, DM_I(i), DM_I(i), DM_L(i));
+ 		UML_JMP(block, end);
+ 
+ 		UML_LABEL(block, label2);
+ 		UML_CMP(block, DM_I(i), DM_B(i));
+-		UML_JMPc(block, COND_G, end);
++		UML_JMPc(block, COND_GE, end);
+ 		UML_ADD(block, DM_I(i), DM_I(i), DM_L(i));
+ 
+ 		UML_LABEL(block, end);
+--- a/src/devices/cpu/sharc/sharcinternal.ipp
++++ b/src/devices/cpu/sharc/sharcinternal.ipp
+@@ -196,6 +196,8 @@
+ 
+ 	uint32_t iop_delayed_reg;
+ 	uint32_t iop_delayed_data;
++	bool dma_chain_ready[2]; // a chain pointer was written and no chain has started from it
++	bool dma_chain_wait[2]; // chaining was enabled and waits for its chain pointer
+ 	emu_timer *delayed_iop_timer;
+ 
+ 	uint32_t delay_slot1, delay_slot2;
+--- a/src/devices/cpu/sharc/sharcops.hxx
++++ b/src/devices/cpu/sharc/sharcops.hxx
+@@ -30,11 +30,12 @@
+ #define REG(x)      (m_core->r[x].r)
+ #define FREG(x)     (m_core->r[x].f)
+ 
++// The ADSP-2106x circular buffer occupies [B, B+L), so a post-modified index that reaches B+L wraps.
+ #define UPDATE_CIRCULAR_BUFFER_PM(x)                        \
+ 	{                                                       \
+ 		if (PM_REG_L(x) != 0)                               \
+ 		{                                                   \
+-			if (PM_REG_I(x) > PM_REG_B(x)+PM_REG_L(x))      \
++			if (PM_REG_I(x) >= PM_REG_B(x)+PM_REG_L(x))     \
+ 			{                                               \
+ 				PM_REG_I(x) -= PM_REG_L(x);                 \
+ 			}                                               \
+@@ -49,7 +50,7 @@
+ 	{                                                       \
+ 		if (DM_REG_L(x) != 0)                               \
+ 		{                                                   \
+-			if (DM_REG_I(x) > DM_REG_B(x)+DM_REG_L(x))      \
++			if (DM_REG_I(x) >= DM_REG_B(x)+DM_REG_L(x))     \
+ 			{                                               \
+ 				DM_REG_I(x) -= DM_REG_L(x);                 \
+ 			}                                               \

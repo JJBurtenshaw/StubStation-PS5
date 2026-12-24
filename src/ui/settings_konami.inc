@@ -25,6 +25,13 @@ static const Row KONAMI_TRIGGERS[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(trigger_effects), KONAMI_TRIGGER_FEELS, 2, 0, NULL},
 };
 
+static const char *const KONAMI_STEERING[] = {"Automatic", "Direct", "Gradual"};
+
+static const Row KONAMI_STEER[] = {
+    {NULL, "Steering", "How the left stick turns a cabinet's wheel. Gradual: the wheel takes a quarter of a second to full lock, as a real one would. Direct: it goes where the stick is at once. Automatic: Gradual in GTI Club 2, whose cars roll over in sharp turns, and Direct in the other games.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(steering), KONAMI_STEERING, 3, 0, NULL},
+};
+
 static const char *const KONAMI_GYRO[] = {"Automatic", "Off", "On"};
 
 static const Row KONAMI_AIM[] = {
@@ -79,7 +86,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(CONTROLS, "NeGcon in compatible games"),
     DROP(CONTROLS, "Touchpad as a mouse"),
     SWAP(CONTROLS, "Light gun", KONAMI_AIM),
-    DROP(CONTROLS, "Stick response"),
+    SWAP(CONTROLS, "Stick response", KONAMI_STEER),
     DROP(CONTROLS, "Touchpad shortcuts"),
     DROP(LIBRARY, "Memory cards"), /* no Saves screen (STATION_NO_SAVES_SCREEN): MAME keeps its own */
     /* the arcade shelf (Supermodel-PS5's): title screens as posters, no discs or cases */
