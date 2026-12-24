@@ -579,7 +579,7 @@ index e618087..9891077 100644
  #define PAGE_SIZE 4096
  #endif
 diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
-index 1117ca1..fab05ea 100644
+index 1117ca1..3a346f5 100644
 --- a/shell/libretro/libretro.cpp
 +++ b/shell/libretro/libretro.cpp
 @@ -61,6 +61,7 @@
@@ -629,7 +629,7 @@ index 1117ca1..fab05ea 100644
  	video_cb(is_dupe ? 0 : RETRO_HW_FRAME_BUFFER_VALID, framebufferWidth, framebufferHeight, 0);
  
  	if (!config::ThreadedRendering || config::LimitFPS)
-@@ -1354,10 +1371,42 @@ void retro_run()
+@@ -1354,10 +1371,84 @@ void retro_run()
  	first_run = false;
  }
  
@@ -639,6 +639,48 @@ index 1117ca1..fab05ea 100644
 +extern "C" float flycast_load_progress(void)
 +{
 +	return loadProgress.progress;
++}
++
++static uint32_t map_gamepad_button(unsigned device, unsigned id);
++
++// NaomiStation: the game's own name for the cabinet control a pad's button (id) or a light gun's works, for the game
++// menu's Buttons page: "" for a control without a name, NULL when the game has none there. pedal: the analog control on
++// a pad's trigger instead (R2, L2). The names a libretro core sends (set_input_descriptors) come before the game's are
++// known, and not for the app's kind of pad.
++extern "C" const char *flycast_control_name(int lightgun, unsigned id, int pedal)
++{
++	if (pedal)
++	{
++		const unsigned axis = id == RETRO_DEVICE_ID_JOYPAD_R2 ? 4 : id == RETRO_DEVICE_ID_JOYPAD_L2 ? 5 : ~0u;
++		if (NaomiGameInputs != NULL)
++			for (int i = 0; NaomiGameInputs->axes[i].name != NULL; i++)
++				if (NaomiGameInputs->axes[i].axis == axis)
++					return NaomiGameInputs->axes[i].name;
++		return NULL;
++	}
++	if (!lightgun && id == RETRO_DEVICE_ID_JOYPAD_L && haveCardReader)
++		return "INSERT CARD";
++	uint32_t mask = map_gamepad_button(lightgun ? RETRO_DEVICE_LIGHTGUN : RETRO_DEVICE_JOYPAD, id);
++	if (!lightgun && settings.platform.isAtomiswave() && settings.input.lightgunGame)
++	{
++		// a gun game played with a pad: its first button is the trigger, the others one further (UpdateInputStateNaomi)
++		if (mask == AWAVE_BTN0_KEY)
++			mask = AWAVE_TRIGGER_KEY;
++		else if (mask == AWAVE_BTN1_KEY)
++			mask = AWAVE_BTN0_KEY;
++		else if (mask == AWAVE_BTN2_KEY)
++			mask = AWAVE_BTN1_KEY;
++		else if (mask == AWAVE_BTN3_KEY)
++			mask = AWAVE_BTN2_KEY;
++	}
++	if (mask == 0)
++		return NULL;
++	if (NaomiGameInputs == NULL)
++		return "";
++	for (int i = 0; NaomiGameInputs->buttons[i].source != 0; i++)
++		if (NaomiGameInputs->buttons[i].source == mask)
++			return NaomiGameInputs->buttons[i].name;
++	return NULL;
 +}
 +
 +#ifdef NAOMI_MULTIBOARD
@@ -673,7 +715,7 @@ index 1117ca1..fab05ea 100644
  	} catch (const FlycastException& e) {
  		ERROR_LOG(BOOT, "%s", e.what());
  		os_notify(e.what(), 5000);
-@@ -1378,7 +1427,9 @@ void retro_reset()
+@@ -1378,7 +1469,9 @@ void retro_reset()
  	loadGame();
  	if (rotate_game)
  		config::Widescreen.override(false);
@@ -683,7 +725,7 @@ index 1117ca1..fab05ea 100644
  
  	retro_game_geometry geometry;
  	setGameGeometry(geometry);
-@@ -2340,6 +2391,18 @@ bool retro_load_game(const struct retro_game_info *game)
+@@ -2340,6 +2433,18 @@ bool retro_load_game(const struct retro_game_info *game)
  
  		game_data = game->path;
  	}
@@ -702,7 +744,7 @@ index 1117ca1..fab05ea 100644
  
  	{
  		char data_dir[1024];
-@@ -2424,7 +2487,14 @@ bool retro_load_game(const struct retro_game_info *game)
+@@ -2424,7 +2529,14 @@ bool retro_load_game(const struct retro_game_info *game)
  	rotate_game = config::Rotate90;
  	if (rotate_game)
  		config::Widescreen.override(false);
@@ -717,7 +759,7 @@ index 1117ca1..fab05ea 100644
  
  	setRotation();
  
-@@ -2922,6 +2992,13 @@ static void UpdateInputStateNaomi(u32 port)
+@@ -2922,6 +3034,13 @@ static void UpdateInputStateNaomi(u32 port)
  			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN);
  			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT);
  			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT);

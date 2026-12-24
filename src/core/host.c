@@ -4584,6 +4584,86 @@ void host_set_load_frame(void (*frame)(float progress))
 /* Flycast loads the game (its ROMs, its GD-ROM decrypted) on a thread of its own, as its own front end does, while the
  * app draws the loading bar from flycast_load_progress (tools/flycast-ps5.patch) */
 float flycast_load_progress(void);
+/* The name of the cabinet control on a pad's button or a light gun's, "" for one without, NULL for none (the same patch) */
+const char *flycast_control_name(int lightgun, unsigned id, int pedal);
+
+/* Flycast's names are in capitals ("LIGHT PUNCH"): as the app writes its own ("Light Punch"), the short ones left */
+static void control_name_copy(char *out, size_t size, const char *name)
+{
+    static const char *const KEPT[] = {"ABS", "IBS", "IG", "QM", "SC", "SW", "TC"};
+    size_t n = strlen(out);
+    if (n && n + 3 < size)
+    {
+        memcpy(out + n, " / ", 4); /* a button and a pedal on one trigger */
+        n += 3;
+    }
+    while (*name && n + 1 < size)
+    {
+        size_t word = 0;
+        while (isalnum((unsigned char)name[word]))
+            ++word;
+        if (!word)
+        {
+            out[n++] = *name++;
+            continue;
+        }
+        bool kept = false;
+        for (size_t i = 0; i < sizeof(KEPT) / sizeof(KEPT[0]); ++i)
+            kept |= strlen(KEPT[i]) == word && !strncmp(KEPT[i], name, word);
+        for (size_t i = 0; i < word && n + 1 < size; ++i)
+            out[n++] = (char)(i && !kept ? tolower((unsigned char)name[i]) : name[i]);
+        name += word;
+    }
+    out[n] = '\0';
+}
+
+int host_game_controls(HostControl *out, int max)
+{
+    static const struct
+    {
+        int id, button;
+    } PAD[] = {/* in the order of the cabinet's buttons, 1 to 8, then the D-pad (a cabinet's levers and gears) */
+               {RETRO_DEVICE_ID_JOYPAD_B, BTN_CROSS},     {RETRO_DEVICE_ID_JOYPAD_A, BTN_CIRCLE},
+               {RETRO_DEVICE_ID_JOYPAD_Y, BTN_SQUARE},    {RETRO_DEVICE_ID_JOYPAD_X, BTN_TRIANGLE},
+               {RETRO_DEVICE_ID_JOYPAD_R, BTN_R1},        {RETRO_DEVICE_ID_JOYPAD_L, BTN_L1},
+               {RETRO_DEVICE_ID_JOYPAD_R2, BTN_R2},       {RETRO_DEVICE_ID_JOYPAD_L2, BTN_L2},
+               {RETRO_DEVICE_ID_JOYPAD_UP, BTN_UP},       {RETRO_DEVICE_ID_JOYPAD_DOWN, BTN_DOWN},
+               {RETRO_DEVICE_ID_JOYPAD_LEFT, BTN_LEFT},   {RETRO_DEVICE_ID_JOYPAD_RIGHT, BTN_RIGHT}},
+      GUN[] = {{RETRO_DEVICE_ID_LIGHTGUN_TRIGGER, BTN_R2},    {RETRO_DEVICE_ID_LIGHTGUN_AUX_A, BTN_CROSS},
+               {RETRO_DEVICE_ID_LIGHTGUN_AUX_B, BTN_CIRCLE},  {RETRO_DEVICE_ID_LIGHTGUN_AUX_C, BTN_TRIANGLE},
+               {RETRO_DEVICE_ID_LIGHTGUN_DPAD_UP, BTN_UP},    {RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN, BTN_DOWN},
+               {RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT, BTN_LEFT}, {RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT, BTN_RIGHT}};
+    if (!loaded)
+        return 0;
+    const bool gun = gun_device != 0;
+    const int count = (int)(gun ? sizeof(GUN) / sizeof(GUN[0]) : sizeof(PAD) / sizeof(PAD[0]));
+    int n = 0;
+    for (int i = 0; i < count && n < max; ++i)
+    {
+        const int id = gun ? GUN[i].id : PAD[i].id, button = gun ? GUN[i].button : PAD[i].button;
+        const char *name = flycast_control_name(gun, (unsigned)id, 0);
+        const char *pedal = gun ? NULL : flycast_control_name(0, (unsigned)id, 1);
+        const bool dpad = button >= BTN_UP && button <= BTN_RIGHT;
+        if (dpad && name && !name[0])
+            name = NULL; /* a joystick's own direction, not a control to move */
+        if (!name && !pedal)
+            continue;
+        out[n].button = button;
+        out[n].name[0] = '\0';
+        if (name && name[0])
+            control_name_copy(out[n].name, sizeof(out[n].name), name);
+        else if (name && gun && button == BTN_R2)
+            str_copy(out[n].name, sizeof(out[n].name), tr("Trigger"));
+        else if (name)
+            snprintf(out[n].name, sizeof(out[n].name), tr("Button %d"), i + 1);
+        if (pedal && pedal[0])
+            control_name_copy(out[n].name, sizeof(out[n].name), pedal);
+        if (!out[n].name[0])
+            snprintf(out[n].name, sizeof(out[n].name), tr("Button %d"), i + 1);
+        ++n;
+    }
+    return n;
+}
 static const struct retro_game_info *load_info;
 static SDL_atomic_t load_done;
 static bool load_ok;

@@ -238,6 +238,32 @@ static void test_menu_file(char *out, size_t size)
     path_join(out, size, app.paths.user, "test-menu.ini");
 }
 
+/* A file of one line for each game, "<game's id>=<value>": written again with this game's line, or without it (value
+ * NULL), the other games' as they were */
+static bool game_line_keep(const char *path, const char *id, const char *value)
+{
+    char temp[SwanStationPS5_PATH_MAX + 8];
+    snprintf(temp, sizeof(temp), "%s.tmp", path);
+    FILE *in = fopen(path, "r"), *out = fopen(temp, "w");
+    if (!out)
+    {
+        if (in)
+            fclose(in);
+        SwanStationPS5_log("settings: couldn't write %s", temp);
+        return false;
+    }
+    const size_t n = strlen(id);
+    char line[256];
+    while (in && fgets(line, sizeof(line), in))
+        if (!(strncmp(line, id, n) == 0 && line[n] == '=') && line[0] != '\n')
+            fputs(line, out);
+    if (in)
+        fclose(in);
+    if (value)
+        fprintf(out, "%s=%s\n", id, value);
+    return fclose(out) == 0 && rename(temp, path) == 0;
+}
+
 /* as a game starts (app_start_game) */
 static void test_menu_load(const Game *g)
 {
@@ -264,30 +290,148 @@ void app_test_menu_set(bool on)
     if (!app_test_menu_offered())
         return;
     test_menu_on = on;
-    /* the file again: the other games' lines as they were, this game's only when it is on */
-    char path[SwanStationPS5_PATH_MAX], temp[SwanStationPS5_PATH_MAX + 8];
+    char path[SwanStationPS5_PATH_MAX];
     test_menu_file(path, sizeof(path));
-    snprintf(temp, sizeof(temp), "%s.tmp", path);
-    FILE *in = fopen(path, "r"), *out = fopen(temp, "w");
-    if (!out)
-    {
-        if (in)
-            fclose(in);
-        SwanStationPS5_log("test menu: couldn't write %s", temp);
-        return;
-    }
-    const size_t n = strlen(test_menu_id);
-    char line[256];
-    while (in && fgets(line, sizeof(line), in))
-        if (!(strncmp(line, test_menu_id, n) == 0 && line[n] == '=') && line[0] != '\n')
-            fputs(line, out);
-    if (in)
-        fclose(in);
-    if (on)
-        fprintf(out, "%s=1\n", test_menu_id);
-    const bool ok = fclose(out) == 0 && rename(temp, path) == 0;
+    const bool ok = game_line_keep(path, test_menu_id, on ? "1" : NULL);
     SwanStationPS5_log("test menu: %s for %s%s", on ? "on" : "off", test_menu_id, ok ? "" : " (not kept: the file failed)");
 }
+
+#if defined(STATION_GAME_BUTTONS)
+/* The Buttons page (app.h): the game's own button map, for each controller button the one it presses in the game (as
+ * Settings' button_map), in <user>/buttons.ini: a line "<game's id>=<16 numbers>" for each game changed there. While a
+ * game has one it is used instead of Settings > Controls > Button mapping. */
+static bool game_map_on;
+static int8_t game_map[16];
+static char game_map_id[sizeof(((Game *)0)->id)];
+static HostControl game_controls[16];
+static int game_control_count;
+
+static const int8_t *button_map_now(void)
+{
+    return game_map_on ? game_map : app.settings.button_map;
+}
+
+static void game_map_file(char *out, size_t size)
+{
+    path_join(out, size, app.paths.user, "buttons.ini");
+}
+
+/* as a game starts (app_start_game) and ends (NULL) */
+static void game_map_load(const Game *g)
+{
+    char path[SwanStationPS5_PATH_MAX], line[128];
+    game_map_on = false;
+    str_copy(game_map_id, sizeof(game_map_id), g ? g->id : "");
+    if (!game_map_id[0])
+        return;
+    game_map_file(path, sizeof(path));
+    if (!config_peek_string(path, game_map_id, line, sizeof(line)) || !line[0])
+        return;
+    char *p = line;
+    for (int i = 0; i < 16; ++i)
+    {
+        char *end;
+        const long v = strtol(p, &end, 10);
+        if (end == p || v < -1 || v > 15)
+        {
+            SwanStationPS5_log("buttons: %s's line in buttons.ini can't be read: left out", game_map_id);
+            return;
+        }
+        game_map[i] = (int8_t)v;
+        p = *end == ',' ? end + 1 : end;
+    }
+    game_map_on = true;
+    SwanStationPS5_log("buttons: %s has its own (%s)", game_map_id, line);
+}
+
+static void game_map_keep(void)
+{
+    char path[SwanStationPS5_PATH_MAX], line[128];
+    size_t n = 0;
+    for (int i = 0; i < 16; ++i)
+        n += (size_t)snprintf(line + n, sizeof(line) - n, i ? ",%d" : "%d", game_map[i]);
+    game_map_file(path, sizeof(path));
+    const bool ok = game_map_id[0] && game_line_keep(path, game_map_id, game_map_on ? line : NULL);
+    SwanStationPS5_log("buttons: %s: %s%s", game_map_id, game_map_on ? line : "Settings' own",
+                       ok ? "" : " (not kept: the file failed)");
+}
+
+/* APP_PAD_BUTTONS' order; None in the middle: the D-pad after it, for the games that have controls there */
+static const int8_t PAD_CHOICES[] = {BTN_CROSS, BTN_CIRCLE, BTN_SQUARE, BTN_TRIANGLE, BTN_L1, BTN_R1,  BTN_L2,
+                                     BTN_R2,    -1,         BTN_UP,     BTN_DOWN,     BTN_LEFT, BTN_RIGHT};
+#define PAD_NONE 8
+
+int app_buttons_count(void)
+{
+    /* (asked again each time: Settings > Controls > Light gun may have changed since) */
+    game_control_count = app.game ? host_game_controls(game_controls, (int)(sizeof(game_controls) / sizeof(game_controls[0]))) : 0;
+    return game_control_count;
+}
+
+int app_button_pads(void)
+{
+    for (int i = 0; i < game_control_count; ++i)
+        if (game_controls[i].button >= BTN_UP && game_controls[i].button <= BTN_RIGHT)
+            return (int)sizeof(PAD_CHOICES);
+    return PAD_NONE + 1;
+}
+
+const char *app_button_name(int index)
+{
+    return index >= 0 && index < game_control_count ? game_controls[index].name : "";
+}
+
+int app_button_get(int index)
+{
+    if (index < 0 || index >= game_control_count)
+        return -1;
+    const int8_t *map = button_map_now();
+    for (int c = 0; c < (int)sizeof(PAD_CHOICES); ++c)
+        if (c != PAD_NONE && map[PAD_CHOICES[c]] == game_controls[index].button)
+            return c;
+    for (int b = 0; b < 16; ++b)
+        if (map[b] == game_controls[index].button)
+            return -1; /* on another button (Options): Settings' mapping can do that */
+    return PAD_NONE;
+}
+
+void app_button_set(int index, int choice)
+{
+    if (index < 0 || index >= game_control_count || choice < 0 || choice >= (int)sizeof(PAD_CHOICES))
+        return;
+    /* The control takes the chosen button, and what that button did goes to the control's old one, so no control is lost.
+     * Going through the choices of one control starts each time from the buttons as they were before its first change:
+     * the others aren't shuffled on the way. */
+    static int8_t before[16], after[16];
+    static int last = -1;
+    const int8_t *now = button_map_now();
+    if (last != index || memcmp(now, after, sizeof(after)) != 0)
+        memcpy(before, now, sizeof(before));
+    last = index;
+    const int control = game_controls[index].button, pad = PAD_CHOICES[choice];
+    int8_t map[16];
+    memcpy(map, before, sizeof(map));
+    bool swapped = pad < 0;
+    for (int b = 0; b < 16; ++b)
+        if (before[b] == control)
+        {
+            map[b] = swapped ? -1 : before[pad];
+            swapped = true;
+        }
+    if (pad >= 0)
+        map[pad] = (int8_t)control;
+    memcpy(game_map, map, sizeof(game_map));
+    memcpy(after, map, sizeof(after));
+    game_map_on = true;
+    game_map_keep();
+}
+
+void app_buttons_reset(void)
+{
+    game_map_on = false;
+    game_map_keep();
+}
+#endif
 
 #else
 bool app_test_menu_offered(void)
@@ -3825,6 +3969,9 @@ void app_start_game(int index, bool resume)
 #if defined(STATION_TEST_MENU)
     test_menu_load(g);
 #endif
+#if defined(STATION_GAME_BUTTONS)
+    game_map_load(g);
+#endif
     bool translated = play_prepare_patch(g);
     play_rewind_reset();
     controls_start(g, &app.settings);
@@ -4199,6 +4346,9 @@ void app_stop_game(void)
 #if defined(STATION_TEST_MENU)
     test_menu_load(NULL);
 #endif
+#if defined(STATION_GAME_BUTTONS)
+    game_map_load(NULL);
+#endif
     sfx_silence(false);
     app.game_has_own = false;
     app.settings = app.global;
@@ -4290,11 +4440,16 @@ void app_open_remap(enum Screen back_to)
  * button (Settings > Controls > Button mapping). */
 static uint32_t map_buttons(uint32_t buttons)
 {
+#if defined(STATION_GAME_BUTTONS)
+    const int8_t *map = button_map_now(); /* or the game's own (the game menu's Buttons) */
+#else
+    const int8_t *map = app.settings.button_map;
+#endif
     uint32_t out = buttons & ~0xffffu;
     for (int b = 0; b < 16; ++b)
         if (buttons & BIT(b))
         {
-            int to = app.settings.button_map[b];
+            int to = map[b];
             if (to >= 0 && to < 16)
                 out |= BIT(to);
         }
@@ -4562,7 +4717,23 @@ static void game_screen(PadState *pads)
             pads[i].buttons &= ~(BIT(BTN_L2) | BIT(BTN_R2));
         if (i == 0 && touch) /* the combo buttons go to SwanStationPS5, not the game */
             pads[i].buttons &= ~(chord ? combo_keys & ~BIT(BTN_R1) : combo_keys);
+#if defined(STATION_GAME_BUTTONS)
+        const uint32_t own_buttons = pads[i].buttons; /* the controller's own, for the D-pad's Test and Service */
+#endif
         pads[i].buttons = map_buttons(pads[i].buttons & ~BIT(BTN_MENU));
+#if defined(STATION_GAME_BUTTONS)
+        {
+            /* a pedal goes with its trigger: how far L2 and R2 are pressed follows what they are mapped to */
+            const int8_t *map = button_map_now();
+            const uint8_t l2 = pads[i].l2, r2 = pads[i].r2;
+            pads[i].l2 = map[BTN_L2] == BTN_L2 ? l2 : 0;
+            pads[i].r2 = map[BTN_R2] == BTN_R2 ? r2 : 0;
+            if (map[BTN_L2] == BTN_R2 && l2 > pads[i].r2)
+                pads[i].r2 = l2;
+            if (map[BTN_R2] == BTN_L2 && r2 > pads[i].l2)
+                pads[i].l2 = r2;
+        }
+#endif
 #if defined(STATION_ARCADE_PADS)
         /* NaomiStation, ChihiroStation: Select is the coin, put in by a press of the touchpad alone (as it is let go,
          * below), never while it is held for a shortcut; L3 and R3 held with it are the menu's, not the cabinet's Test
@@ -4609,8 +4780,13 @@ static void game_screen(PadState *pads)
              * with it off the D-pad presses neither */
             static uint32_t prev[SwanStationPS5_MAX_PADS];
             static int test_frames[SwanStationPS5_MAX_PADS], service_frames[SwanStationPS5_MAX_PADS];
-            const uint32_t newly_b = pads[i].buttons & ~prev[i];
-            prev[i] = pads[i].buttons;
+#if defined(STATION_GAME_BUTTONS)
+            const uint32_t b = own_buttons;
+#else
+            const uint32_t b = pads[i].buttons;
+#endif
+            const uint32_t newly_b = b & ~prev[i];
+            prev[i] = b;
             if (app_test_menu_on())
             {
                 if (newly_b & BIT(BTN_UP))

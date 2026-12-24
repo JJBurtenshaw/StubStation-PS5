@@ -167,6 +167,12 @@ settings) opens with the buttons chosen in Settings > Controls > Game menu: touc
 touchpad. Its Screenshot row keeps the game's picture for the shelf, for Details or as a file; Reset and Quit to shelf ask
 first (Cross confirms, Circle goes back).
 
+**Buttons** in the game menu lists the game's own controls by the names on its cabinet (Light Punch, Gear Up, Trigger).
+Left and Right move one to another button of the controller, and the control that was there takes its old button. It
+applies to every player, is kept for that game and is used instead of Settings > Controls > Button mapping there;
+**Reset to defaults** goes back to it. In a driving game a pedal moved to L2 or R2 stays analog, and the gears on the
+D-pad can be moved too.
+
 **Enable Test Menu** in the game menu (off for every game at first, kept for each game) turns the D-pad into the
 cabinet's test and service buttons: a press of up is test, a press of down is service. Off, nothing presses
 them: L3 and R3 never reach a game.

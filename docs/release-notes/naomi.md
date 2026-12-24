@@ -3,6 +3,7 @@
 - The shared shelf, menus and settings of StubStation 1.3.0
 - Light gun and touchscreen games are aimed by tilting the controller: R2 fires, L3 re-centres. Player 2 aims with the
   second controller. Settings > Controls has Light gun and the crosshair's rows
+- Buttons in the game menu: the game's own controls by name, each moved to another button for that game
 - Enable Test Menu works in the light gun games too
 - Games that can't be played on one cabinet here are hidden, and Details says why
 - A pill on the shelf names each game's cabinet controls
