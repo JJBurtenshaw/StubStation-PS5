@@ -76,7 +76,7 @@ The touchpad is the coin and Options is Start in every game.
 | Thrill Drive 2 | left stick steers, R2 gas, L2 brake, R1 and L1 shift |
 | GTI Club 2, Xtrial Racing | the same, Square handbrake |
 | Code One Dispatch | left stick steers, R2 gas, L2 brake, Square action |
-| Jurassic Park III | point the controller to aim, R2 or Cross fires, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: left stick aims, Cross fires) |
+| Jurassic Park III | point the controller to aim, R2 or Cross fires, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: left stick aims, Cross fires; Trigger effects: R2's click on or off) |
 
 ## The test menu and the first start
 

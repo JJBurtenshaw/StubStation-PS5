@@ -18,6 +18,13 @@ static const Row KONAMI_PADS[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(stick_dpad), STATION_STICK, 2, 0, STATION_STICK_ORDER},
 };
 
+static const char *const KONAMI_TRIGGER_FEELS[] = {"Off", "On"};
+
+static const Row KONAMI_TRIGGERS[] = {
+    {NULL, "Trigger effects", "The adaptive triggers in the light gun games (Jurassic Park III): {R2} resists, then clicks like a gun's trigger, when Gyro aiming is on. Off: no effect.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(trigger_effects), KONAMI_TRIGGER_FEELS, 2, 0, NULL},
+};
+
 static const char *const KONAMI_GYRO[] = {"Automatic", "Off", "On"};
 
 static const Row KONAMI_AIM[] = {
@@ -67,7 +74,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(CONTROLS, "Left stick as D-pad", KONAMI_PADS),
     SWAP(CONTROLS, "Light bar", STATION_LIGHTBAR),
     DROP(CONTROLS, "Players"), /* two players at most on these cabinets */
-    DROP(CONTROLS, "Trigger effects"),
+    SWAP(CONTROLS, "Trigger effects", KONAMI_TRIGGERS), /* On / Off: the light gun's click is the only effect */
     DROP(CONTROLS, "Swap {R2} / {L2} with {Cross} / {Square}"),
     DROP(CONTROLS, "NeGcon in compatible games"),
     DROP(CONTROLS, "Touchpad as a mouse"),
