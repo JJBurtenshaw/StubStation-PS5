@@ -294,6 +294,8 @@ typedef struct
     bool vr_theme_bg;       /* the headset's shelf on the theme's background; off (the default): on black */
     bool negcon;          /* racing games that take a NeGcon: analog gas and brake on R2 / L2 */
     bool touch_mouse;     /* mouse games: the touchpad moves the pointer */
+    bool touchpad_aim;    /* NaomiStation's touchscreen games: a finger on the touchpad points and touches (off: the
+                           * controller's motion aims, as a light gun's, R2 touches) */
     int run_ahead;        /* 0 off, 1 to 10 frames less input lag */
     bool fast_effects;    /* screen effects on the GPU, without the software copy */
     bool fsr;             /* FSR 1 scales the picture before the shader */

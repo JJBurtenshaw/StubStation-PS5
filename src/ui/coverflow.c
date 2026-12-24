@@ -3055,8 +3055,8 @@ static void picker_draw(void)
 #if !defined(STATION_ARCADE_SYSTEMS)
 #define STATION_ARCADE_SYSTEMS "Sega Model 1, Model 2, Model 3 and System 32" /* (the profile's, under the logo) */
 #endif
-/* The app's wide logo (assets/logo.png) and the line of its systems under it, on the splash: centred on the screen, or
- * (NaomiStation: its wordmark, as on its launch screen, sce_sys/pic1.dds) across the top. false when the app has no
+/* The app's wide logo (assets/logo.png) and the line of its systems under it, on the splash: centred on the screen
+ * (NaomiStation: its wordmark, where its launch screen, sce_sys/pic1.dds, has it). false when the app has no
  * logo. rise: the splash's lift as it comes in (0 to 1). */
 static bool draw_app_logo(float alpha, float rise)
 {
@@ -3080,7 +3080,8 @@ static bool draw_app_logo(float alpha, float rise)
     int lw = 1, lh = 1;
     plat_texture_size(logo, &lw, &lh);
 #if defined(STATION_NAOMI)
-    const float w = fminf(1100.0f, plat_width() * 0.6f), h = w * lh / lw, top = 120.0f + 12.0f * rise;
+    const float w = fminf(1100.0f, plat_width() * 0.6f), h = w * lh / lw;
+    const float top = plat_height() * 0.5f - (h + 54.0f) * 0.5f + 12.0f * rise; /* the logo and its line, centred */
 #else
     const float h = fminf(fminf(plat_height() * 0.6f, 680.0f), plat_width() * 0.7f * lh / lw), w = h * lw / lh;
     const float top = plat_height() * 0.5f - h * 0.5f - 40.0f + 12.0f * rise;

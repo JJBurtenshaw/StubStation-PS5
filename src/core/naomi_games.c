@@ -72,7 +72,8 @@ bool arcade_game_2d(const char *set)
 
 /* How many play at once on one cabinet, by the game's main set (its parent's for another): MAME's controls for each
  * game (naomi.cpp, dc_atomiswave.cpp), one cabinet's for the racing, flight, card and medal games, which link
- * cabinets for more; a game not here shows no "Players" pill */
+ * cabinets for more. The ones for four are Flycast's (maple_jvs.cpp, maple_cfg.cpp: it gives them all four pads).
+ * A game not here shows no "Players" pill */
 static const struct
 {
     const char *set;
@@ -83,7 +84,7 @@ static const struct
     {"capsnk", 2}, {"cfield", 2}, {"chocomk", 2}, {"claychal", 2}, {"cleoftp", 2}, {"clubk2k3", 1},
     {"clubkcyc", 1}, {"clubkprz", 1}, {"clubkpzb", 1}, {"confmiss", 2}, {"crackndj", 2}, {"crakndj2", 2},
     {"crzytaxi", 1}, {"csmash", 2}, {"cspike", 2}, {"cvs2", 2}, {"cvsgd", 2}, {"deathcox", 2},
-    {"demofist", 2}, {"derbyoc", 1}, {"derbyoc2", 1}, {"dirtypig", 2}, {"doa2m", 2}, {"dolphin", 2},
+    {"demofist", 2}, {"derbyoc", 1}, {"derbyoc2", 1}, {"dirtypig", 4}, {"doa2m", 2}, {"dolphin", 2},
     {"dragntr", 1}, {"dragntr2", 1}, {"dragntr3", 1}, {"dybb99", 2}, {"dybbnao", 2}, {"dygolf", 1},
     {"f355", 1}, {"f355twn2", 1}, {"fotns", 2}, {"ftspeed", 1}, {"ggisuka", 4}, {"ggram2", 2},
     {"ggx", 2}, {"ggx15", 2}, {"ggxx", 2}, {"ggxxac", 2}, {"ggxxrl", 2}, {"ggxxsla", 2},
@@ -95,7 +96,7 @@ static const struct
     {"mbaa", 2}, {"meltyb", 2}, {"meltybld", 2}, {"moeru", 2}, {"mok", 2}, {"monkeyba", 1},
     {"mslug6", 2}, {"mushi2k3", 2}, {"mushi2k61", 2}, {"mushi2k62", 2}, {"mushik2e", 2}, {"mushik4e", 2},
     {"mushike", 2}, {"mvsc2", 2}, {"ngbc", 2}, {"ninjaslt", 2}, {"ntvmys", 1}, {"otrigger", 1},
-    {"pjustic", 2}, {"pstone", 2}, {"pstone2", 2}, {"psyvar2", 2}, {"puyoda", 2}, {"puyofev", 2},
+    {"pjustic", 2}, {"pstone", 2}, {"pstone2", 4}, {"psyvar2", 2}, {"puyoda", 2}, {"puyofev", 2},
     {"qmegamis", 2}, {"quizqgd", 2}, {"radirgy", 2}, {"radirgyn", 2}, {"rangrmsn", 1}, {"rhytngk", 1},
     {"ringout", 4}, {"rumblef", 2}, {"rumblef2", 2}, {"salmankt", 2}, {"samba", 2}, {"samba2k", 2},
     {"samsptk", 2}, {"senko", 2}, {"senkosp", 2}, {"sfz3ugd", 2}, {"sgdrvsim", 1}, {"sgtetris", 2},
@@ -120,6 +121,74 @@ static int players_of_set(const char *set)
     return 0;
 }
 
+/* Each set's cabinet controls, for the shelf's pill (tools/make-naomi-controls.py, from Flycast's lists) */
+static const struct
+{
+    const char *name, *controls;
+    int buttons;
+} CONTROLS[] = {
+#include "naomi_controls.inc"
+};
+
+static const char *controls_of(const char *set, int *buttons)
+{
+    for (size_t i = 0; i < sizeof(CONTROLS) / sizeof(CONTROLS[0]); ++i)
+        if (!strcasecmp(CONTROLS[i].name, set))
+        {
+            *buttons = CONTROLS[i].buttons;
+            return CONTROLS[i].controls;
+        }
+    return NULL;
+}
+
+/* NaomiStation: the games aimed at the screen, a light gun's or a touchscreen's (the controller's gyro aims them) */
+bool naomi_game_aimed(const char *path)
+{
+    ArcadeGame info;
+    if (!arcade_game_info(path, &info))
+        return false;
+    return !strcmp(info.controls, "Light gun") || !strcmp(info.controls, "Touchscreen");
+}
+
+/* NaomiStation: a touchscreen's games (the touchpad can point for them) */
+bool naomi_game_touchscreen(const char *path)
+{
+    ArcadeGame info;
+    return arcade_game_info(path, &info) && !strcmp(info.controls, "Touchscreen");
+}
+
+/* The sets that can't be played on one cabinet here, and why (Details): Settings > Library > Hide non-working games
+ * and non-games hides them with the non-games. By whole set name, or by a family's prefix (its clones too). */
+static const char *not_playable(const char *set)
+{
+    static const struct
+    {
+        const char *name; /* a set, or with a trailing '*' a family */
+        const char *why;
+    } NOT_PLAYABLE[] = {
+        {"f355*", "It runs on linked boards (a main board and its screen boards). They start here as two copies of Flycast, but Flycast's multiboard emulation stops before the race, in its own app too."},
+        {"sgdrvsim", "It needs its networked cabinets and their instructor's station."},
+        {"mj1", "It plays against others over Sega's online network, which is gone, with a member card."},
+        {"wccf*", "It needs its card reader and printer, and the satellite seats linked to its main unit."},
+        {"shors*", "It runs on a main unit linked to satellite seats with touchscreens."},
+        {"bingogal*", "It runs on a main unit linked to satellite seats."},
+        {"galilfac", "It runs on a main unit linked to satellite seats."},
+        {"dragntr*", "A medal game run by a main unit linked to satellite seats."},
+        {"monomedal", "A medal game: its medal hopper isn't emulated for it."},
+        {"keyboard", "A typing game: it needs a keyboard."},
+        {"luptype", "A typing game: it needs a keyboard."},
+        {"hopper", "A test board for the medal hopper, not a game."},
+    };
+    for (size_t i = 0; i < sizeof(NOT_PLAYABLE) / sizeof(NOT_PLAYABLE[0]); ++i)
+    {
+        const char *name = NOT_PLAYABLE[i].name;
+        const size_t n = strlen(name);
+        if (name[n - 1] == '*' ? !strncasecmp(set, name, n - 1) : !strcasecmp(set, name))
+            return NOT_PLAYABLE[i].why;
+    }
+    return NULL;
+}
+
 bool arcade_game_info(const char *path, ArcadeGame *out)
 {
     if (!path || !out)
@@ -142,6 +211,34 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
             str_copy(out->board, sizeof(out->board), GAMES[i].system);
             str_copy(out->media, sizeof(out->media), GAMES[i].media);
             out->non_game = GAMES[i].non_game != 0;
+            int buttons = 0;
+            const char *controls = controls_of(GAMES[i].name, &buttons);
+            if (!controls && GAMES[i].parent[0])
+                controls = controls_of(GAMES[i].parent, &buttons);
+            if (controls)
+            {
+                str_copy(out->controls, sizeof(out->controls), controls);
+                out->buttons = buttons;
+            }
+            /* the medal pushers Flycast gives their medal board (systemsp.cpp's MedalIOManager): the pusher's motors and
+             * sensors faked, no medals of its own */
+            static const char *const MEDAL[] = {"unomedal", "puyomedal", "ochaken", "westdrmg", "magicpop"};
+            for (size_t m = 0; m < sizeof(MEDAL) / sizeof(MEDAL[0]); ++m)
+                if (!strcasecmp(GAMES[i].name, MEDAL[m]) || !strcasecmp(GAMES[i].parent, MEDAL[m]))
+                {
+                    str_copy(out->controls, sizeof(out->controls), "Medal pusher");
+                    out->buttons = 0;
+                    str_copy(out->about, sizeof(out->about),
+                             "A medal pusher: Cross, Circle and Square drop a medal into a slot, one at a time (several at "
+                             "once can stop it with an error). The pusher's medals aren't simulated: wins show on the "
+                             "game's counters.");
+                }
+            const char *why = not_playable(GAMES[i].name);
+            if (why)
+            {
+                out->non_game = true; /* Settings > Library > Hide non-working games and non-games */
+                str_copy(out->about, sizeof(out->about), why);
+            }
             out->players = players_of_set(GAMES[i].parent[0] ? GAMES[i].parent : GAMES[i].name);
             return true;
         }

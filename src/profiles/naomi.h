@@ -18,14 +18,15 @@
 #define STATION_ARCADE_ART 1                                /* title screens and gameplay pictures downloaded (arcade_art_url) */
 #define STATION_ARCADE_PADS 1                               /* a coin on a touchpad press, Test and Service on the D-pad */
 #define STATION_TEST_MENU 1                                 /* Enable Test Menu in the game menu: D-pad up Test, down Service */
-#define STATION_NON_GAMES 1                                 /* Settings > Library > Hide non-games */
+#define STATION_GAME_BUTTONS 1                              /* Buttons in the game menu: the game's own controls, moved for it */
+#define STATION_NON_GAMES 1                                 /* Settings > Library > Hide non-working games and non-games */
 #define STATION_NO_QUICK_RESUME 1                           /* Quick resume off at first: a state is 40 to 80 MB */
 #define STATION_ARCADE_SYSTEMS "Sega Naomi, Naomi 2 and Sammy Atomiswave" /* under the logo as it starts */
 #define SwanStationPS5_NAME "NaomiStation"            /* identifiers: network requests' User-Agent, Vulkan's app name */
 #define SwanStationPS5_TITLE "NaomiStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98661"          /* also in systems/naomi/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/NaomiStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.1.0" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.2.0" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "Naomi"                   /* the system, in the interface's texts */
 #define STATION_CORE_NAME "Flycast"                  /* the emulator */

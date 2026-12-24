@@ -113,6 +113,7 @@ void config_defaults(Settings *s)
     s->ntfs_enabled = true;
     s->negcon = false;
     s->touch_mouse = false;
+    s->touchpad_aim = false;
     s->racing_triggers = false;
     for (int i = 0; i < 16; ++i)
         s->button_map[i] = (int8_t)i;
@@ -510,6 +511,8 @@ static bool config_apply(Settings *s, const char *path)
             s->negcon = as_bool(value);
         else if (strcmp(key, "touch_mouse") == 0)
             s->touch_mouse = as_bool(value);
+        else if (strcmp(key, "touchpad_aim") == 0)
+            s->touchpad_aim = as_bool(value);
         else if (strcmp(key, "run_ahead") == 0)
             s->run_ahead = atoi(value) % 11;
 #if defined(SwanStationPS5_STATION)
@@ -823,6 +826,7 @@ bool config_save(const Settings *s, const char *path)
 #else
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_unlicensed=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
 #endif
+    fprintf(f, "touchpad_aim=%d\n", s->touchpad_aim);
     fprintf(f, "touch_mouse=%d\nrun_ahead=%d\nfast_effects=%d\nframegen=%d\nvideo_mode=%d\nfsr=%d\nframe_pacing=%d\nnostalgia=%d\n", s->touch_mouse, s->run_ahead,
             s->fast_effects, s->framegen, s->video_out, s->fsr, s->frame_pacing, s->nostalgia);
     for (int i = 0; i < SS_OPT_COUNT; ++i)

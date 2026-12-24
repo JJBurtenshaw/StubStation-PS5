@@ -123,6 +123,20 @@ bool embedded_host_capture(uint8_t *rgba, int w, int h);
 #endif
 
 int host_disc_count(void);
+/* NaomiStation, a game on two linked boards (F355 Challenge Twin): the board shown, 1 the screen board (the game) or 2
+ * the main board (its boot, errors and test menu); 0 when the game has one board */
+int host_multiboard_screen(void);
+void host_multiboard_screen_set(int screen);
+#if defined(STATION_NAOMI)
+/* The game's cabinet controls on the pad's buttons, for the game menu's Buttons page: each one's button before any
+ * mapping (BTN_*, the light gun's as input_state_cb gives them) and its name, Flycast's for the game. How many. */
+typedef struct
+{
+    int button;
+    char name[64];
+} HostControl;
+int host_game_controls(HostControl *out, int max);
+#endif
 int host_disc_index(void);
 bool host_disc_select(int index);
 

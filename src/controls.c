@@ -14,6 +14,9 @@
 #if defined(STATION_CHIHIRO)
 #include "core/chihiro_games.h"
 #endif
+#if defined(STATION_NAOMI)
+#include "arcade.h"
+#endif
 #include "gamedb.h"
 #include "platform/platform.h"
 #include "ui/draw.h"
@@ -284,6 +287,9 @@ bool controls_gun2_for(const Game *g, const Settings *s)
 #elif defined(SwanStationPS5_CORE_YMIR)
     /* YmirStation: a Virtua Gun in port 2 too (Settings > Controls > Player 2 controller, or Automatic for a gun game) */
     return controls_gun_for(g, s) && controls_saturn_pad_for(1, g, s) == SATURN_VIRTUA_GUN;
+#elif defined(STATION_NAOMI)
+    /* NaomiStation: the cabinets' two guns (or a touchscreen's two players): player 2's aimed by the second controller */
+    return controls_gun_for(g, s) != 0;
 #else
     (void)g, (void)s;
     return false;
@@ -353,6 +359,13 @@ int controls_gun_for(const Game *g, const Settings *s)
         const ChihiroGame *game = chihiro_game(g->path);
         return game && !strcmp(game->controls, "Light guns") ? 1 : 0;
     }
+#elif defined(STATION_NAOMI)
+    /* NaomiStation: the light gun and touchscreen games (the game list's controls, from Flycast's lists) aimed by
+     * tilting the controller (Settings > Controls > Light gun; Automatic: those games), or a touchscreen's by the
+     * touchpad (Touchpad for touchscreen games) */
+    if (s->lightgun == 1 || !g)
+        return 0;
+    return s->lightgun == 2 || naomi_game_aimed(g->path) ? 1 : 0;
 #elif defined(SwanStationPS5_STATION)
     (void)g, (void)s;
     return 0; /* no light gun on this system */
@@ -377,6 +390,7 @@ static struct
     int special;       /* 1 NeGcon (analog gas and brake), 2 a mouse on the touchpad */
     bool was_touching;
     uint16_t last_x, last_y;
+    bool touchpad_aim; /* NaomiStation: a touchscreen game pointed at with the touchpad */
     int guns;          /* the players holding a gun: 1 (player 1), or 2 (players 1 and 2, controls_gun2_for) */
     struct
     {
@@ -408,8 +422,11 @@ void controls_start(const Game *g, const Settings *s)
     }
 #endif
     C.special = controls_special_for(g, s);
-    plat_pad_motion(C.gun != 0);
-    plat_pad_touch(C.special == 2);
+#if defined(STATION_NAOMI)
+    C.touchpad_aim = C.gun && s->touchpad_aim && g && naomi_game_touchscreen(g->path);
+#endif
+    plat_pad_motion(C.gun != 0 && !C.touchpad_aim);
+    plat_pad_touch(C.special == 2 || C.touchpad_aim);
     if (C.gun || C.pedal)
         SwanStationPS5_log("controls: %s%s%s", C.gun ? (C.gun == 1 ? STATION_GUN_NAME " " : STATION_GUN2_NAME " ") : "",
                   C.guns == 2 ? "(two: players 1 and 2) " : "", C.racing ? "racing" : C.pedal ? "pedal" : "");
@@ -525,7 +542,17 @@ static void update_gun(PadState *p, float dt, int player)
 {
 #define A C.aim[player]
     float tx, ty;
-    if (p->motion)
+    if (C.touchpad_aim)
+    {
+        /* the touchpad is the screen: a finger on it points there and touches (R2 touches too, where it last was) */
+        if (p->touching)
+        {
+            A.x = p->touch_x / 1919.0f * 2.0f - 1.0f;
+            A.y = p->touch_y / 1079.0f * 2.0f - 1.0f;
+            p->buttons |= BIT(BTN_R2);
+        }
+    }
+    else if (p->motion)
     {
         if (!A.centred)
         {

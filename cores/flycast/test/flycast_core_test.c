@@ -37,6 +37,21 @@ bool fc_retro_serialize(void *, size_t);
 bool fc_retro_unserialize(const void *, size_t);
 void *fc_retro_get_memory_data(unsigned);
 size_t fc_retro_get_memory_size(unsigned);
+/* the second copy of the core (a multiboard game's slave board) and NaomiStation's own functions */
+void fc2_retro_set_environment(retro_environment_t);
+void fc2_retro_set_video_refresh(retro_video_refresh_t);
+void fc2_retro_set_audio_sample(retro_audio_sample_t);
+void fc2_retro_set_audio_sample_batch(retro_audio_sample_batch_t);
+void fc2_retro_set_input_poll(retro_input_poll_t);
+void fc2_retro_set_input_state(retro_input_state_t);
+void fc2_retro_init(void);
+void fc2_retro_deinit(void);
+bool fc2_retro_load_game(const struct retro_game_info *);
+void fc2_retro_unload_game(void);
+void fc2_retro_run(void);
+void flycast_multiboard_setup(void *(*shared)(size_t), int board);
+void fc2_flycast_multiboard_setup(void *(*shared)(size_t), int board);
+void fc2_flycast_vulkan_share(PFN_vkGetInstanceProcAddr, VkInstance, VkDevice);
 
 static const char *sysdir = ".", *savedir = ".";
 static unsigned frames, hw_frames, dupes, fw, fh;
@@ -51,21 +66,23 @@ static struct retro_hw_render_interface_vulkan hw_interface;
 static VkInstance instance;
 static VkPhysicalDevice gpu;
 static struct retro_vulkan_context vk;
-static struct
+typedef struct
 {
     VkImage image;
     VkImageLayout layout;
     VkFormat format;
     uint32_t width, height;
-} shown;
+} Shown;
+static Shown shown, shown2; /* the master's (the core's), and a multiboard slave's */
 
 static void hw_set_image(void *handle, const struct retro_vulkan_image *image, uint32_t n, const VkSemaphore *s,
                          uint32_t family)
 {
-    (void)handle, (void)n, (void)s, (void)family;
-    shown.image = image ? image->create_info.image : VK_NULL_HANDLE;
-    shown.layout = image ? image->image_layout : VK_IMAGE_LAYOUT_UNDEFINED;
-    shown.format = image ? image->create_info.format : VK_FORMAT_UNDEFINED;
+    (void)n, (void)s, (void)family;
+    Shown *to = handle ? (Shown *)handle : &shown;
+    to->image = image ? image->create_info.image : VK_NULL_HANDLE;
+    to->layout = image ? image->image_layout : VK_IMAGE_LAYOUT_UNDEFINED;
+    to->format = image ? image->create_info.format : VK_FORMAT_UNDEFINED;
 }
 static uint32_t hw_get_sync_index(void *handle) { (void)handle; return 0; }
 static uint32_t hw_get_sync_index_mask(void *handle) { (void)handle; return 1; }
@@ -139,8 +156,9 @@ static uint32_t memory_type(uint32_t bits, VkMemoryPropertyFlags want)
 }
 
 /* The image the core last showed, read back and written as a PPM; false when it is black */
-static bool write_picture(const char *path)
+static bool write_picture_of(const Shown *s, const char *path)
 {
+    const Shown shown = *s;
     if (!shown.image || !fw || !fh)
     {
         printf("  %s: no image shown yet\n", path);
@@ -211,6 +229,8 @@ static bool write_picture(const char *path)
     printf("  %s: %ux%u (format %d), %.1f%% of it lit\n", path, w, h, shown.format, 100.0 * lit / (w * h));
     return lit > (unsigned long)w * h / 100;
 }
+
+static bool write_picture(const char *path) { return write_picture_of(&shown, path); }
 
 /* ---------------------------------------------------------------- the frontend's callbacks */
 
@@ -302,6 +322,39 @@ static bool env(unsigned cmd, void *data)
     }
 }
 
+/* A multiboard game's slave board (FC_MULTIBOARD=1): the second copy of the core, its board 1, its "game" its BIOS set
+ * beside the game (f355bios). It draws with the master's device (the app has one screen); its own environment keeps
+ * its renderer's callbacks apart and gives it an interface whose set_image is its own. */
+static struct retro_hw_render_callback hw2;
+static struct retro_hw_render_interface_vulkan hw_interface2;
+static void *shared_block;
+static void *shared_memory(size_t size)
+{
+    if (!shared_block)
+        shared_block = calloc(1, size);
+    return shared_block;
+}
+static bool env2(unsigned cmd, void *data)
+{
+    switch (cmd)
+    {
+    case RETRO_ENVIRONMENT_SET_HW_RENDER:
+        hw2 = *(struct retro_hw_render_callback *)data;
+        return true;
+    case RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE:
+        return true;
+    case RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE:
+        *(const struct retro_hw_render_interface **)data = (const struct retro_hw_render_interface *)&hw_interface2;
+        return true;
+    default:
+        return env(cmd, data);
+    }
+}
+static void video2(const void *d, unsigned w, unsigned h, size_t pitch) { (void)d, (void)w, (void)h, (void)pitch; }
+static void sample2(int16_t l, int16_t r) { (void)l, (void)r; }
+static size_t batch2(const int16_t *d, size_t n) { (void)d; return n; }
+static int16_t state2(unsigned port, unsigned dev, unsigned idx, unsigned id) { (void)port, (void)dev, (void)idx, (void)id; return 0; }
+
 static void video(const void *d, unsigned w, unsigned h, size_t pitch)
 {
     (void)pitch;
@@ -318,6 +371,39 @@ static void video(const void *d, unsigned w, unsigned h, size_t pitch)
 static void sample(int16_t l, int16_t r) { (void)l, (void)r; ++samples; }
 static size_t batch(const int16_t *d, size_t n) { (void)d; samples += n; return n; }
 static void poll(void) {}
+static bool slave_start(const char *game)
+{
+    hw_interface2 = hw_interface;
+    hw_interface2.handle = &shown2;
+    fc2_retro_set_environment(env2);
+    fc2_retro_set_video_refresh(video2);
+    fc2_retro_set_audio_sample(sample2);
+    fc2_retro_set_audio_sample_batch(batch2);
+    fc2_retro_set_input_poll(poll);
+    fc2_retro_set_input_state(state2);
+    fc2_flycast_multiboard_setup(shared_memory, 1);
+    fc2_retro_init();
+    static char path[1024];
+    snprintf(path, sizeof(path), "%s", game);
+    char *slash = strrchr(path, '/');
+    snprintf(slash ? slash + 1 : path, sizeof(path) - (slash ? (size_t)(slash + 1 - path) : 0), "%s",
+             getenv("FC_SLAVE_BIOS") ? getenv("FC_SLAVE_BIOS") : "f355bios");
+    struct retro_game_info gi = {path, NULL, 0, NULL};
+    if (!fc2_retro_load_game(&gi))
+    {
+        printf("FAIL: the slave board's load (%s)\n", path);
+        return false;
+    }
+    fc2_flycast_vulkan_share(vkGetInstanceProcAddr, instance, vk.device);
+    if (!hw2.context_reset)
+    {
+        printf("FAIL: the slave board has no renderer\n");
+        return false;
+    }
+    hw2.context_reset();
+    printf("slave board started (%s)\n", path);
+    return true;
+}
 static unsigned frame_now;
 /* After 20 s, a coin; from 30 s, Start pressed every 2 s, as a player would, so the game leaves its title screen */
 static int16_t state(unsigned port, unsigned dev, unsigned idx, unsigned id)
@@ -327,6 +413,20 @@ static int16_t state(unsigned port, unsigned dev, unsigned idx, unsigned id)
         return frame_now >= 1800 && frame_now % 240 >= 60 && frame_now % 240 < 72 ? 0x7fff : 0;
     if (port != 0 || dev != RETRO_DEVICE_JOYPAD)
         return 0;
+    /* FC_KEYS="<frame>:<button id>,...": a button pressed for 6 frames from each frame (the test menu: L3 14 test,
+     * R3 15 service), the coin and Start presses off */
+    const char *keys = getenv("FC_KEYS");
+    if (keys)
+    {
+        int mask = 0;
+        for (const char *k = keys; k && *k; k = strchr(k, ','), k = k ? k + 1 : NULL)
+        {
+            unsigned f = 0, b = 0;
+            if (sscanf(k, "%u:%u", &f, &b) == 2 && frame_now >= f && frame_now < f + (getenv("FC_HOLD") ? (unsigned)atoi(getenv("FC_HOLD")) : 6))
+                mask |= 1 << b;
+        }
+        return id == RETRO_DEVICE_ID_JOYPAD_MASK ? (int16_t)mask : (int16_t)((mask >> id) & 1);
+    }
     const bool coin = frame_now >= 1200 && frame_now < 1206, start = frame_now >= 1800 && frame_now % 120 < 6;
     if (id == RETRO_DEVICE_ID_JOYPAD_MASK)
         return (int16_t)((coin ? 1 << RETRO_DEVICE_ID_JOYPAD_SELECT : 0) | (start ? 1 << RETRO_DEVICE_ID_JOYPAD_START : 0));
@@ -363,6 +463,9 @@ int main(int argc, char **argv)
     fc_retro_set_input_poll(poll);
     fc_retro_set_input_state(state);
     fc_retro_init();
+    const bool multiboard = getenv("FC_MULTIBOARD") != NULL;
+    if (multiboard)
+        flycast_multiboard_setup(shared_memory, 0);
     struct retro_game_info gi = {game, NULL, 0, NULL};
     if (!fc_retro_load_game(&gi))
     {
@@ -374,6 +477,8 @@ int main(int argc, char **argv)
         printf("FAIL: no Vulkan renderer\n");
         return 1;
     }
+    if (multiboard && !slave_start(game))
+        return 1;
     fc_retro_set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
     struct retro_system_av_info av;
     fc_retro_get_system_av_info(&av);
@@ -386,12 +491,22 @@ int main(int argc, char **argv)
     for (frame_now = 1; frame_now <= total; ++frame_now)
     {
         fc_retro_run();
+        if (multiboard)
+            fc2_retro_run();
         if (frame_now % every == 0 || frame_now == total)
         {
             char path[64];
             snprintf(path, sizeof(path), "frame-%05u.ppm", frame_now);
-            printf("frame %u, %.1f s in, %.0f fps\n", frame_now, now() - start, frame_now / (now() - start));
+            printf("frame %u, %.1f s in, %.0f fps%s", frame_now, now() - start, frame_now / (now() - start),
+                   multiboard ? "" : "\n");
+            if (multiboard)
+                printf(", boards' status %04x\n", shared_block ? *(volatile uint16_t *)shared_block : 0);
             picture = write_picture(path) || picture;
+            if (multiboard)
+            {
+                snprintf(path, sizeof(path), "slave-%05u.ppm", frame_now);
+                picture = write_picture_of(&shown2, path) || picture;
+            }
         }
     }
     const double took = now() - start;
@@ -406,6 +521,11 @@ int main(int argc, char **argv)
     for (unsigned i = 0; i < 10; ++i)
         fc_retro_run();
     printf("save RAM %zu bytes\n", fc_retro_get_memory_size(RETRO_MEMORY_SAVE_RAM));
+    if (multiboard)
+    {
+        fc2_retro_unload_game();
+        fc2_retro_deinit();
+    }
     fc_retro_unload_game();
     fc_retro_deinit();
     /* (with Vblank Pacing a frame the game didn't draw is repeated: a 30 fps game draws half of them, a loading

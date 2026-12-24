@@ -27,6 +27,7 @@ games (Ikaruga, for one) are turned upright by the app.
 - **A clean start for each game**: leaving a game starts the app again, so the next game always has all the memory
   Flycast needs.
 - **Its own themes**: Naomi Orange (the default, over a galaxy), Naomi 2, Atomiswave, GD-ROM, Midnight and Cabinet.
+- **Up to four players**, and light gun games aimed by tilting the controller.
 - **A help panel** as a game starts, with its cabinet's controls (Settings > Controls).
 - **Crackin' DJ's turntables** on the sticks and its fader on the triggers.
 
@@ -139,17 +140,42 @@ sets (and finds the BIOS sets among them), and a GD-ROM game's disc is looked fo
 | R1, L1, R2, L2 | buttons 5 to 8 |
 | D-pad up, with **Enable Test Menu** on | test (the operator menu) |
 | D-pad down, with **Enable Test Menu** on | service |
-| R3 | service |
 | Left stick | a trackball or dial (Dynamic Golf, Shootout Pool, Kick '4' Cash), as far as it is pushed |
 | Left stick up / down, right stick up / down | Crackin' DJ's left and right turntables |
 | L2 / R2 | Crackin' DJ's fader: L2 slides it left, R2 right, as far as each is pressed |
 
+**Light gun and touchscreen games** (Confidential Mission, The House of the Dead 2, Manic Panic Ghosts...) are aimed by
+tilting the controller, player 2's with the second controller:
+
+| DualSense | Light gun |
+|---|---|
+| Tilt | aim |
+| R2 | fire, or touch the screen |
+| L2, Square | shoot off the screen, to reload |
+| L3 | re-centre the aim |
+| Cross, Circle, Triangle | the gun's other buttons |
+
+Settings > Controls > Light gun turns the aiming off, or on for any game; the crosshair's rows are under it. Touchpad for
+touchscreen games: touch the touchpad where you want to touch the screen instead.
+
+**Players.** Each controller is a player, two on most cabinets and up to four on those made for four (Guilty Gear Isuka,
+Power Stone 2, Ring Out 4x4, Dirty Pigskin Football). Each player's touchpad puts in their own coin. Settings >
+Controls > Player order says which controller is which player.
+
 **During a game**, hold the touchpad and press: R2 fast forward, Square screenshot. The game menu (save states,
 settings) opens with the buttons chosen in Settings > Controls > Game menu: touchpad + R3, L3 + R3 or Options +
-touchpad.
+touchpad. Its Screenshot row keeps the game's picture for the shelf, for Details or as a file; Reset and Quit to shelf ask
+first (Cross confirms, Circle goes back).
+
+**Buttons** in the game menu lists the game's own controls by the names on its cabinet (Light Punch, Gear Up, Trigger).
+Left and Right move one to another button of the controller, and the control that was there takes its old button. It
+applies to every player, is kept for that game and is used instead of Settings > Controls > Button mapping there;
+**Reset to defaults** goes back to it. In a driving game a pedal moved to L2 or R2 stays analog, and the gears on the
+D-pad can be moved too.
 
 **Enable Test Menu** in the game menu (off for every game at first, kept for each game) turns the D-pad into the
-cabinet's test and service buttons: a press of up is test, a press of down is service. Off, the D-pad presses neither.
+cabinet's test and service buttons: a press of up is test, a press of down is service. Off, nothing presses
+them: L3 and R3 never reach a game.
 
 ## Building from source
 

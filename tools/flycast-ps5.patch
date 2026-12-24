@@ -1,10 +1,3 @@
-diff --git a/.naomistation-stamp b/.naomistation-stamp
-new file mode 100644
-index 0000000..01250d0
---- /dev/null
-+++ b/.naomistation-stamp
-@@ -0,0 +1 @@
-+3ca6089 9141b826 45477e2836b47cf7
 diff --git a/CMakeLists.txt b/CMakeLists.txt
 index 0115233..14c8371 100644
 --- a/CMakeLists.txt
@@ -29,6 +22,22 @@ index 0115233..14c8371 100644
  	if(NINTENDO_SWITCH)
  		add_subdirectory(shell/switch)
  	endif()
+diff --git a/core/build.h b/core/build.h
+index 6ea5355..bea7f19 100755
+--- a/core/build.h
++++ b/core/build.h
+@@ -113,6 +113,11 @@
+ 	&& !defined(__SWITCH__) && !defined(LIBRETRO) && !defined(__NetBSD__) && !defined(__OpenBSD__)
+ #define NAOMI_MULTIBOARD
+ #endif
++// NaomiStation: the multiboard games (F355 Challenge) in the libretro core, each board a copy of the core in the same
++// process (the app links the core twice), their shared memory the app's (flycast_multiboard_setup, libretro.cpp)
++#if defined(LIBRETRO) && defined(NAOMISTATION_MULTIBOARD) && !defined(NAOMI_MULTIBOARD)
++#define NAOMI_MULTIBOARD
++#endif
+ 
+ // TARGET PLATFORM
+ #define GD_CLOCK 33868800						//GDROM XTAL -- 768fs
 diff --git a/core/hw/naomi/gdcartridge.cpp b/core/hw/naomi/gdcartridge.cpp
 index f895ad6..d2f2243 100644
 --- a/core/hw/naomi/gdcartridge.cpp
@@ -65,6 +74,203 @@ index f895ad6..d2f2243 100644
  			if (gdrom == nullptr)
  				throw NaomiCartException(strprintf(i18n::T("Naomi GDROM: Cannot open %s.chd"), gdrom_path.c_str()));
  		}
+diff --git a/core/hw/naomi/multiboard.cpp b/core/hw/naomi/multiboard.cpp
+index 4b6b751..0e1c2bf 100644
+--- a/core/hw/naomi/multiboard.cpp
++++ b/core/hw/naomi/multiboard.cpp
+@@ -190,7 +190,9 @@ public:
+ 	{
+ 		pthread_mutexattr_t mattr;
+ 		pthread_mutexattr_init(&mattr);
++#ifndef LIBRETRO // (NaomiStation: the boards are threads of one process)
+ 		pthread_mutexattr_setpshared(&mattr, PTHREAD_PROCESS_SHARED);
++#endif
+ 		pthread_mutex_init(&mutex, &mattr);
+ 		pthread_mutexattr_destroy(&mattr);
+ 	}
+@@ -224,7 +226,9 @@ public:
+ 	{
+ 		pthread_condattr_t cvattr;
+ 		pthread_condattr_init(&cvattr);
++#ifndef LIBRETRO
+ 		pthread_condattr_setpshared(&cvattr, PTHREAD_PROCESS_SHARED);
++#endif
+ 		pthread_cond_init(&cond, &cvattr);
+ 		pthread_condattr_destroy(&cvattr);
+ 	}
+@@ -284,8 +288,28 @@ struct SharedMemory
+ 	std::atomic<bool> exit;
+ 	u16 data[MEM_SIZE];
+ 	PipeData<std::pair<u16, bool>, 16> keyboardEvents;
++	char gameId[64]; // NaomiStation: the master's, for its slaves (naomi_cart_LoadRom)
+ };
+ 
++#ifdef LIBRETRO
++// NaomiStation: the boards are copies of the core in one process; the app gives each the same block of memory and
++// tells it which board it is (flycast_multiboard_setup, libretro.cpp)
++static void *(*multiboardShared)(size_t size);
++static int multiboardBoardId;
++
++void multiboardSetup(void *(*shared)(size_t size), int boardId)
++{
++	multiboardShared = shared;
++	multiboardBoardId = boardId;
++}
++
++std::string multiboardMasterGameId()
++{
++	SharedMemory *mem = multiboardShared ? (SharedMemory *)multiboardShared(sizeof(SharedMemory)) : nullptr;
++	return mem ? std::string(mem->gameId) : std::string();
++}
++#endif
++
+ template<typename T, size_t SIZE>
+ struct Pipe
+ {
+@@ -346,8 +370,16 @@ Multiboard::Multiboard()
+ 	Instance = this;
+ 	sharedMem = nullptr;
+ 
++#ifdef LIBRETRO
++	boardId = multiboardBoardId;
++	if (multiboardShared != nullptr)
++		sharedMem = (SharedMemory *)multiboardShared(sizeof(SharedMemory));
++	NOTICE_LOG(NAOMI, "Multiboard: board %d, shared memory %p", boardId, sharedMem);
++#else
+ 	boardId = config::loadInt("naomi", "BoardId");
+-#ifdef _WIN32
++#endif
++#if defined(LIBRETRO)
++#elif defined(_WIN32)
+ 	const char *FileName = "Local\\naomi_multiboard_mem";
+ 	if (isMaster())
+ 		mapFile = CreateFileMapping(
+@@ -402,6 +434,7 @@ Multiboard::Multiboard()
+ 	if (isMaster())
+ 	{
+ 		new (sharedMem) SharedMemory();
++		strncpy(sharedMem->gameId, settings.content.gameId.c_str(), sizeof(sharedMem->gameId) - 1);
+ 		sharedMem->boardReady[1] = sharedMem->boardReady[2] = sharedMem->boardReady[3] = true;
+ 		sharedMem->boardSynced[1] = sharedMem->boardSynced[2] = sharedMem->boardSynced[3] = true;
+ 	}
+@@ -433,6 +466,14 @@ void Multiboard::startSlave()
+ 	boardCount = slaves + 1;
+ 	for (int i = 0; i < boardCount; i++)
+ 		sharedMem->boardReady[i] = false;
++#ifdef LIBRETRO
++	// NaomiStation: the app started the slave (a second copy of the core) as it loaded the game; the master's game ID
++	// (known now, not yet when this was made) tells the slave how often the boards meet (syncWait)
++	strncpy(sharedMem->gameId, settings.content.gameId.c_str(), sizeof(sharedMem->gameId) - 1);
++	NOTICE_LOG(NAOMI, "Multiboard: %d slave board(s), game %s", slaves, sharedMem->gameId);
++	slaveStarted = true;
++	return;
++#endif
+ 
+ 	bool derby = settings.content.gameId.substr(0, 6) == " DERBY";
+ 	int x = config::loadInt("window", "left", (1920 - 640) / 2);
+@@ -497,7 +538,9 @@ void Multiboard::startSlave()
+ 			"-config", title.c_str(),
+ 			romPath.c_str()
+ 		};
++#ifndef LIBRETRO
+ 		os_RunInstance(std::size(args), args);
++#endif
+ 	}
+ 	slaveStarted = true;
+ }
+@@ -510,6 +553,14 @@ void Multiboard::syncWait()
+ 		startSlave();
+ 		return;
+ 	}
++#ifdef LIBRETRO
++	// NaomiStation: a slave meets the master as often as the master does (F355 twice as often)
++	if (isSlave() && syncCycles == BaseSyncCycles && !strncmp(sharedMem->gameId, "F355", 4))
++	{
++		syncCycles = BaseSyncCycles / 2;
++		NOTICE_LOG(NAOMI, "[%d] Multiboard: the master's game is %s", boardId, sharedMem->gameId);
++	}
++#endif
+ 
+ 	{
+ 		std::unique_lock<IpcMutex> lock(sharedMem->mutex);
+@@ -603,14 +654,21 @@ Multiboard::~Multiboard()
+ 	if (schedId != -1)
+ 		sh4_sched_unregister(schedId);
+ 
++#ifdef LIBRETRO
++	// NaomiStation: only the master's end ends the slaves (a slave's own reset makes its board again)
++	if (sharedMem != nullptr && isMaster())
++#else
+ 	if (sharedMem != nullptr)
++#endif
+ 	{
+ 		sharedMem->exit = true;
+ 		sharedMem->cond.notify_all();
+ 		if (isMaster())
+ 			sharedMem->~SharedMemory();
+ 	}
+-#ifdef _WIN32
++#if defined(LIBRETRO)
++	// (the app's memory, kept)
++#elif defined(_WIN32)
+ 	if (sharedMem != nullptr)
+ 		UnmapViewOfFile(sharedMem);
+ 	if (mapFile != NULL)
+diff --git a/core/hw/naomi/multiboard.h b/core/hw/naomi/multiboard.h
+index 5c3b3d6..e505f52 100644
+--- a/core/hw/naomi/multiboard.h
++++ b/core/hw/naomi/multiboard.h
+@@ -19,6 +19,7 @@
+ #pragma once
+ #include "types.h"
+ #include <memory>
++#include <string>
+ 
+ #ifdef NAOMI_MULTIBOARD
+ #ifdef _WIN32
+@@ -71,6 +72,11 @@ private:
+ 	static Multiboard *Instance;
+ };
+ 
++#ifdef LIBRETRO
++void multiboardSetup(void *(*shared)(size_t size), int boardId);
++std::string multiboardMasterGameId();
++#endif
++
+ #else // !NAOMI_MULTIBOARD
+ 
+ class Multiboard
+diff --git a/core/hw/naomi/naomi_cart.cpp b/core/hw/naomi/naomi_cart.cpp
+index 85fda83..cb037c0 100644
+--- a/core/hw/naomi/naomi_cart.cpp
++++ b/core/hw/naomi/naomi_cart.cpp
+@@ -21,6 +21,7 @@
+ 
+ #include <memory>
+ #include "naomi_cart.h"
++#include "multiboard.h"
+ #include "naomi_regs.h"
+ #include "naomi.h"
+ #include "decrypt.h"
+@@ -622,6 +623,9 @@ void naomi_cart_LoadRom(const std::string& path, const std::string& fileName, Lo
+ 			CurrentCartridge = new NaomiCartridge(0);
+ #ifndef LIBRETRO
+ 			settings.content.gameId = config::loadStr("naomi", "gameId", "");
++#elif defined(NAOMI_MULTIBOARD)
++			// NaomiStation: the master's, from the boards' shared memory (multiboard.cpp)
++			settings.content.gameId = multiboardMasterGameId() + "-SLAVE";
+ #endif
+ 			return;
+ 		}
+@@ -720,7 +724,7 @@ void naomi_cart_LoadRom(const std::string& path, const std::string& fileName, Lo
+ 		}
+ 		Naomi_setDmaDelay();
+ 
+-#ifdef NAOMI_MULTIBOARD
++#if defined(NAOMI_MULTIBOARD) && !defined(LIBRETRO)
+ 		// Not a multiboard game but needs the same desktop environment
+ 		if (gameId == "SEGA DRIVING SIMULATOR")
+ 		{
 diff --git a/core/linux/common.cpp b/core/linux/common.cpp
 index 9e20784..a69ff1b 100644
 --- a/core/linux/common.cpp
@@ -373,10 +579,18 @@ index e618087..9891077 100644
  #define PAGE_SIZE 4096
  #endif
 diff --git a/shell/libretro/libretro.cpp b/shell/libretro/libretro.cpp
-index 1117ca1..73d684e 100644
+index 1117ca1..3a346f5 100644
 --- a/shell/libretro/libretro.cpp
 +++ b/shell/libretro/libretro.cpp
-@@ -437,7 +437,9 @@ void retro_deinit()
+@@ -61,6 +61,7 @@
+ #include "hw/pvr/pvr_regs.h"
+ #include "hw/pvr/Renderer_if.h"
+ #include "hw/naomi/naomi_cart.h"
++#include "hw/naomi/multiboard.h"
+ #include "hw/naomi/card_reader.h"
+ #include "LogManager.h"
+ #include "cheats.h"
+@@ -437,7 +438,9 @@ void retro_deinit()
  	}
  	os_UninstallFaultHandler();
  	
@@ -387,7 +601,7 @@ index 1117ca1..73d684e 100644
  	addrspace::release();
  #else
  	emu.term();
-@@ -743,6 +745,15 @@ static void setGameGeometry(retro_game_geometry& geometry)
+@@ -743,6 +746,15 @@ static void setGameGeometry(retro_game_geometry& geometry)
  	// Avoid gigantic window size at startup
  	geometry.base_width = 640;
  	geometry.base_height = 480;
@@ -403,7 +617,7 @@ index 1117ca1..73d684e 100644
  }
  
  bool setAVInfo(retro_system_av_info& avinfo)
-@@ -1344,6 +1355,11 @@ void retro_run()
+@@ -1344,6 +1356,11 @@ void retro_run()
  		environ_cb(RETRO_ENVIRONMENT_SET_SYSTEM_AV_INFO, &avinfo);
  	}
  
@@ -415,7 +629,7 @@ index 1117ca1..73d684e 100644
  	video_cb(is_dupe ? 0 : RETRO_HW_FRAME_BUFFER_VALID, framebufferWidth, framebufferHeight, 0);
  
  	if (!config::ThreadedRendering || config::LimitFPS)
-@@ -1354,10 +1370,19 @@ void retro_run()
+@@ -1354,10 +1371,84 @@ void retro_run()
  	first_run = false;
  }
  
@@ -427,6 +641,71 @@ index 1117ca1..73d684e 100644
 +	return loadProgress.progress;
 +}
 +
++static uint32_t map_gamepad_button(unsigned device, unsigned id);
++
++// NaomiStation: the game's own name for the cabinet control a pad's button (id) or a light gun's works, for the game
++// menu's Buttons page: "" for a control without a name, NULL when the game has none there. pedal: the analog control on
++// a pad's trigger instead (R2, L2). The names a libretro core sends (set_input_descriptors) come before the game's are
++// known, and not for the app's kind of pad.
++extern "C" const char *flycast_control_name(int lightgun, unsigned id, int pedal)
++{
++	if (pedal)
++	{
++		const unsigned axis = id == RETRO_DEVICE_ID_JOYPAD_R2 ? 4 : id == RETRO_DEVICE_ID_JOYPAD_L2 ? 5 : ~0u;
++		if (NaomiGameInputs != NULL)
++			for (int i = 0; NaomiGameInputs->axes[i].name != NULL; i++)
++				if (NaomiGameInputs->axes[i].axis == axis)
++					return NaomiGameInputs->axes[i].name;
++		return NULL;
++	}
++	if (!lightgun && id == RETRO_DEVICE_ID_JOYPAD_L && haveCardReader)
++		return "INSERT CARD";
++	uint32_t mask = map_gamepad_button(lightgun ? RETRO_DEVICE_LIGHTGUN : RETRO_DEVICE_JOYPAD, id);
++	if (!lightgun && settings.platform.isAtomiswave() && settings.input.lightgunGame)
++	{
++		// a gun game played with a pad: its first button is the trigger, the others one further (UpdateInputStateNaomi)
++		if (mask == AWAVE_BTN0_KEY)
++			mask = AWAVE_TRIGGER_KEY;
++		else if (mask == AWAVE_BTN1_KEY)
++			mask = AWAVE_BTN0_KEY;
++		else if (mask == AWAVE_BTN2_KEY)
++			mask = AWAVE_BTN1_KEY;
++		else if (mask == AWAVE_BTN3_KEY)
++			mask = AWAVE_BTN2_KEY;
++	}
++	if (mask == 0)
++		return NULL;
++	if (NaomiGameInputs == NULL)
++		return "";
++	for (int i = 0; NaomiGameInputs->buttons[i].source != 0; i++)
++		if (NaomiGameInputs->buttons[i].source == mask)
++			return NaomiGameInputs->buttons[i].name;
++	return NULL;
++}
++
++#ifdef NAOMI_MULTIBOARD
++// NaomiStation: the multiboard games (F355 Challenge) with each board a copy of the core in the app: the memory the
++// boards share (the same block for every copy) and which board this copy is (0 the master, before its load)
++static int multiboardBoard;
++extern "C" void flycast_multiboard_setup(void *(*shared)(size_t size), int boardId)
++{
++	multiboardBoard = boardId;
++	multiboardSetup(shared, boardId);
++}
++#endif
++#ifdef HAVE_VULKAN
++// NaomiStation: a second copy of the core draws with the first copy's Vulkan device (the app's one screen), which it
++// didn't make itself (its context negotiation's create_device): its Vulkan functions are looked up here instead
++extern "C" void flycast_vulkan_share(PFN_vkGetInstanceProcAddr gipa, VkInstance instance, VkDevice device)
++{
++#if VULKAN_HPP_DISPATCH_LOADER_DYNAMIC == 1
++	VULKAN_HPP_DEFAULT_DISPATCHER.init(gipa);
++	VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Instance(instance));
++	VULKAN_HPP_DEFAULT_DISPATCHER.init(vk::Device(device));
++#endif
++}
++#endif
++
  static bool loadGame()
  {
  	try {
@@ -436,7 +715,7 @@ index 1117ca1..73d684e 100644
  	} catch (const FlycastException& e) {
  		ERROR_LOG(BOOT, "%s", e.what());
  		os_notify(e.what(), 5000);
-@@ -1378,7 +1403,9 @@ void retro_reset()
+@@ -1378,7 +1469,9 @@ void retro_reset()
  	loadGame();
  	if (rotate_game)
  		config::Widescreen.override(false);
@@ -446,7 +725,26 @@ index 1117ca1..73d684e 100644
  
  	retro_game_geometry geometry;
  	setGameGeometry(geometry);
-@@ -2424,7 +2451,14 @@ bool retro_load_game(const struct retro_game_info *game)
+@@ -2340,6 +2433,18 @@ bool retro_load_game(const struct retro_game_info *game)
+ 
+ 		game_data = game->path;
+ 	}
++#ifdef NAOMI_MULTIBOARD
++	// NaomiStation: a slave board, a second copy of the core: its "game" is its BIOS set's name (f355bios), found
++	// beside the master's game (the path's folder, g_roms_dir), its cartridge the master's over the boards' link
++	if (multiboardBoard > 0)
++	{
++		settings.naomi.multiboard = true;
++		settings.naomi.slave = true;
++		settings.platform.system = DC_PLATFORM_NAOMI;
++		game_data = path_basename(game->path);
++		NOTICE_LOG(BOOT, "retro_load_game: multiboard slave %d, BIOS %s", multiboardBoard, game_data.c_str());
++	}
++#endif
+ 
+ 	{
+ 		char data_dir[1024];
+@@ -2424,7 +2529,14 @@ bool retro_load_game(const struct retro_game_info *game)
  	rotate_game = config::Rotate90;
  	if (rotate_game)
  		config::Widescreen.override(false);
@@ -460,6 +758,20 @@ index 1117ca1..73d684e 100644
 +#endif
  
  	setRotation();
+ 
+@@ -2922,6 +3034,13 @@ static void UpdateInputStateNaomi(u32 port)
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_DOWN);
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_LEFT);
+ 			setDeviceButtonState(port, RETRO_DEVICE_LIGHTGUN, RETRO_DEVICE_ID_LIGHTGUN_DPAD_RIGHT);
++			// NaomiStation: the cabinet's Test and Service buttons too, which a light gun has no inputs for: from the
++			// same player's pad, as without a gun
++			if (allow_service_buttons)
++			{
++				setDeviceButtonState(port, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_ID_JOYPAD_L3);
++				setDeviceButtonState(port, RETRO_DEVICE_JOYPAD, RETRO_DEVICE_ID_JOYPAD_R3);
++			}
+ 
+ 			bool force_offscreen = false;
  
 diff --git a/shell/libretro/oslib.cpp b/shell/libretro/oslib.cpp
 index 87c41a8..6148474 100644
