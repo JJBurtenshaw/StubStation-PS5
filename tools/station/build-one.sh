@@ -7,7 +7,7 @@
 # Settings (environment variables, all optional):
 #   SYSTEM       stub (StubStation, the default), saturn (YmirStation), pce (TurboStation), md (MegaStation), snes (CycleStation),
 #                vb (RedStation), stereo (StereoStation), naomi (NaomiStation), chihiro (ChihiroStation: the test core
-#                until xbased's is in, docs/CHIHIRO.md)
+#                until xbased's is in, docs/CHIHIRO.md), konami (KonamiStation)
 #   YMIR_SOURCE  YmirStation: a checkout of Ymir, cloned there if missing                 (default: ~/Ymir)
 #   YMIR_COMMIT  the Ymir commit to build (default: the one the app is tested on); "current": as checked out
 #   SATURN_BIOS  a folder holding your Saturn BIOS, with SATURN_GAME a disc image: also build and run the PC test of the
@@ -27,7 +27,7 @@
 #   GEARSYSTEM_SOURCE StereoStation: a checkout of Gearsystem, cloned there if missing         (default: ~/Gearsystem)
 #   MESEN_SOURCE      StereoStation: a checkout of Mesen, cloned there if missing              (default: ~/Mesen)
 #   GEARSYSTEM_COMMIT, MESEN_COMMIT  the commits to build (default: the ones the app is tested on); "current": as they are
-#   MAME_SOURCE       StereoStation: a checkout of MAME (libretro's), cloned there if missing  (default: ~/MAME)
+#   MAME_SOURCE       StereoStation, KonamiStation: a checkout of MAME (libretro's), cloned there if missing  (default: ~/MAME)
 #   MAME_COMMIT       the MAME commit to build (default: the one its patches are made for); "current": as checked out
 #   FLYCAST_SOURCE    NaomiStation: a checkout of Flycast, cloned there if missing           (default: ~/flycast)
 #   FLYCAST_COMMIT    the Flycast commit to build (default: the one tools/flycast-ps5.patch is made for); "current": as is
@@ -101,6 +101,23 @@ done
   sudo apt install clang-18 lld-18 llvm-18 make ninja-build ccache pkg-config python3 python3-venv tar unzip wget curl cmake"
 echo ok
 
+# a checkout at the commit the app is tested on: clone it if missing, then check it out (unless "current")
+checkout() {
+    local name=$1 dir=$2 url=$3 commit=$4
+    step "$name source ($dir)"
+    [[ -d $dir/.git ]] || git clone "$url" "$dir" || { own_copy cores && [[ -d $dir/.git ]]; } || die "couldn't get $name's source"
+    if [[ $commit != current ]]; then
+        git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$dir" fetch --quiet origin ||
+            die "couldn't fetch $name to find $commit"
+        if [[ $(git -C "$dir" rev-parse HEAD) != $(git -C "$dir" rev-parse "$commit^{commit}") ]]; then
+            git -C "$dir" diff --quiet || die "$dir has changes of its own: commit or stash them, or build with ${name^^}_COMMIT=current"
+            echo "checking out $name $commit, the commit the app is tested on"
+            git -C "$dir" -c advice.detachedHead=false checkout --quiet --detach "$commit"
+        fi
+    fi
+    echo "using $(git -C "$dir" log -1 --format='%h %s')"
+}
+
 if [[ $SYSTEM == pce ]]; then
 step "Geargrafx source ($GEARGRAFX_SOURCE)"
 [[ -d $GEARGRAFX_SOURCE/.git ]] || git clone https://github.com/drhelius/Geargrafx.git "$GEARGRAFX_SOURCE" ||
@@ -158,24 +175,13 @@ if [[ $BEETLE_VB_COMMIT != current ]]; then
 fi
 echo "using $(git -C "$BEETLE_VB_SOURCE" log -1 --format='%h %s')"
 elif [[ $SYSTEM == stereo ]]; then
-# a checkout at the commit the app is tested on: clone it if missing, then check it out (unless "current")
-checkout() {
-    local name=$1 dir=$2 url=$3 commit=$4
-    step "$name source ($dir)"
-    [[ -d $dir/.git ]] || git clone "$url" "$dir" || { own_copy cores && [[ -d $dir/.git ]]; } || die "couldn't get $name's source"
-    if [[ $commit != current ]]; then
-        git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$dir" fetch --quiet origin ||
-            die "couldn't fetch $name to find $commit"
-        if [[ $(git -C "$dir" rev-parse HEAD) != $(git -C "$dir" rev-parse "$commit^{commit}") ]]; then
-            git -C "$dir" diff --quiet || die "$dir has changes of its own: commit or stash them, or build with ${name^^}_COMMIT=current"
-            echo "checking out $name $commit, the commit the app is tested on"
-            git -C "$dir" -c advice.detachedHead=false checkout --quiet --detach "$commit"
-        fi
-    fi
-    echo "using $(git -C "$dir" log -1 --format='%h %s')"
-}
 checkout Gearsystem "$GEARSYSTEM_SOURCE" https://github.com/drhelius/Gearsystem.git "$GEARSYSTEM_COMMIT"
 checkout Mesen "$MESEN_SOURCE" https://github.com/SourMesen/Mesen.git "$MESEN_COMMIT"
+# (MAME's history is large: its files fetched only as they're checked out)
+[[ -d $MAME_SOURCE/.git ]] || git clone --filter=blob:none https://github.com/libretro/mame.git "$MAME_SOURCE" ||
+    die "couldn't get MAME's source"
+checkout MAME "$MAME_SOURCE" https://github.com/libretro/mame.git "$MAME_COMMIT"
+elif [[ $SYSTEM == konami ]]; then
 # (MAME's history is large: its files fetched only as they're checked out)
 [[ -d $MAME_SOURCE/.git ]] || git clone --filter=blob:none https://github.com/libretro/mame.git "$MAME_SOURCE" ||
     die "couldn't get MAME's source"

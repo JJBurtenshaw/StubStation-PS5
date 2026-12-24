@@ -10,6 +10,14 @@
 #
 #   tools/build-mame.sh   -> build/mame-ps5/libmame.a
 #
+# KonamiStation's subset, MAME_SUBSET=konami (cores/mame/patches-konami: the PowerPC and SHARC recompilers' code in the
+# PS5's executable memory, and the drawing threads), Konami's 3D boards of 1996 to 1999:
+#   Hornet (Gradius IV)               src/mame/konami/hornet.cpp
+#   GTI Club (Solar Assault)          src/mame/konami/gticlub.cpp
+#   ZR107                             src/mame/konami/zr107.cpp
+#
+#   MAME_SUBSET=konami tools/build-mame.sh   -> build/mame-konami-ps5/libmame.a
+#
 # Sources:
 #   MAME_SOURCE  a checkout of MAME's libretro repository (default third_party/mame), e.g.
 #                git clone https://github.com/libretro/mame third_party/mame
@@ -27,11 +35,23 @@
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 mame=${MAME_SOURCE:-$root/third_party/mame}
-out="$root/build/mame-ps5"
+subset=${MAME_SUBSET:-stereo}
 jobs=${MAME_JOBS:-2}
-games=src/mame/sega/turbo.cpp,src/mame/namco/tceptor.cpp,src/mame/taito/taito_z.cpp,src/mame/taito/wyvernf0.cpp
+case $subset in
+stereo)
+    out="$root/build/mame-ps5"
+    games=src/mame/sega/turbo.cpp,src/mame/namco/tceptor.cpp,src/mame/taito/taito_z.cpp,src/mame/taito/wyvernf0.cpp
+    patches=("$root"/cores/mame/patches/*.patch)
+    ;;
+konami)
+    out="$root/build/mame-konami-ps5"
+    games=src/mame/konami/hornet.cpp,src/mame/konami/gticlub.cpp,src/mame/konami/zr107.cpp
+    patches=("$root"/cores/mame/patches/0003-ps5-no-ptys.patch "$root"/cores/mame/patches-konami/*.patch)
+    ;;
+*) echo "MAME_SUBSET must be stereo or konami" >&2; exit 2 ;;
+esac
 
-[[ -f $mame/Makefile.libretro && -f $mame/src/mame/taito/wyvernf0.cpp ]] || {
+[[ -f $mame/Makefile.libretro && -f $mame/${games##*,} ]] || {
     echo "MAME source missing in $mame: clone it there (git clone https://github.com/libretro/mame third_party/mame) or set MAME_SOURCE" >&2
     exit 2
 }
@@ -50,7 +70,6 @@ lld=$(command -v ld.lld-18 || command -v ld.lld)
 
 # A copy of the source with StereoStation's changes
 src="$out/src"
-patches=("$root"/cores/mame/patches/*.patch)
 patch_sum=$(cat "${patches[@]}" | sha256sum | cut -c1-16)
 if [[ ! -f $src/.copied || $(cat "$src/.copied") != "$version $patch_sum" ]]; then
     echo "==> [mame] copying $version"
@@ -102,7 +121,7 @@ ln -sf cc "$bin/c++"
 
 # REGENIE empty: its projects made again only when MAME's scripts change (made again, every file is compiled again)
 echo "==> [mame] building $version ($jobs jobs)"
-make -C "$src" -f Makefile.libretro SUBTARGET=stereo SOURCES="$games" NOWERROR=1 REGENIE= \
+make -C "$src" -f Makefile.libretro SUBTARGET="$subset" SOURCES="$games" NOWERROR=1 REGENIE= \
     OVERRIDE_CC="$bin/cc" OVERRIDE_CXX="$bin/c++" OVERRIDE_AR="$ar" -j"$jobs" >"$out/build.log" 2>&1 ||
     { grep -E 'error:|Error [0-9]' "$out/build.log" | head -40 >&2; echo "building MAME failed: $out/build.log" >&2; exit 1; }
 
@@ -112,19 +131,21 @@ o="$b/obj/x64/libretro"
 work="$out/isolate"
 rm -rf "$work"
 mkdir -p "$work"
-libs=(mame_stereo/libmame_stereo.a libfrontend.a mame_stereo/liboptional.a libemu.a mame_stereo/libosd_retro.a
-    mame_stereo/libformats.a mame_stereo/libdasm.a libutils.a libexpat.a libsoftfloat3.a libwdlfft.a libymfm.a libjpeg.a
+# (asmjit: the recompilers' assembler, in the subsets whose processors have one)
+libs=(mame_$subset/libmame_$subset.a libfrontend.a mame_$subset/liboptional.a libemu.a mame_$subset/libosd_retro.a
+    mame_$subset/libformats.a mame_$subset/libdasm.a libutils.a libexpat.a libsoftfloat3.a libwdlfft.a libymfm.a libjpeg.a
     lib7z.a liblua.a liblualibs.a liblinenoise.a libzlib.a libzstd.a libflac.a libutf8proc.a libsqlite3.a
-    mame_stereo/libocore_retro.a)
+    mame_$subset/libocore_retro.a)
+[[ ! -f $b/bin/libasmjit.a ]] || libs+=(libasmjit.a)
 # the C library functions it needs that the PS5's lack (cores/mame/stereo_stubs.c)
 sh "$root/tooling/prospero-clang18" -std=c11 -O2 -fPIC -ffunction-sections -fdata-sections -c \
     "$root/cores/mame/stereo_stubs.c" -o "$work/stereo_stubs.o"
 "$lld" -r -o "$work/mame.o" "$work/stereo_stubs.o" "$o/src/mame/mame.o" "$o/src/osd/libretro/libretro-internal/libretro.o" \
-    "$o/src/osd/libretro/retromain.o" "$o/generated/mame/stereo/drivlist.o" "$o/generated/version.o" \
+    "$o/src/osd/libretro/retromain.o" "$o/generated/mame/$subset/drivlist.o" "$o/generated/version.o" \
     --start-group "${libs[@]/#/$b/bin/}" --end-group
 "$nm" --defined-only --extern-only "$work/mame.o" | awk '{print $NF}' | grep -E '^retro_' | sort -u >"$work/api.txt"
 grep -q '^retro_run$' "$work/api.txt" || { echo "no retro_* symbols in MAME's libretro core" >&2; exit 1; }
-grep -q '^retro_glasses_frame_eye$' "$work/api.txt" || { echo "MAME's archive has no retro_glasses_frame_eye: the patches?" >&2; exit 1; }
+[[ $subset != stereo ]] || grep -q '^retro_glasses_frame_eye$' "$work/api.txt" || { echo "MAME's archive has no retro_glasses_frame_eye: the patches?" >&2; exit 1; }
 sed 's/.*/& ma_&/' "$work/api.txt" >"$work/rename.txt"
 "$objcopy" --keep-global-symbols="$work/api.txt" "$work/mame.o" "$work/mame-local.o"
 "$objcopy" --redefine-syms="$work/rename.txt" "$work/mame-local.o" "$work/mame-ps5.o"

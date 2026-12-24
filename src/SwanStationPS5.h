@@ -55,6 +55,8 @@
 #include "profiles/odin.h"
 #elif defined(STATION_SYSTEM_CHIHIRO)
 #include "profiles/chihiro.h"
+#elif defined(STATION_SYSTEM_KONAMI)
+#include "profiles/konami.h"
 /* NEW-STATION: tools/new-station.py adds a new system's profile here */
 #else
 #include "profiles/saturn.h"

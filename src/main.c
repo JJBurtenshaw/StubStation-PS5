@@ -3461,7 +3461,9 @@ static void game_help_draw(void)
         str_copy(menu, sizeof(menu), combo);
     const char *lines[5][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
     int n = 3;
-#if defined(STATION_TEST_MENU)
+#if defined(STATION_KONAMI)
+    /* (no Test or Service: MAME's own keys, not on the controller) */
+#elif defined(STATION_TEST_MENU)
     /* Enable Test Menu on for the game (the game menu): the D-pad's up is Test, its down Service; off, R3 is Service */
     if (app_test_menu_on())
     {
@@ -4965,6 +4967,13 @@ static void game_screen(PadState *pads)
     }
     emu_us += plat_ticks_us() - emu_start;
     emu_frames += runs;
+#if defined(STATION_SPEED_READOUT)
+    static uint64_t speed_us; /* the emulator's time and its frames since the readout's last second */
+    static int speed_frames;
+    static float speed_ms; /* a frame's, over that second */
+    speed_us += plat_ticks_us() - emu_start;
+    speed_frames += runs;
+#endif
     if (emu_frames >= 240)
     {
         /* the 4-second windows' lines: a window with something to see (the sound running dry, a late frame, a slow
@@ -5084,6 +5093,11 @@ static void game_screen(PadState *pads)
         fps_repeats_at = repeats;
         fps_frames = 0;
         fps_window_start = now;
+#if defined(STATION_SPEED_READOUT)
+        speed_ms = speed_frames ? speed_us / 1000.0f / speed_frames : 0.0f;
+        speed_us = 0;
+        speed_frames = 0;
+#endif
     }
     if (!bfi_active && runs == 0 && now - last_us < 4000)
         plat_sleep_us(1000);
@@ -5100,7 +5114,7 @@ static void game_screen(PadState *pads)
     }
     if (app.settings.show_fps)
     {
-        char f[64];
+        char f[128];
         double fg_hz = plat_framegen_hz();
         if (fg_hz > 1.0)
         {
@@ -5114,6 +5128,17 @@ static void game_screen(PadState *pads)
             snprintf(f, sizeof(f), "%.1f FPS (%s %.1f)", app.fps, tr("game"), app.real_fps);
         else
             snprintf(f, sizeof(f), "%.1f FPS", app.fps);
+#if defined(STATION_SPEED_READOUT)
+        /* the game's speed against the cabinet's, and what it could reach unheld: a frame's time on the cabinet over the
+         * emulator's for one */
+        const double cabinet_hz = host_fps();
+        if (cabinet_hz > 1.0 && speed_ms > 0.0f)
+        {
+            const size_t at = strlen(f);
+            snprintf(f + at, sizeof(f) - at, "  |  speed %.0f%%, could reach %.0f%%  |  %.1f ms a frame",
+                     app.fps * 100.0 / cabinet_hz, 100000.0 / cabinet_hz / speed_ms, speed_ms);
+        }
+#endif
         float w = text_width(26, FONT_BOLD, f) + 40;
         draw_rrect(24, 24, w, 52, 26, 0xb0000000u);
         text_draw(44, 36, 26, FONT_BOLD, TH_GOOD, ALIGN_LEFT, f);

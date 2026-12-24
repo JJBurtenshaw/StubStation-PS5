@@ -76,9 +76,16 @@ STATION_DEFINITIONS := STATION_SYSTEM_CHIHIRO=1
 APP_CORE ?= xbased
 APP_PARAM ?= systems/chihiro/sce_sys/param.json
 APP_SCE_SYS ?= systems/chihiro/sce_sys
+else ifeq ($(SYSTEM),konami)
+# KonamiStation: Konami's late-1990s 3D arcade boards, a part of MAME (MAME_SUBSET=konami tools/build-mame.sh);
+# APP_CORE=stub for the test core
+STATION_DEFINITIONS := STATION_SYSTEM_KONAMI=1
+APP_CORE ?= mame
+APP_PARAM ?= systems/konami/sce_sys/param.json
+APP_SCE_SYS ?= systems/konami/sce_sys
 # NEW-STATION: a new system's block goes here (tools/new-station.py writes it)
 else
-$(error SYSTEM must be saturn, pce, md, snes, vb, stereo, naomi, odin, chihiro or stub (or a system tools/new-station.py added))
+$(error SYSTEM must be saturn, pce, md, snes, vb, stereo, naomi, odin, chihiro, konami or stub (or a system tools/new-station.py added))
 endif
 export SYSTEM
 # RC=N: a release candidate, its version X.Y.Z-rcN (src/SwanStationPS5.h), its zip <App>-PS5-vX.Y.Z-rcN.zip
@@ -316,6 +323,27 @@ MAME_SOURCE ?= third_party/mame
 APP_CORE_LICENSES ?= $(GEARSYSTEM_SOURCE)/LICENSE:LICENSE-Gearsystem.txt $(MESEN_SOURCE)/LICENSE:LICENSE-Mesen.txt \
 	$(MAME_SOURCE)/COPYING:LICENSE-MAME.txt
 APP_THIRD_PARTY ?= systems/stereo/THIRD-PARTY.txt
+else ifeq ($(APP_CORE),mame)
+# KonamiStation: MAME's libretro core with the Konami boards (tools/build-mame.sh), no libchdr of the app's; the other
+# systems' data and theme fonts left out
+SwanStationPS5_MAME := build/mame-konami-ps5/libmame.a
+STATION_DEFINITIONS += STATION_MAME=1
+APP_ASSETS_EXCLUDE ?= sbi_files cheats-index.txt chtdb-index.txt chtdb-patches-index.txt bezels-index.txt \
+	boxarts-index.txt snaps-index.txt titles-index.txt game-kinds.txt game-tips.txt qr-github.png \
+	saturn-bezels-index.txt saturn-boxarts-index.txt saturn-snaps-index.txt saturn-titles-index.txt \
+	pce-bezels-index.txt pce-boxarts-index.txt pce-snaps-index.txt pce-titles-index.txt \
+	pcecd-bezels-index.txt pcecd-boxarts-index.txt pcecd-snaps-index.txt pcecd-titles-index.txt \
+	sgx-bezels-index.txt sgx-boxarts-index.txt sgx-snaps-index.txt sgx-titles-index.txt \
+	md-bezels-index.txt md-boxarts-index.txt md-snaps-index.txt md-titles-index.txt \
+	mdcd-bezels-index.txt mdcd-boxarts-index.txt mdcd-snaps-index.txt mdcd-titles-index.txt \
+	32x-bezels-index.txt 32x-boxarts-index.txt 32x-snaps-index.txt 32x-titles-index.txt \
+	snes-bezels-index.txt snes-boxarts-index.txt snes-snaps-index.txt snes-titles-index.txt \
+	fonts/IBMPlexSans-400.ttf fonts/IBMPlexSans-600.ttf fonts/Fraunces-600.ttf fonts/WorkSans-400.ttf \
+	case_cart_md.png case_cart_32x.png case_cart_snes.png case_cart_sfc.png
+APP_ASSETS_OVERLAY ?= systems/konami/assets
+MAME_SOURCE ?= third_party/mame
+APP_CORE_LICENSES ?= $(MAME_SOURCE)/COPYING:LICENSE-MAME.txt
+APP_THIRD_PARTY ?= systems/konami/THIRD-PARTY.txt
 else ifeq ($(APP_CORE),flycast)
 # NaomiStation: Flycast's libretro core (tools/build-flycast.sh), its own libchdr kept inside (src/ra/chd_reader.c does
 # without); the other systems' data left out (its themes use IBM Plex Sans, Fraunces and Work Sans: kept)
@@ -372,7 +400,7 @@ endif
 # Frame generation (AMD FSR 3's frame interpolation, from PS5SX2), built by tools/build-framegen.sh
 SwanStationPS5_FRAMEGEN := build/framegen-ps5/libframegen.a
 endif
-APP_STATIC_ARCHIVES ?= $(SwanStationPS5_LIBNFS) $(SwanStationPS5_RCHEEVOS) $(SwanStationPS5_YMIR) $(SwanStationPS5_GEARGRAFX) $(SwanStationPS5_ODIN) $(SwanStationPS5_BLASTEM) $(SwanStationPS5_BSNES) $(SwanStationPS5_BEETLE_VB) $(SwanStationPS5_STEREO) $(SwanStationPS5_FLYCAST) $(SwanStationPS5_XBASED) $(SwanStationPS5_SWANSTATION) $(SwanStationPS5_FRAMEGEN)
+APP_STATIC_ARCHIVES ?= $(SwanStationPS5_LIBNFS) $(SwanStationPS5_RCHEEVOS) $(SwanStationPS5_YMIR) $(SwanStationPS5_GEARGRAFX) $(SwanStationPS5_ODIN) $(SwanStationPS5_BLASTEM) $(SwanStationPS5_BSNES) $(SwanStationPS5_BEETLE_VB) $(SwanStationPS5_STEREO) $(SwanStationPS5_MAME) $(SwanStationPS5_FLYCAST) $(SwanStationPS5_XBASED) $(SwanStationPS5_SWANSTATION) $(SwanStationPS5_FRAMEGEN)
 APP_RUNTIME_MODULES ?=
 # fcntl: console_curl. The allocator family: ps5_heap.c (the C heap is too small). The file family: src/nfs/nfs.cpp
 # (a game on an /nfs share is read through libnfs by the scan and by the core alike).
@@ -724,6 +752,9 @@ ifeq ($(APP_CORE),stereo)
 	@bash tools/build-gearsystem.sh
 	@bash tools/build-mesen.sh
 	@bash tools/build-mame.sh
+endif
+ifeq ($(APP_CORE),mame)
+	@MAME_SUBSET=konami bash tools/build-mame.sh
 endif
 ifeq ($(APP_VULKAN),1)
 ifeq ($(APP_CORE),swanstation)

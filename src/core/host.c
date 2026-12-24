@@ -687,6 +687,32 @@ void fc_retro_cheat_reset(void);
 void fc_retro_cheat_set(unsigned, bool, const char *);
 static const CoreApi FLYCAST = CORE_API("Flycast", fc_);
 #define APP_CORE (&FLYCAST)
+#elif defined(STATION_MAME)
+/* KonamiStation: MAME's Hornet, GTI Club and ZR107 drivers (MAME_SUBSET=konami tools/build-mame.sh, ma_retro_*). It
+ * draws in software, through video_cb. */
+void ma_retro_set_environment(retro_environment_t);
+void ma_retro_set_video_refresh(retro_video_refresh_t);
+void ma_retro_set_audio_sample(retro_audio_sample_t);
+void ma_retro_set_audio_sample_batch(retro_audio_sample_batch_t);
+void ma_retro_set_input_poll(retro_input_poll_t);
+void ma_retro_set_input_state(retro_input_state_t);
+void ma_retro_init(void);
+void ma_retro_deinit(void);
+bool ma_retro_load_game(const struct retro_game_info *);
+void ma_retro_unload_game(void);
+void ma_retro_get_system_av_info(struct retro_system_av_info *);
+void ma_retro_set_controller_port_device(unsigned, unsigned);
+void ma_retro_run(void);
+void ma_retro_reset(void);
+size_t ma_retro_serialize_size(void);
+bool ma_retro_serialize(void *, size_t);
+bool ma_retro_unserialize(const void *, size_t);
+void *ma_retro_get_memory_data(unsigned);
+size_t ma_retro_get_memory_size(unsigned);
+void ma_retro_cheat_reset(void);
+void ma_retro_cheat_set(unsigned, bool, const char *);
+static const CoreApi MAME = CORE_API("MAME", ma_);
+#define APP_CORE (&MAME)
 #elif defined(STATION_XBASED)
 /* ChihiroStation: xbased, the Sega Chihiro (and original Xbox) emulator (tools/build-xbased.sh), through
  * ChihiroStation's own libretro core for it (cores/xbased/xbased_libretro.c), renamed xbased_retro_*. It draws through
@@ -918,6 +944,28 @@ static void set_option_int(const char *key, int value)
     snprintf(text, sizeof(text), "%d", value);
     set_option(key, text);
 }
+
+#if defined(STATION_STEREO) || defined(STATION_MAME)
+/* MAME's options as an app wants them: the arcade game in the zip, by the zip's name, straight away; nothing of MAME's
+ * own on screen, no files of its own read (its .ini and .cfg); a vertical game turned by the app */
+static void apply_mame_options(bool threads)
+{
+    set_option("mame_media_type", "rom");
+    set_option("mame_softlists_enable", "disabled");
+    set_option("mame_softlists_auto_media", "disabled");
+    set_option("mame_boot_to_bios", "disabled");
+    set_option("mame_boot_to_osd", "disabled");
+    set_option("mame_read_config", "disabled");
+    set_option("mame_write_config", "disabled");
+    set_option("mame_mame_paths_enable", "disabled");
+    set_option("mame_cheats_enable", "disabled");
+    set_option("mame_auto_save", "disabled");
+    set_option("mame_throttle", "disabled");
+    set_option("mame_thread_mode", threads ? "enabled" : "disabled");
+    set_option("mame_alternate_renderer", "disabled");
+    set_option("mame_rotation_mode", "libretro");
+}
+#endif
 
 /* What the game database knows the game needs, over the player's own settings: what it breaks with is turned off
  * (the rest is in apply_swanstation_options) and what it requires is turned on, with its screen and DMA timings. */
@@ -1949,6 +1997,12 @@ static void apply_snes_options(const Settings *s)
     set_option("bsnes_video_filter", "None");
     set_option("bsnes_aspect_ratio", aspects[(unsigned)s->snes_aspect % 4]);
 }
+#elif defined(STATION_MAME)
+/* KonamiStation: MAME's own threads on: the 3D is drawn in software, its polygons shared between them */
+static void apply_konami_options(void)
+{
+    apply_mame_options(true);
+}
 #elif defined(STATION_STEREO)
 /* StereoStation: Gearsystem's SegaScope 3-D Glasses always give both eyes, side by side, untouched (the TV's view and
  * the headset are src/core/stereo_rgb.c's); Mesen's own defaults (its Famicom 3D System's eye: cores/mesen/patches) */
@@ -1965,22 +2019,9 @@ static void apply_stereo_options(const Settings *s)
     /* their loading and disk changes at ten times the speed (Mesen runs 10 frames for each one shown meanwhile) */
     set_option("mesen_fdsfastforwardload", s->fds_fast_load ? "enabled" : "disabled");
     /* MAME: the arcade game in the zip, by the zip's name, straight away; nothing of its own on screen, no files of
-     * its own read (its .ini and .cfg); its own threads off (the frame is whole when retro_run returns, its eye with it);
+     * its own read (its .ini and .cfg: apply_mame_options); its own threads off (the frame is whole when retro_run returns, its eye with it);
      * a vertical game turned by the app (RETRO_ENVIRONMENT_SET_ROTATION) */
-    set_option("mame_media_type", "rom");
-    set_option("mame_softlists_enable", "disabled");
-    set_option("mame_softlists_auto_media", "disabled");
-    set_option("mame_boot_to_bios", "disabled");
-    set_option("mame_boot_to_osd", "disabled");
-    set_option("mame_read_config", "disabled");
-    set_option("mame_write_config", "disabled");
-    set_option("mame_mame_paths_enable", "disabled");
-    set_option("mame_cheats_enable", "disabled");
-    set_option("mame_auto_save", "disabled");
-    set_option("mame_throttle", "disabled");
-    set_option("mame_thread_mode", "disabled");
-    set_option("mame_alternate_renderer", "disabled");
-    set_option("mame_rotation_mode", "libretro");
+    apply_mame_options(false);
     /* the Light Phaser: aimed as a light gun (input_state_cb), and its crosshair drawn by Gearsystem into each eye's
      * picture, so it shows in the headset too (the app's own is drawn over the TV's picture only) */
     static const char *const phaser_colours[] = {"White", "Red", "Green", "Yellow", "Cyan", "Magenta"};
@@ -2269,6 +2310,12 @@ static void apply_settings_to_options(const Settings *s)
     if (core == &GEARSYSTEM || core == &MESEN || STEREO_MAME)
     {
         apply_stereo_options(s);
+        return;
+    }
+#elif defined(STATION_MAME)
+    if (core == &MAME)
+    {
+        apply_konami_options();
         return;
     }
 #elif defined(STATION_NAOMI)
@@ -4039,14 +4086,16 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
      * wants retro_init first, as RetroArch calls them (set before it, they reached nothing: a crash). MAME is given
      * them in the same order, as it was tried on the PC (tests/mame_stereo_test.c) */
     const bool init_first = core == &MESEN || STEREO_MAME;
+#elif defined(STATION_MAME)
+    const bool init_first = core == &MAME; /* (as StereoStation's) */
+#else
+    const bool init_first = false;
+#endif
     if (init_first)
     {
         STEP("retro_init");
         core->init();
     }
-#else
-    const bool init_first = false;
-#endif
     core->set_video_refresh(video_cb);
     core->set_audio_sample(audio_cb);
     core->set_audio_sample_batch(audio_batch_cb);

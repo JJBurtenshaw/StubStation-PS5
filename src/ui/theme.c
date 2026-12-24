@@ -326,12 +326,16 @@ static const Theme THEMES[THEME_COUNT] = {
 #elif defined(STATION_ARCADE_SHELF)
 #if defined(STATION_SUPERMODEL)
 const char *const THEME_NAMES[THEME_COUNT] = {"Model 3", "Real3D", "Neon Arcade", "Sunset", "Midnight", "Silver"};
+#elif defined(STATION_KONAMI)
+const char *const THEME_NAMES[THEME_COUNT] = {"Station", "Graphite", "Neon Arcade", "Sunset", "Midnight", "Silver"};
 #else
 const char *const THEME_NAMES[THEME_COUNT] = {"Asgard", "Graphite", "Neon Arcade", "Sunset", "Midnight", "Silver"};
 #endif
 const char *const THEME_ABOUT[THEME_COUNT] = {
 #if defined(STATION_SUPERMODEL)
     "A synthwave dusk after Supermodel's logo: a striped sun setting over the sea, its orange and gold.",
+#elif defined(STATION_KONAMI)
+    "KonamiStation's own: red on charcoal, under a lamp.",
 #else
     "OdinStation's own: the nebula of its home screen, deep blue and gold, with a carved serif for the titles.",
 #endif
@@ -353,6 +357,15 @@ static const Theme THEMES[THEME_COUNT] = {
         .divider = 0xff33204fu, .cover_outline = 0xffffa41fu, .backdrop_tint = 0xffff8a5cu, .backdrop = BACKDROP_LAMP,
         .plain_selection = true, .wallpaper = "shelf_bg.jpg",
         .font_regular = "fonts/Kanit-500.ttf", .font_bold = "fonts/Kanit-600.ttf"},
+#elif defined(STATION_KONAMI)
+    [THEME_MODEL3] = { /* KonamiStation's own: red on charcoal */
+        .bg = 0xff120c0eu, .bg_deep = 0xff0a0607u, .card = 0xff20161au, .card_soft = 0xe020161au,
+        .row_selected = 0xff4a1a24u, .focus = 0xffff4a5eu, .pill = 0xff2a1c21u, .switch_on = 0xffd7263du,
+        .switch_off = 0xff4a383eu, .text = 0xfffaf0f1u, .text_dim = 0xffb59ba0u, .text_soft = 0xffe6d3d6u,
+        .hint = 0xffb8a0a5u, .gold = 0xfff2c14eu, .danger = 0xffff8a80u, .good = 0xff6fd3b0u,
+        .divider = 0xff33242au, .cover_outline = 0xffff4a5eu, .backdrop_tint = 0xffd7263du, .backdrop = BACKDROP_LAMP,
+        .plain_selection = true,
+        .font_regular = "fonts/DMSans-400.ttf", .font_bold = "fonts/DMSans-700.ttf"},
 #else
     [THEME_MODEL3] = { /* Asgard, OdinStation's own: its nebula (systems/odin/assets/shelf_bg.jpg), deep blue and gold */
         .bg = 0xff060a18u, .bg_deep = 0xff03050eu, .card = 0xff0e1630u, .card_soft = 0xe00e1630u,

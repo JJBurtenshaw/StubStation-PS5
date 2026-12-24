@@ -71,6 +71,9 @@ void config_defaults(Settings *s)
 #if defined(STATION_CHIHIRO)
     s->hide_unlicensed = true; /* Hide non-games: on (region, firmware and update discs); kept as hide_non_games */
 #endif
+#if defined(STATION_SPEED_READOUT)
+    s->show_fps = true; /* KonamiStation, a test build: the games' speed on screen */
+#endif
     s->flycast_res = 0;
     s->xbased_res = 0; /* Auto: by the screen (4x on 4K, 3x on 1440p, 2x on 1080p) */
     s->game_help = 2;

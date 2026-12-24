@@ -24,7 +24,7 @@ jobs:
   ps5:
     name: PS5 app
     runs-on: ubuntu-24.04
-    timeout-minutes: 180  # StereoStation builds MAME
+    timeout-minutes: 180  # StereoStation and KonamiStation build MAME
     env:
       CCACHE_DIR: ${{ github.workspace }}/.deps/ccache
     steps:
@@ -37,6 +37,7 @@ jobs:
             MegaStation*) system=md ;; CycleStation*) system=snes ;; TurboStation*) system=pce ;;
             RedStation*) system=vb ;; StereoStation*) system=stereo ;; YmirStation*) system=saturn ;;
             ChihiroStation*) system=chihiro ;; NaomiStation*) system=naomi ;;
+            KonamiStation*) system=konami ;;
             *) system=stub ;;
           esac
           echo "SYSTEM=$system" >> "$GITHUB_ENV"
