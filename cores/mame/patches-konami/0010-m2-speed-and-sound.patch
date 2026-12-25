@@ -1,0 +1,2837 @@
+M2 board: speed, sound and Tobe! Polystars' stages.
+
+- 3dom2_te: triangles are queued and drawn by several threads, each with its own lines, with
+  specialised routines for the drawing modes that Total Vice, Evil Night and Tobe! Polystars use.
+  The log lists the modes that still go the general way.
+- dspp: direct pointers to its memory, decoded operands are kept, FIFO transfers are skipped while
+  there is nothing to move, and so is the wait for room in the output FIFO. The FIFOs and outputs
+  start cleared.
+- konamim2: the sound converters start at the middle level (they popped at the start of each game),
+  and the operating system's idle loop gives up the rest of the timeslice.
+- powerpc: a flash invalidate of the instruction cache through HID0 (602, 603) recompiles the code
+  that was replaced. It was ignored, so Tobe! Polystars ran old code in its stages.
+- powerpc: misaligned halfwords in fast RAM honour the byte mask: a store overwrote the bytes next
+  to it, and a load brought in stray bits.
+
+--- a/src/devices/cpu/dspp/dspp.cpp
++++ b/src/devices/cpu/dspp/dspp.cpp
+@@ -142,6 +142,7 @@
+ 	dspp_device(mconfig, DSPP_BULLDOG, tag, owner, clock, address_map_constructor(FUNC(dspp_bulldog_device::code_map), this),
+ 	address_map_constructor(FUNC(dspp_bulldog_device::data_bulldog_map), this))
+ {
++	m_data_ram_words = 0x2e0;
+ }
+ 
+ dspp_device::dspp_device(
+@@ -158,6 +159,10 @@
+ 	m_dma_write_handler(*this),
+ 	m_code_config("code", ENDIANNESS_BIG, 16, 10, -1, code_map_ctor),
+ 	m_data_config("data", ENDIANNESS_BIG, 16, 10, -1, data_map_ctor),
++	m_code_ptr(nullptr),
++	m_data_ptr(nullptr),
++	m_data_ram_words(0),
++	m_fifo_dma_idle(false),
+ 	m_output_fifo_start(0),
+ 	m_output_fifo_count(0),
+ 	m_dspx_reset(0),
+@@ -222,11 +227,24 @@
+ 	}
+ 	memset(m_core, 0, sizeof(dspp_internal_state));
+ 
++	// Whatever was in memory before would come out of the speakers
++	std::fill(std::begin(m_outputs), std::end(m_outputs), 0);
++	std::fill(std::begin(m_output_fifo), std::end(m_output_fifo), 0);
++	std::fill(std::begin(m_fifo_dma), std::end(m_fifo_dma), fifo_dma{ });
++	m_last_frame_clock = 0;
++	m_last_osc_count = 0;
++	m_osc_phase = 0;
++	m_osc_freq = 0;
++
+ 	// Get our address spaces
+ 	space(AS_PROGRAM).cache(m_code_cache);
+ 	space(AS_PROGRAM).specific(m_code);
+ 	space(AS_DATA).specific(m_data);
+ 
++	m_code_ptr = reinterpret_cast<const uint16_t *>(space(AS_PROGRAM).get_read_ptr(0));
++	if (m_data_ram_words)
++		m_data_ptr = reinterpret_cast<uint16_t *>(space(AS_DATA).get_read_ptr(0));
++
+ 	// Register our state for the debugger
+ 	state_add(DSPP_PC,         "PC",        m_core->m_pc);
+ 	state_add(DSPP_ACC,        "ACC",       m_core->m_acc).mask(0xfffff);
+@@ -305,6 +323,9 @@
+ 	// Set our instruction counter
+ 	set_icountptr(m_core->m_icount);
+ 
++	forget_decoded();
++	machine().save().register_postload(save_prepost_delegate(FUNC(dspp_device::forget_decoded), this));
++
+ 	m_cache_dirty = true;
+ }
+ 
+@@ -329,6 +350,8 @@
+ 
+ 	// TODO: CLEAR DMA CHANNELS
+ 
++	m_fifo_dma_idle = false;
++
+ 	// Clear interrupts
+ 	m_core->m_partial_int = 0;
+ 	update_host_interrupt();
+@@ -412,11 +435,13 @@
+ 
+ inline void dspp_device::update_pc()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	++m_core->m_pc;
+ }
+ 
+ inline void dspp_device::update_ticks()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	--m_core->m_tclock;
+ 	--m_core->m_icount;
+ }
+@@ -428,7 +453,7 @@
+ 
+ uint16_t dspp_device::read_op(offs_t pc)
+ {
+-	return m_code_cache.read_word(pc);
++	return m_code_ptr[pc & 0x3ff];
+ }
+ 
+ 
+@@ -438,7 +463,8 @@
+ 
+ inline uint16_t dspp_device::read_data(offs_t addr)
+ {
+-	return m_data.read_word(addr);
++	addr &= 0x3ff;
++	return (addr < m_data_ram_words) ? m_data_ptr[addr] : m_data.read_word(addr);
+ }
+ 
+ 
+@@ -448,7 +474,11 @@
+ 
+ inline void dspp_device::write_data(offs_t addr, uint16_t data)
+ {
+-	m_data.write_word(addr, data);
++	addr &= 0x3ff;
++	if (addr < m_data_ram_words)
++		m_data_ptr[addr] = data;
++	else
++		m_data.write_word(addr, data);
+ }
+ 
+ 
+@@ -482,37 +512,29 @@
+ 
+ 
+ //-------------------------------------------------
+-//  parse_operand - Parse instruction operands
++//  decode_operands - Decode the operand words at
++//  the given address
+ //-------------------------------------------------
+ 
+-void dspp_device::parse_operands(uint32_t numops)
++void dspp_device::decode_operands(decoded_operands &decoded, offs_t pc, uint32_t numops)
+ {
+-	uint32_t addr, val = 0xBAD;
+-	uint32_t opidx = 0;
+-	uint32_t operand = 0;
+-	uint32_t numregs = 0;
+-
+-	for (uint32_t i = 0; i < MAX_OPERANDS; ++i)
+-	{
+-		// Reset operands
+-		m_core->m_operands[i].value = -1;
+-		m_core->m_operands[i].addr = -1;
+-	}
+-
+-	// Reset global op index
+-	m_core->m_opidx = 0;
++	decoded.valid = true;
++	decoded.numops = numops;
++	decoded.words = 0;
++	decoded.count = 0;
+ 
+-	while (opidx < numops)
++	while (decoded.count < numops)
+ 	{
+-		operand = read_op(m_core->m_pc);
+-		update_pc();
+-		update_ticks();
++		const uint32_t operand = read_op(pc + decoded.words++);
++		uint32_t numregs = 0;
+ 
+ 		if (operand & 0x8000)
+ 		{
+ 			// Immediate value
+ 			if ((operand & 0xc000) == 0xc000)
+ 			{
++				uint16_t val;
++
+ 				if (operand & 0x2000)
+ 				{
+ 					// Left justify
+@@ -523,26 +545,15 @@
+ 					// Sign extend if right justified
+ 					val = uint16_t(util::sext(operand, 13));
+ 				}
+-				m_core->m_operands[opidx++].value = val;
++				decoded.operands[decoded.count++] = { OPERAND_IMMEDIATE, false, val };
+ 			}
+-			else if((operand & 0xe000) == 0x8000)
++			else if ((operand & 0xe000) == 0x8000)
+ 			{
+-				// Address operand
+-				addr = operand & 0x03ff;
+-
+-				if (operand & 0x0400)
+-				{
+-					 // Indirect
+-					addr = read_data(addr);
+-				}
+-				m_core->m_operands[opidx].addr = addr;
+-
+-				if (operand & 0x0800)
+-				{
+-					// Write Back
+-					m_core->m_writeback = addr;
+-				}
+-				opidx++;
++				// Address operand, maybe indirect, maybe written back
++				decoded.operands[decoded.count++] = {
++						uint8_t((operand & 0x0400) ? OPERAND_ADDRESS_INDIRECT : OPERAND_ADDRESS),
++						(operand & 0x0800) != 0,
++						uint16_t(operand & 0x03ff) };
+ 			}
+ 			else if ((operand & 0xe000) == 0xa000)
+ 			{
+@@ -555,40 +566,68 @@
+ 			numregs = 3;
+ 		}
+ 
+-		if (numregs > 0)
++		// Shift successive register operands from a single operand word
++		for (uint32_t i = 0; i < numregs; ++i)
+ 		{
+-			uint32_t shifter, regdi;
++			const uint32_t regdi = (operand >> (((numregs - i) - 1) * 5)) & 0x1f;
++			bool writeback = false;
+ 
+-			// Shift successive register operands from a single operand word
+-			for (uint32_t i = 0; i < numregs; ++i)
+-			{
+-				shifter = ((numregs - i) - 1) * 5;
+-				regdi = (operand >> shifter) & 0x1f;
+-				addr = translate_reg(regdi & 0xf);
++			if (numregs == 2)
++				writeback = (operand & ((i == 0) ? 0x1000 : 0x0800)) != 0;
++			else if (numregs == 1)
++				writeback = (operand & 0x0800) != 0;
++
++			decoded.operands[decoded.count++] = {
++					uint8_t((regdi & 0x0010) ? OPERAND_REGISTER_INDIRECT : OPERAND_REGISTER),
++					writeback,
++					uint16_t(regdi & 0xf) };
++		}
++	}
++}
+ 
+-				if (regdi & 0x0010)
+-				{
+-					 // Indirect?
+-					addr = read_data(addr);
+-				}
+ 
+-				if (numregs == 2)
+-				{
+-					if ((i == 0) && (operand & 0x1000))
+-						m_core->m_writeback = addr;
+-					else if ((i == 1) && (operand & 0x0800))
+-						m_core->m_writeback = addr;
+-				}
+-				else if (numregs == 1)
+-				{
+-					if (operand & 0x800)
+-						m_core->m_writeback = addr;
+-				}
++//-------------------------------------------------
++//  parse_operand - Parse instruction operands
++//-------------------------------------------------
+ 
+-				m_core->m_operands[opidx++].addr = addr;
+-			}
+-			numregs = 0;
++inline void dspp_device::parse_operands(uint32_t numops)
++{
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
++	const offs_t pc = m_core->m_pc & 0x3ff;
++	decoded_operands &decoded = m_decoded[pc];
++
++	if (!decoded.valid || decoded.numops != numops)
++		decode_operands(decoded, pc, numops);
++
++	m_core->m_pc += decoded.words;
++	m_core->m_tclock -= decoded.words;
++	m_core->m_icount -= decoded.words;
++
++	// Reset global op index
++	m_core->m_opidx = 0;
++
++	// Reset operands
++	std::memset(m_core->m_operands, 0xff, sizeof(m_core->m_operands));
++
++	for (uint32_t opidx = 0; opidx < decoded.count; ++opidx)
++	{
++		const auto &operand = decoded.operands[opidx];
++
++		if (operand.type == OPERAND_IMMEDIATE)
++		{
++			m_core->m_operands[opidx].value = operand.value;
++			continue;
+ 		}
++
++		uint32_t addr = (operand.type >= OPERAND_REGISTER) ? translate_reg(operand.value) : operand.value;
++
++		if (operand.type & 1)
++			addr = read_data(addr);
++
++		m_core->m_operands[opidx].addr = addr;
++
++		if (operand.writeback)
++			m_core->m_writeback = addr;
+ 	}
+ }
+ 
+@@ -598,8 +637,9 @@
+ //  the next operand
+ //-------------------------------------------------
+ 
+-uint16_t dspp_device::read_next_operand()
++inline uint16_t dspp_device::read_next_operand()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	int32_t value = m_core->m_operands[m_core->m_opidx].value;
+ 	//if (m_core->m_op == 0x46a0) logerror("Value is %08x\n", value);
+ 
+@@ -621,8 +661,9 @@
+ //  encoded by the next operand
+ //-------------------------------------------------
+ 
+-void dspp_device::write_next_operand(uint16_t value)
++inline void dspp_device::write_next_operand(uint16_t value)
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	int32_t addr = m_core->m_operands[m_core->m_opidx].addr;
+ 
+ 	assert(addr != -1);
+@@ -692,6 +733,7 @@
+ 
+ inline uint16_t dspp_device::translate_reg(uint16_t reg)
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	uint32_t base = (reg >> 2) & 3;
+ 	return m_core->m_rbase[base] + reg - (reg & ~3);
+ }
+@@ -730,6 +772,7 @@
+ 
+ void dspp_device::execute_run()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	if (m_isdrc)
+ 	{
+ 		// Only run if enabled
+@@ -761,13 +804,20 @@
+ 			if (check_debugger)
+ 				debugger_instruction_hook(m_core->m_pc);
+ 
+-			m_core->m_op = read_op(m_core->m_pc);
++			const uint16_t pc = m_core->m_pc;
++			m_core->m_op = read_op(pc);
+ 			//logerror("%04x: %04x\n", (uint16_t)m_core->m_pc, (uint16_t)m_core->m_op);
+ 			update_pc();
+ 
+ 			// Decode and execute
+ 			if (m_core->m_op & 0x8000)
++			{
+ 				exec_control();
++
++				// Waiting for the output FIFO to drain? (bge back to a compare)
++				if ((m_core->m_op & 0xfc00) == 0xe800 && m_core->m_pc == pc - 3)
++					skip_output_wait();
++			}
+ 			else
+ 				exec_arithmetic();
+ 		}
+@@ -831,6 +881,7 @@
+ 
+ inline void dspp_device::exec_special()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	switch ((m_core->m_op >> 10) & 7)
+ 	{
+ 		case 0:
+@@ -899,6 +950,7 @@
+ 
+ void dspp_device::exec_branch()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	uint32_t mode = (m_core->m_op >> 13) & 3;
+ 	uint32_t select = (m_core->m_op >> 12) & 1;
+ 	uint32_t mask = (m_core->m_op >> 10) & 3;
+@@ -938,6 +990,7 @@
+ 
+ inline void dspp_device::exec_complex_branch()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	uint32_t type = (m_core->m_op >> 10) & 7;
+ 
+ 	const bool c = m_core->m_flag_carry;
+@@ -987,6 +1040,7 @@
+ 
+ inline void dspp_device::exec_control()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	uint32_t mode = (m_core->m_op >> 13) & 3;
+ 
+ 	switch (mode)
+@@ -1025,6 +1079,7 @@
+ 
+ inline void dspp_device::exec_arithmetic()
+ {
++	dspp_internal_state *const m_core = this->m_core; // stays put, which the compiler can't tell
+ 	// Decode the various fields
+ 	uint32_t numops = (m_core->m_op >> 13) & 3;
+ 	uint32_t muxa = (m_core->m_op >> 10) & 3;
+@@ -1312,6 +1367,8 @@
+ 
+ void dspp_device::write_dspp_to_fifo(int32_t channel, int16_t value)
+ {
++	m_fifo_dma_idle = false;
++
+ 	fifo_dma &dma = m_fifo_dma[channel];
+ 
+ 	dma.m_fifo[dma.m_dspi_ptr] = value;
+@@ -1334,6 +1391,8 @@
+ 
+ int16_t dspp_device::read_fifo_to_dspp(int32_t channel)
+ {
++	m_fifo_dma_idle = false;
++
+ 	int16_t data = 0;
+ 
+ 	fifo_dma &dma = m_fifo_dma[channel];
+@@ -1608,10 +1667,10 @@
+ 
+ 
+ //-------------------------------------------------
+-//  update_fifo_dma -
++//  service_fifo_dma - the first channel that needs it
+ //-------------------------------------------------
+ 
+-void dspp_device::update_fifo_dma()
++void dspp_device::service_fifo_dma()
+ {
+ 	uint32_t mask = m_dspx_channel_enable & ~m_dspx_channel_complete;
+ 
+@@ -1625,21 +1684,58 @@
+ 		{
+ 			if (dma.m_depth >= 4)
+ 			{
++				m_fifo_dma_idle = dma.m_current_count == 0;
+ 				service_output_dma(channel);
+-				break;
++				return;
+ 			}
+ 		}
+ 		else
+ 		{
+ 			if (dma.m_depth <= 4)
+ 			{
++				m_fifo_dma_idle = dma.m_current_count == 0;
+ 				service_input_dma(channel);
+-				break;
++				return;
+ 			}
+ 		}
+ 
+ 		mask &= (1 << channel) - 1;
+ 	}
++
++	m_fifo_dma_idle = true;
++}
++
++
++//-------------------------------------------------
++//  skip_output_wait - the programs end each audio
++//  frame by reading the number of samples in the
++//  output FIFO until the DACs have taken enough,
++//  which is most of the DSPP's time. The count
++//  can't change before this timeslice ends, so take
++//  whole turns of that loop at once
++//-------------------------------------------------
++
++void dspp_device::skip_output_wait()
++{
++	const offs_t pc = m_core->m_pc;
++
++	// Output status - right-justified value, with nothing written back
++	if (!m_fifo_dma_idle || read_op(pc) != 0x4640 || read_op(pc + 1) != 0x83df)
++		return;
++
++	const uint16_t operand = read_op(pc + 2);
++
++	if ((operand & 0xe000) != 0xc000 || int16_t(m_output_fifo_count) < util::sext(operand, 13))
++		return;
++
++	// Each turn takes four ticks. Leave the last one to run as usual
++	const int32_t turns = (m_core->m_icount - 1) / 4;
++
++	if (turns > 0)
++	{
++		m_core->m_tclock -= turns * 4;
++		m_core->m_icount -= turns * 4;
++	}
+ }
+ 
+ 
+@@ -1649,6 +1745,8 @@
+ 
+ void dspp_device::reset_channel(int32_t channel)
+ {
++	m_fifo_dma_idle = false;
++
+ 	fifo_dma &dma = m_fifo_dma[channel];
+ 
+ 	m_dspx_channel_complete &= ~(1 << channel);
+@@ -1974,6 +2072,7 @@
+ void dspp_device::host_n_write(offs_t offset, u16 data)
+ {
+ 	m_code.write_word(offset, data);
++	forget_decoded();
+ }
+ 
+ u16 dspp_device::host_eo_read(offs_t offset)
+@@ -2163,6 +2262,8 @@
+ 
+ void dspp_device::write_ext_control(offs_t offset, uint32_t data)
+ {
++	m_fifo_dma_idle = false;
++
+ 	switch (offset)
+ 	{
+ 		// DSPX_INTERRUPT_SET
+@@ -2479,6 +2580,8 @@
+ 
+ void dspp_device::write_dma_stack(offs_t offset, uint32_t data)
+ {
++	m_fifo_dma_idle = false;
++
+ 	if (offset < 0x200 / 4)
+ 	{
+ 		switch (offset & 3)
+@@ -2560,6 +2663,7 @@
+ 	{
+ 		// 16-bit code memory
+ 		m_code.write_word(offset, data);
++		forget_decoded();
+ 	}
+ 	else if (offset >= 0x1000/4 && offset < 0x2000/4)
+ 	{
+--- a/src/devices/cpu/dspp/dspp.h
++++ b/src/devices/cpu/dspp/dspp.h
+@@ -56,7 +56,33 @@
+ 	void clock_w(uint16_t data);
+ 	uint16_t noise_r();
+ 
+-	void update_fifo_dma();
++	void update_fifo_dma() { if (!m_fifo_dma_idle) service_fifo_dma(); }
++	void service_fifo_dma();
++	void skip_output_wait();
++
++	// Operand words as they were last decoded, by address
++	enum : uint8_t
++	{
++		OPERAND_ADDRESS,
++		OPERAND_ADDRESS_INDIRECT,
++		OPERAND_REGISTER,
++		OPERAND_REGISTER_INDIRECT,
++		OPERAND_IMMEDIATE
++	};
++
++	struct decoded_operands
++	{
++		bool valid;
++		uint8_t numops;
++		uint8_t words;
++		uint8_t count;
++		struct { uint8_t type; bool writeback; uint16_t value; } operands[8];
++	};
++
++	void decode_operands(decoded_operands &decoded, offs_t pc, uint32_t numops);
++	void forget_decoded() { for (decoded_operands &decoded : m_decoded) decoded.valid = false; }
++
++	decoded_operands m_decoded[1024];
+ 	void print_sums() { printf("%04x: %04x\n", (uint16_t)m_core->m_arg0, (uint16_t)m_core->m_arg1); }
+ 	void print_branches() { printf("Branch: %d %d %d %d %d\n", m_core->m_arg0 ? 1 : 0, m_core->m_arg1 ? 1 : 0, m_core->m_arg2 ? 1 : 0, m_core->m_arg3 ? 1 : 0, m_core->m_arg4 ? 1 : 0); }
+ 	void print_value() { printf("Value is %08x\n", m_core->m_arg0); }
+@@ -211,6 +237,11 @@
+ 	memory_access<10, 1, -1, ENDIANNESS_BIG>::specific m_code;
+ 	memory_access<10, 1, -1, ENDIANNESS_BIG>::specific m_data;
+ 
++	// Direct access to the memory that has no side effects
++	const uint16_t *m_code_ptr;
++	uint16_t *m_data_ptr;
++	offs_t m_data_ram_words;
++
+ private:
+ 	struct dspp_internal_state
+ 	{
+@@ -274,6 +305,8 @@
+ 		uint32_t    m_depth;
+ 	} m_fifo_dma[NUM_DMA_CHANNELS];
+ 
++	bool        m_fifo_dma_idle; // no channel needs service until a FIFO or register changes
++
+ 	// Oscillator
+ 	uint32_t    m_last_frame_clock;
+ 	uint32_t    m_last_osc_count;
+--- a/src/devices/cpu/powerpc/ppc.h
++++ b/src/devices/cpu/powerpc/ppc.h
+@@ -21,6 +21,8 @@
+ 
+ #include <array>
+ #include <algorithm>
++#include <memory>
++#include <unordered_map>
+ 
+ 
+ /***************************************************************************
+@@ -628,6 +630,19 @@
+ 	void note_code_page(uint32_t page) { if (page != m_codewrite_skip_page) { m_codepage_bits[page >> 3] |= 1 << (page & 7); m_core->m_codepage_any = 1; } }
+ 	bool code_page_has_code(offs_t addr) const { uint32_t const page = (addr >> 12) & 0xfffff; return BIT(m_codepage_bits[page >> 3], page & 7); }
+ 	bool invalidate_code_range(offs_t start, offs_t end);
++
++	// The opcodes that were compiled, by logical page, so that flash invalidating the
++	// instruction cache only has to recompile the code that really was replaced
++	struct compiled_page
++	{
++		std::array<uint32_t const *, 1024> source{ };   // where each opcode was read from; null if not compiled
++		std::array<uint32_t, 1024> opcode;
++		uint32_t changed_first = 1024;                  // range of opcodes already seen to change
++		uint32_t changed_last = 0;
++	};
++	std::unordered_map<uint32_t, std::unique_ptr<compiled_page>> m_compiled_pages;
++	void note_compiled_code(opcode_desc const &desc);
++	void invalidate_changed_code();
+ 	void compile_time_tlb_fill(offs_t pc);
+ 	void tlb_fill_translated(offs_t pc, offs_t address, int intent);
+ 
+@@ -695,6 +710,7 @@
+ 	hotspot_info        m_hotspot[PPC_MAX_HOTSPOTS];
+ 
+ 	// end of the program's idle loop
++	bool is_idle_loop_end(const opcode_desc *desc) const;
+ 	std::array<uint32_t, 4> m_idle_loop{};
+ 	uint32_t              m_idle_loop_cycles = 0;
+ 
+--- a/src/devices/cpu/powerpc/ppccom.cpp
++++ b/src/devices/cpu/powerpc/ppccom.cpp
+@@ -1676,6 +1676,65 @@
+ 
+ 
+ /*-------------------------------------------------
++    note_compiled_code - remember an opcode that
++    is being compiled
++-------------------------------------------------*/
++
++void ppc_device::note_compiled_code(opcode_desc const &desc)
++{
++	auto &page = m_compiled_pages[desc.pc >> 12];
++	if (!page)
++		page = std::make_unique<compiled_page>();
++
++	uint32_t const index = (desc.pc >> 2) & 0x3ff;
++	if (page->source[index] && (page->opcode[index] != desc.opptr))
++	{
++		// older blocks may still hold the previous opcode
++		page->changed_first = std::min(page->changed_first, index);
++		page->changed_last = std::max(page->changed_last, index);
++	}
++	page->source[index] = reinterpret_cast<uint32_t const *>(m_prptr(desc.physpc));
++	page->opcode[index] = desc.opptr;
++}
++
++
++/*-------------------------------------------------
++    invalidate_changed_code - invalidate the hash
++    entries of every block holding an opcode that
++    no longer matches memory
++-------------------------------------------------*/
++
++void ppc_device::invalidate_changed_code()
++{
++	for (auto &[number, page] : m_compiled_pages)
++	{
++		uint32_t first = page->changed_first;
++		uint32_t last = page->changed_last;
++		for (uint32_t index = 0; index < 1024; index++)
++		{
++			if (page->source[index] && (*page->source[index] != page->opcode[index]))
++			{
++				first = std::min(first, index);
++				last = std::max(last, index);
++				page->source[index] = nullptr;
++			}
++		}
++
++		if (first <= last)
++		{
++			// A block also describes code in front of its entry point.  The code behind it is
++			// covered by hash_invalidate_range(), which backs the start up.
++			uint32_t const base = number << 12;
++			uint32_t const end = base + (last << 2) + 3;
++			m_drcuml->hash_invalidate_range(base + (first << 2), end + std::min<uint32_t>(~end, COMPILE_BACKWARDS_BYTES));
++			page->changed_first = 1024;
++			page->changed_last = 0;
++		}
++	}
++}
++
++
++/*-------------------------------------------------
+     ppccom_execute_mtsr - execute an MTSR or
+     MTSRIN instruction (param0 = segment number,
+     param1 = new value)
+@@ -2161,13 +2220,21 @@
+ 
+ 			/* write-through no-ops */
+ 			case SPR603_RPA:
+-			case SPR603_HID0:
+ 			case SPR603_HID1:
+ 			case SPR603_IABR:
+ 			case SPR603_HID2:
+ 				m_core->spr[m_core->param0] = m_core->param1;
+ 				return;
+ 
++			case SPR603_HID0:
++				m_core->spr[m_core->param0] = m_core->param1;
++
++				// Programs that flash invalidate the instruction cache instead of using ICBI may
++				// have replaced any code.  As with ICBI, the entry checksums can't catch all of it.
++				if (m_core->param1 & HID0_ICFI)
++					invalidate_changed_code();
++				return;
++
+ 			/* timebase */
+ 			case SPR603_TBL_W:
+ 				set_timebase((get_timebase() & ~u64(0xffffffff00000000U)) | m_core->param1);
+--- a/src/devices/cpu/powerpc/ppccom.h
++++ b/src/devices/cpu/powerpc/ppccom.h
+@@ -350,6 +350,7 @@
+ #define MSR603_TGPR         0x00020000  /* Temporary GPR Remapping */
+ 
+ // Checkstop Sources and Enables Register bits - 601
++#define HID0_ICFI           0x00000800  /* 602/603: Instruction Cache Flash Invalidate */
+ #define SPR601_HID0_LM      0x00000008  /* Little Endian */
+ 
+ // ESA Save and Restore Register bits - 602
+--- a/src/devices/cpu/powerpc/ppcdrc.cpp
++++ b/src/devices/cpu/powerpc/ppcdrc.cpp
+@@ -288,8 +288,10 @@
+ /*-------------------------------------------------
+     ppcdrc_set_idle_loop - the opcodes that end a
+     program's idle loop, and how many cycles each
+-    pass gives up.  For programs that are linked at
+-    different addresses, where a hotspot won't do.
++    pass gives up (0 for the rest of the timeslice,
++    when only an interrupt can end the loop).  For
++    programs that are linked at different addresses,
++    where a hotspot won't do.
+ -------------------------------------------------*/
+ 
+ void ppc_device::ppcdrc_set_idle_loop(const std::array<uint32_t, 4> &opcodes, uint32_t cycles)
+@@ -300,6 +302,24 @@
+ 
+ 
+ /*-------------------------------------------------
++    is_idle_loop_end - whether an instruction is the
++    last one of the program's idle loop
++-------------------------------------------------*/
++
++bool ppc_device::is_idle_loop_end(const opcode_desc *desc) const
++{
++	if (m_idle_loop.back() == 0 || desc->opptr != m_idle_loop.back() || (desc->physpc & 0xfff) < (m_idle_loop.size() - 1) * 4)
++		return false;
++
++	for (size_t i = 0; i < m_idle_loop.size() - 1; i++)
++		if (*reinterpret_cast<const uint32_t *>(m_prptr(desc->physpc - (m_idle_loop.size() - 1 - i) * 4)) != m_idle_loop[i])
++			return false;
++
++	return true;
++}
++
++
++/*-------------------------------------------------
+     ppcdrc_add_hotspot - add a new hotspot
+ -------------------------------------------------*/
+ 
+@@ -348,6 +368,7 @@
+ 	// no compiled code remains, so forget which pages held it
+ 	std::fill(m_codepage_bits.begin(), m_codepage_bits.end(), 0);
+ 	m_core->m_codepage_any = false;
++	m_compiled_pages.clear();
+ 
+ 	// also release the per-block translation checks
+ 	for (ppc_entry_check *chk : m_entry_checks)
+@@ -458,6 +479,8 @@
+ 				for (curdesc = seqhead; curdesc != (unmapped_tail ? seqlast : seqlast->next()); curdesc = curdesc->next())
+ 				{
+ 					generate_sequence_instruction(block, &compiler, curdesc);                  // <instruction>
++					if (m_cap & PPCCAP_603_MMU)
++						note_compiled_code(*curdesc);
+ 				}
+ 				// if we need to return to the start, do it
+ 				if (seqlast->return_to_start())
+@@ -1199,6 +1222,8 @@
+ 					{
+ 						UML_XOR(block, I0, I0, fastxor & 6);                        // xor     i0,i0,fastxor & 6
+ 						UML_LOAD(block, I0, fastbase, I0, SIZE_WORD, SCALE_x1);     // load    i0,fastbase,i0,word_x1
++						if (ismasked)
++							UML_AND(block, I0, I0, I2);                             // and     i0,i0,i2
+ 					}
+ 					else if (size == 4)
+ 					{
+@@ -1221,6 +1246,14 @@
+ 					else if (size == 2)
+ 					{
+ 						UML_XOR(block, I0, I0, fastxor & 6);                        // xor     i0,i0,fastxor & 6
++						if (ismasked)
++						{
++							UML_LOAD(block, I3, fastbase, I0, SIZE_WORD, SCALE_x1); // load    i3,fastbase,i0,word_x1
++							UML_AND(block, I1, I1, I2);                         // and     i1,i1,i2
++							UML_XOR(block, I2, I2, 0xffffffff);                 // xor     i2,i2,0xffffffff
++							UML_AND(block, I3, I3, I2);                         // and     i3,i3,i2
++							UML_OR(block, I1, I1, I3);                          // or      i1,i1,i3
++						}
+ 						UML_STORE(block, fastbase, I0, I1, SIZE_WORD, SCALE_x1);        // store   fastbase,i0,i1,word_x1
+ 					}
+ 					else if (size == 4)
+@@ -1895,14 +1928,8 @@
+ 		}
+ 
+ 	// is this the end of the program's idle loop?
+-	if (m_idle_loop_cycles != 0 && desc->opptr == m_idle_loop.back() && (desc->physpc & 0xfff) >= (m_idle_loop.size() - 1) * 4)
+-	{
+-		bool match = true;
+-		for (size_t i = 0; match && i < m_idle_loop.size() - 1; i++)
+-			match = *reinterpret_cast<const uint32_t *>(m_prptr(desc->physpc - (m_idle_loop.size() - 1 - i) * 4)) == m_idle_loop[i];
+-		if (match)
+-			compiler->cycles += m_idle_loop_cycles;
+-	}
++	if (is_idle_loop_end(desc))
++		compiler->cycles += m_idle_loop_cycles;
+ 
+ 	// update the icount map variable
+ 	UML_MAPVAR(block, MAPVAR_CYCLES, compiler->cycles);                                     // mapvar  CYCLES,compiler->cycles
+@@ -2644,14 +2671,14 @@
+ 		UML_MOV(block, SPR32(SPR_LR), desc->pc + 4);                                    // mov     [lr],desc->pc + 4
+ 	}
+ 
+-	// an instruction that branches to itself waits for an interrupt, which can't come before
++	// an instruction that branches to itself, or the program's idle loop, waits for an interrupt, which can't come before
+ 	// the end of this timeslice: give up the rest of it
+-	if ((desc->opptr >> 26) == 0x12 && desc->targetpc == desc->pc && !link)
++	if ((desc->opptr >> 26) == 0x12 && !link && (desc->targetpc == desc->pc || (m_idle_loop_cycles == 0 && is_idle_loop_end(desc))))
+ 	{
+-		generate_update_cycles(block, &compiler_temp, desc->pc, false);            // <subtract cycles>
++		generate_update_cycles(block, &compiler_temp, desc->targetpc, false);            // <subtract cycles>
+ 		UML_CMP(block, mem(&m_core->icount), 0);                                   // cmp     [icount],0
+ 		UML_MOVc(block, COND_G, mem(&m_core->icount), 0);                          // mov     [icount],0,g
+-		UML_EXH(block, *m_out_of_cycles, desc->pc);                                // exh     out_of_cycles,pc
++		UML_EXH(block, *m_out_of_cycles, desc->targetpc);                          // exh     out_of_cycles,targetpc
+ 	}
+ 
+ 	// update the cycles and jump through the hash table to the target
+--- a/src/mame/konami/3dom2_te.cpp
++++ b/src/mame/konami/3dom2_te.cpp
+@@ -13,8 +13,14 @@
+ 
+ #include "endianness.h"
+ 
++#include <bit>
+ #include <cmath>
++#include <map>
+ #include <sstream>
++#include <vector>
++
++extern void retro_play_log(char const *text);
++extern std::string ppc_drc_report();
+ 
+ //#define VERBOSE 1
+ #include "logmacro.h"
+@@ -51,8 +57,6 @@
+ static uint32_t g_statistics[16];
+ #endif
+ 
+-static bool g_debug = false; // TODO
+-
+ //**************************************************************************
+ //  MACROS / CONSTANTS
+ //**************************************************************************
+@@ -687,6 +691,221 @@
+ //  TRIANGLE ENGINE DEVICE
+ //**************************************************************************
+ 
++/***************************************************************************
++    RASTERIZING
++***************************************************************************/
++
++// The registers that choose what happens to a pixel, in the order of the
++// template parameters below
++struct te_mode
++{
++	uint32_t regs[18];
++
++	auto operator<=>(const te_mode &) const = default;
++};
++
++// Any mode, looked up for every pixel
++struct any_mode
++{
++	template <typename T> static uint32_t te_master_mode(const T &r) { return r.m_gc.te_master_mode; }
++	template <typename T> static uint32_t es_cntl(const T &r) { return r.m_es.es_cntl; }
++	template <typename T> static uint32_t tex_addr_cntl(const T &r) { return r.m_tm.tex_addr_cntl; }
++	template <typename T> static uint32_t tex_exptype(const T &r) { return r.m_tm.tex_exptype; }
++	template <typename T> static uint32_t tex_pip_cntl(const T &r) { return r.m_tm.tex_pip_cntl; }
++	template <typename T> static uint32_t tex_tab_cntl(const T &r) { return r.m_tm.tex_tab_cntl; }
++	template <typename T> static uint32_t supergen_ctrl(const T &r) { return r.m_db.supergen_ctrl; }
++	template <typename T> static uint32_t usergen_ctrl(const T &r) { return r.m_db.usergen_ctrl; }
++	template <typename T> static uint32_t discard_ctrl(const T &r) { return r.m_db.discard_ctrl; }
++	template <typename T> static uint32_t dst_ctrl(const T &r) { return r.m_db.dst_ctrl; }
++	template <typename T> static uint32_t src_ctrl(const T &r) { return r.m_db.src_ctrl; }
++	template <typename T> static uint32_t z_ctrl(const T &r) { return r.m_db.z_ctrl; }
++	template <typename T> static uint32_t txt_mult_cntl(const T &r) { return r.m_db.txt_mult_cntl; }
++	template <typename T> static uint32_t src_mult_cntl(const T &r) { return r.m_db.src_mult_cntl; }
++	template <typename T> static uint32_t alu_ctrl(const T &r) { return r.m_db.alu_ctrl; }
++	template <typename T> static uint32_t src_alpha_ctrl(const T &r) { return r.m_db.src_alpha_ctrl; }
++	template <typename T> static uint32_t dst_alpha_ctrl(const T &r) { return r.m_db.dst_alpha_ctrl; }
++	template <typename T> static uint32_t ssbdsb_ctrl(const T &r) { return r.m_db.ssbdsb_ctrl; }
++};
++
++// One mode, so that the compiler can leave out all that it doesn't use
++template <uint32_t R0, uint32_t R1, uint32_t R2, uint32_t R3, uint32_t R4, uint32_t R5, uint32_t R6, uint32_t R7, uint32_t R8, uint32_t R9, uint32_t R10, uint32_t R11, uint32_t R12, uint32_t R13, uint32_t R14, uint32_t R15, uint32_t R16, uint32_t R17>
++struct fixed_mode
++{
++	template <typename T> static constexpr uint32_t te_master_mode(const T &r) { return R0; }
++	template <typename T> static constexpr uint32_t es_cntl(const T &r) { return R1; }
++	template <typename T> static constexpr uint32_t tex_addr_cntl(const T &r) { return R2; }
++	template <typename T> static constexpr uint32_t tex_exptype(const T &r) { return R3; }
++	template <typename T> static constexpr uint32_t tex_pip_cntl(const T &r) { return R4; }
++	template <typename T> static constexpr uint32_t tex_tab_cntl(const T &r) { return R5; }
++	template <typename T> static constexpr uint32_t supergen_ctrl(const T &r) { return R6; }
++	template <typename T> static constexpr uint32_t usergen_ctrl(const T &r) { return R7; }
++	template <typename T> static constexpr uint32_t discard_ctrl(const T &r) { return R8; }
++	template <typename T> static constexpr uint32_t dst_ctrl(const T &r) { return R9; }
++	template <typename T> static constexpr uint32_t src_ctrl(const T &r) { return R10; }
++	template <typename T> static constexpr uint32_t z_ctrl(const T &r) { return R11; }
++	template <typename T> static constexpr uint32_t txt_mult_cntl(const T &r) { return R12; }
++	template <typename T> static constexpr uint32_t src_mult_cntl(const T &r) { return R13; }
++	template <typename T> static constexpr uint32_t alu_ctrl(const T &r) { return R14; }
++	template <typename T> static constexpr uint32_t src_alpha_ctrl(const T &r) { return R15; }
++	template <typename T> static constexpr uint32_t dst_alpha_ctrl(const T &r) { return R16; }
++	template <typename T> static constexpr uint32_t ssbdsb_ctrl(const T &r) { return R17; }
++
++	static constexpr te_mode mode{ { R0, R1, R2, R3, R4, R5, R6, R7, R8, R9, R10, R11, R12, R13, R14, R15, R16, R17 } };
++};
++
++// Bits that make no difference to the choice of routine
++static constexpr uint32_t TE_MODE_MASTER_MASK = TEMASTER_MODE_DZBUF | TEMASTER_MODE_DBLEND | TEMASTER_MODE_DTEXT | TEMASTER_MODE_DSHADE;
++static constexpr uint32_t TE_MODE_PIP_MASK = ~uint32_t(TXTPIPCNTL_INDEX_OFFSET);
++
++
++// An area of memory that a state draws to or reads from, by line
++struct m2_te_surface
++{
++	uint32_t start, end; // bytes
++	uint32_t stride;     // bytes
++	bool written;
++
++	// Lines of both are the same memory, or none of them is
++	bool independent(const m2_te_surface &that) const
++	{
++		return (!written && !that.written)
++			|| (start >= that.end || that.start >= end)
++			|| (start == that.start && stride == that.stride);
++	}
++};
++
++// Everything that a triangle needs from the registers and the texture memory
++struct m2_te_device::raster_state
++{
++	uint32_t te_master_mode;
++	decltype(m2_te_device::m_tm) tm;
++	decltype(m2_te_device::m_db) db;
++	uint32_t pipram[PIP_RAM_WORDS];
++	uint32_t tram[TEXTURE_RAM_WORDS];
++	m2_te_surface surfaces[3];
++	uint32_t surface_count;
++};
++
++struct m2_te_device::raster_triangle
++{
++	uint32_t state;
++	uint32_t wrange;
++	decltype(m2_te_device::m_es) es;
++};
++
++// What has been drawn since the last report, and the modes with no routine of their own
++struct m2_te_device::raster_log
++{
++	struct mode_count { uint32_t triangles; uint64_t pixels; };
++
++	std::map<te_mode, mode_count> slow;
++	uint64_t triangles;
++	uint64_t pixels;
++	osd_ticks_t ticks;
++	uint32_t lists;
++	attotime next;
++};
++
++// One thread's share of the work
++struct m2_te_device::raster
++{
++	m2_te_device *m_te;
++	uint32_t m_slice;
++	uint32_t m_slices;
++
++	struct { uint32_t te_master_mode; } m_gc;
++	decltype(m2_te_device::m_es) m_es;
++	decltype(m2_te_device::m_tm) m_tm;
++	decltype(m2_te_device::m_db) m_db;
++	const uint32_t *m_tram;
++	const uint32_t *m_pipram;
++
++	uint8_t *m_ram;
++	uint32_t m_ram_mask;
++
++	uint32_t m_status;
++#if TEST_TIMING
++	uint32_t m_statistics[16];
++#endif
++
++	using routine = void (raster::*)(uint32_t);
++
++	routine find_routine() const;
++	te_mode current_mode() const;
++
++	uint16_t read_bus16(offs_t offset) const { return *reinterpret_cast<const uint16_t *>(m_ram + WORD2_XOR_BE(offset & m_ram_mask)); }
++	uint32_t read_bus32(offs_t offset) const { return *reinterpret_cast<const uint32_t *>(m_ram + DWORD_XOR_BE(offset & m_ram_mask)); }
++	void write_bus16(offs_t offset, uint16_t data) { *reinterpret_cast<uint16_t *>(m_ram + WORD2_XOR_BE(offset & m_ram_mask)) = data; }
++	void write_bus32(offs_t offset, uint32_t data) { *reinterpret_cast<uint32_t *>(m_ram + DWORD_XOR_BE(offset & m_ram_mask)) = data; }
++
++	template <typename R> ATTR_FORCE_INLINE void walk_edges(uint32_t wrange);
++	template <typename R> void draw_triangle(uint32_t wrange);
++	template <typename R> ATTR_FORCE_INLINE void walk_span(uint32_t wrange, bool omit_right, uint32_t y, uint32_t xs, uint32_t xe, int32_t r, int32_t g, int32_t b, int32_t a, uint32_t uw, uint32_t vw, uint32_t w);
++
++	template <typename R> ATTR_FORCE_INLINE void texcoord_gen(uint32_t wrange, uint32_t uw, uint32_t vw, uint32_t w,
++						uint32_t & uo, uint32_t & vo, uint32_t & wo);
++
++	template <typename R> ATTR_FORCE_INLINE uint32_t lod_calc(uint32_t u0, uint32_t v0, uint32_t u1, uint32_t v1);
++
++	template <typename R> ATTR_FORCE_INLINE uint32_t get_tram_bitdepth();
++
++	template <typename R> ATTR_FORCE_INLINE void addr_calc(uint32_t u, uint32_t v, uint32_t lod,
++					uint32_t & texaddr, uint32_t & texbit, uint32_t & tdepth);
++
++	template <typename R> ATTR_FORCE_INLINE void get_texture_color(uint32_t u, uint32_t v, uint32_t lod,
++							uint32_t & r, uint32_t & g, uint32_t & b, uint32_t & a, uint32_t & s);
++
++	template <typename R> ATTR_FORCE_INLINE void get_texel(uint32_t texaddr, uint32_t texbit, uint32_t tdepth,
++		uint32_t &r_ti, uint32_t &g_ti, uint32_t &b_ti, uint32_t &a_ti, uint32_t &ssb_ti);
++
++	template <typename R> ATTR_FORCE_INLINE void select_lerp(uint32_t sel,
++					uint32_t ri, uint32_t gi, uint32_t bi, uint32_t ai,
++					uint32_t rt, uint32_t gt, uint32_t bt, uint32_t at, uint32_t ssbt,
++					uint32_t & ar, uint32_t & ag, uint32_t & ab );
++
++	template <typename R> ATTR_FORCE_INLINE void select_mul(uint32_t sel, uint32_t ai, uint32_t at, uint32_t ssbt,
++					uint32_t & a );
++
++	template <typename R> ATTR_FORCE_INLINE void texture_blend(uint32_t ri, uint32_t gi, uint32_t bi, uint32_t ai,
++						uint32_t rt, uint32_t gt, uint32_t bt, uint32_t at, uint32_t ssbt,
++						uint32_t &ro, uint32_t &go, uint32_t &bo, uint32_t &ao, uint32_t &ssbo);
++
++	template <typename R> ATTR_FORCE_INLINE void destination_blend(uint32_t x, uint32_t y, uint32_t w, const rgba & ti_color, uint8_t ssb);
++
++	template <typename R> ATTR_FORCE_INLINE uint8_t color_blend(uint8_t ct, uint8_t cti, uint8_t cs, uint8_t csrc,
++						uint8_t dm10, uint8_t dm11,
++						uint8_t dm20, uint8_t dm21);
++
++	template <typename R> ATTR_FORCE_INLINE void select_alpha_dsb();
++	template <typename R> ATTR_FORCE_INLINE uint8_t get_tex_coef(uint8_t cs, uint8_t dm1const0, uint8_t dm1const1);
++	template <typename R> ATTR_FORCE_INLINE uint8_t get_src_coef(uint8_t cti, uint8_t dm2const0, uint8_t dm2const1);
++	template <typename R> ATTR_FORCE_INLINE uint8_t dither(uint8_t in, uint8_t dithval);
++	template <typename R> ATTR_FORCE_INLINE uint8_t alu_calc(uint16_t a, uint16_t b);
++	template <typename R> ATTR_FORCE_INLINE void select_src_pixel();
++	template <typename R> ATTR_FORCE_INLINE void select_tex_pixel();
++	template <typename R> ATTR_FORCE_INLINE void write_dst_pixel();
++
++	// Destination blender state
++	struct
++	{
++		uint32_t    x;
++		uint32_t    y;
++		uint32_t    w;
++
++		rgba    ti;
++		uint8_t ssb;
++
++		rgba    src;
++		uint8_t dsb;
++
++		rgba    srcpath;
++		rgba    texpath;
++		rgba    blend;
++		rgba    dst;
++	} m_dbstate;
++};
++
++
+ //-------------------------------------------------
+ //  m2_te_device - constructor
+ //-------------------------------------------------
+@@ -697,7 +916,13 @@
+ 	m_dfinstr_int_handler(*this),
+ 	m_iminstr_int_handler(*this),
+ 	m_listend_int_handler(*this),
+-	m_winclip_int_handler(*this)
++	m_winclip_int_handler(*this),
++	m_raster_queue(nullptr),
++	m_raster_state_count(0),
++	m_raster_triangle_count(0),
++	m_raster_area(0),
++	m_raster_serial(false),
++	m_raster_state_changed(true)
+ {
+ }
+ 
+@@ -736,6 +961,32 @@
+ 
+ 	// Allocate timers
+ 	m_done_timer = timer_alloc(FUNC(m2_te_device::command_done), this);
++
++	// Allocate the rasterizer's threads and what they share
++	m_raster_queue = osd_work_queue_alloc(WORK_QUEUE_FLAG_MULTI | WORK_QUEUE_FLAG_HIGH_FREQ);
++	m_raster_states = std::make_unique<raster_state[]>(RASTER_STATES);
++	m_raster_triangles = std::make_unique<raster_triangle[]>(RASTER_TRIANGLES);
++	m_rasters = std::make_unique<raster[]>(RASTER_SLICES);
++	m_raster_log = std::make_unique<raster_log>();
++
++	for (uint32_t i = 0; i < RASTER_SLICES; i++)
++	{
++		m_rasters[i].m_te = this;
++		m_rasters[i].m_ram = reinterpret_cast<uint8_t *>(m_bda->ram_ptr());
++		m_rasters[i].m_ram_mask = m_bda->ram_end() - m_bda->ram_start();
++	}
++}
++
++
++//-------------------------------------------------
++//  device_stop - device-specific shutdown
++//-------------------------------------------------
++
++void m2_te_device::device_stop()
++{
++	if (m_raster_queue != nullptr)
++		osd_work_queue_free(m_raster_queue);
++	m_raster_queue = nullptr;
+ }
+ 
+ 
+@@ -819,6 +1070,10 @@
+ 
+ 	LOG("%s: TE W[%.8x] (%s) %.8x\n", machine().describe_context(), 0x00040000 + (offset << 2), get_reg_name(unit, reg), data);
+ 
++	// All but the setup engine's and the edge walker's
++	if (unit != 1 && unit != 2)
++		m_raster_state_changed = true;
++
+ 	switch (unit)
+ 	{
+ 		case 0:
+@@ -1413,7 +1668,7 @@
+ #endif
+ 
+ 	// Proceed to walk the edges
+-	walk_edges(wrange);
++	queue_triangle(wrange);
+ }
+ 
+ static inline bool ins(bool lr, int32_t v)
+@@ -1457,7 +1712,7 @@
+ //  nr_invert - Newton Rhapson reciprocal
+ //-------------------------------------------------
+ 
+-uint32_t nr_invert(uint32_t num, uint32_t & shift_amount)
++static inline uint32_t nr_invert(uint32_t num, uint32_t & shift_amount)
+ {
+ 	uint32_t original;
+ 	uint32_t first_guess;
+@@ -1471,8 +1726,7 @@
+ 		return 0;
+ 	}
+ 
+-	shift_amount = -1;
+-	while ((num << ++shift_amount) < 0x800000);
++	shift_amount = (num < 0x800000) ? (std::countl_zero(num) - 8) : 0;
+ 
+ 	shfnum = num << shift_amount;
+ 	original = shfnum >> 8;
+@@ -1488,14 +1742,284 @@
+ }
+ 
+ 
++m2_te_device::~m2_te_device()
++{
++}
++
++
++//-------------------------------------------------
++//  queue_state - keep a copy of the state for the
++//  triangles that follow
++//-------------------------------------------------
++
++void m2_te_device::queue_state()
++{
++	raster_state next;
++	const uint32_t xclip = (m_db.fbclip & DBFBCLIP_XFBCLIP_MASK) >> DBFBCLIP_XFBCLIP_SHIFT;
++	const uint32_t yclip = (m_db.fbclip & DBFBCLIP_YFBCLIP_MASK) >> DBFBCLIP_YFBCLIP_SHIFT;
++	const uint32_t ram_mask = m_bda->ram_end() - m_bda->ram_start();
++	bool serial = false;
++
++	const auto add_surface =
++		[&next, &serial, xclip, yclip, ram_mask] (uint32_t base, uint32_t stride, uint32_t offset, bool written)
++		{
++			const uint32_t bytes = stride * yclip;
++			const uint32_t start = (base + offset) & ram_mask;
++
++			next.surfaces[next.surface_count++] = m2_te_surface{ start, start + bytes, stride, written };
++
++			// Wraps in memory, or a line runs into the next one
++			if (start + bytes > ram_mask || xclip * 2 > stride)
++				serial = true;
++		};
++
++	next.surface_count = 0;
++
++	const uint32_t dst_bytes = (m_db.dst_ctrl & DBDESTCNTL_32BPP) ? 4 : 2;
++	add_surface(m_db.dst_baseaddr, m_db.dst_xstride * dst_bytes, 0, true);
++	if (xclip * dst_bytes > m_db.dst_xstride * dst_bytes)
++		serial = true;
++
++	if (m_db.usergen_ctrl & DBUSERGENCTL_ZBUFEN)
++	{
++		const int32_t x_offs = util::sext((m_db.z_offset & DBZOFFS_XOFFS_MASK) >> DBZOFFS_XOFFS_SHIFT, 12);
++		const int32_t y_offs = util::sext((m_db.z_offset & DBZOFFS_YOFFS_MASK) >> DBZOFFS_YOFFS_SHIFT, 12);
++		add_surface(m_db.z_baseaddr, m_db.dst_xstride * 2, (x_offs + y_offs * m_db.dst_xstride) * 2, true);
++	}
++
++	if ((m_db.usergen_ctrl & DBUSERGENCTL_SRCINEN) && (m_db.usergen_ctrl & DBUSERGENCTL_BLENDEN))
++	{
++		const int32_t x_offs = util::sext((m_db.src_offset & DBSRCOFFS_XOFFS_MASK) >> DBSRCOFFS_XOFFS_SHIFT, 12);
++		const int32_t y_offs = util::sext((m_db.src_offset & DBSRCOFFS_YOFFS_MASK) >> DBSRCOFFS_YOFFS_SHIFT, 12);
++		const uint32_t src_bytes = (m_db.src_ctrl & DBSRCCNTL_32BPP) ? 4 : 2;
++		add_surface(m_db.src_baseaddr, m_db.src_xstride * src_bytes, (x_offs + y_offs * m_db.src_xstride) * src_bytes, false);
++	}
++
++	// Lines can be drawn in any order only if no line needs what another one draws
++	for (uint32_t i = 0; i < next.surface_count; i++)
++		for (uint32_t j = i + 1; j < next.surface_count; j++)
++			if (!next.surfaces[i].independent(next.surfaces[j]))
++				serial = true;
++
++	bool conflict = m_raster_state_count == RASTER_STATES;
++
++	for (uint32_t s = 0; s < m_raster_state_count && !conflict; s++)
++		for (uint32_t i = 0; i < next.surface_count; i++)
++			for (uint32_t j = 0; j < m_raster_states[s].surface_count; j++)
++				if (!next.surfaces[i].independent(m_raster_states[s].surfaces[j]))
++					conflict = true;
++
++	if (conflict || (serial && !m_raster_serial))
++		draw_triangles();
++
++	raster_state &state = m_raster_states[m_raster_state_count++];
++
++	state.te_master_mode = m_gc.te_master_mode;
++	state.tm = m_tm;
++	state.db = m_db;
++	std::copy_n(&m_pipram[0], PIP_RAM_WORDS, state.pipram);
++	std::copy_n(&m_tram[0], TEXTURE_RAM_WORDS, state.tram);
++	std::copy(std::begin(next.surfaces), std::end(next.surfaces), std::begin(state.surfaces));
++	state.surface_count = next.surface_count;
++
++	m_raster_serial = serial;
++	m_raster_state_changed = false;
++}
++
++
++//-------------------------------------------------
++//  queue_triangle - add the triangle in the edge
++//  walker's registers
++//-------------------------------------------------
++
++void m2_te_device::queue_triangle(uint32_t wrange)
++{
++	if (m_raster_triangle_count == RASTER_TRIANGLES)
++		draw_triangles();
++
++	if (m_raster_state_changed || m_raster_state_count == 0)
++		queue_state();
++
++	raster_triangle &triangle = m_raster_triangles[m_raster_triangle_count++];
++
++	triangle.state = m_raster_state_count - 1;
++	triangle.wrange = wrange;
++	triangle.es = m_es;
++
++	// Roughly
++	m_raster_area += 64 + std::abs(int32_t(m_es.y3 - m_es.y1)) * std::abs(int32_t(m_es.x2 - m_es.x1)) / 2;
++}
++
++
++//-------------------------------------------------
++//  draw_triangles - draw what has been queued
++//-------------------------------------------------
++
++void m2_te_device::draw_triangles()
++{
++	if (m_raster_triangle_count != 0)
++	{
++		const osd_ticks_t start = osd_ticks();
++
++		// Waking the threads isn't worth it for a few pixels
++		const uint32_t slices = (m_raster_serial || m_raster_area < 4096) ? 1 : RASTER_SLICES;
++
++		for (uint32_t i = 0; i < slices; i++)
++		{
++			m_rasters[i].m_slice = i;
++			m_rasters[i].m_slices = slices;
++		}
++
++		if (slices == 1)
++		{
++			draw_slice(&m_rasters[0], 0);
++		}
++		else
++		{
++			osd_work_item_queue_multiple(m_raster_queue, &m2_te_device::draw_slice, slices, &m_rasters[0], sizeof(raster), WORK_ITEM_FLAG_AUTO_RELEASE);
++			osd_work_queue_wait(m_raster_queue, osd_ticks_per_second() * 100);
++		}
++
++		for (uint32_t i = 0; i < slices; i++)
++		{
++			m_db.status |= m_rasters[i].m_status;
++#if TEST_TIMING
++			for (int stat = 0; stat < std::size(g_statistics); stat++)
++				g_statistics[stat] += m_rasters[i].m_statistics[stat];
++			m_raster_log->pixels += m_rasters[i].m_statistics[STAT_PIXELS_PROCESSED];
++#endif
++		}
++
++		m_raster_log->triangles += m_raster_triangle_count;
++		m_raster_log->ticks += osd_ticks() - start;
++	}
++
++	m_raster_triangle_count = 0;
++	m_raster_state_count = 0;
++	m_raster_area = 0;
++	m_raster_serial = false;
++	m_raster_state_changed = true;
++}
++
++
++//-------------------------------------------------
++//  log_drawing - KonamiStation: every 20 seconds,
++//  what the drawing took, and the modes with no
++//  routine of their own
++//-------------------------------------------------
++
++void m2_te_device::log_drawing()
++{
++	raster_log &log = *m_raster_log;
++
++	log.lists++;
++
++	if (machine().time() < log.next)
++		return;
++
++	uint64_t slow_pixels = 0;
++	std::vector<std::pair<const te_mode, raster_log::mode_count> const *> list;
++
++	for (const auto &entry : log.slow)
++	{
++		slow_pixels += entry.second.pixels;
++		list.push_back(&entry);
++	}
++
++	std::sort(list.begin(), list.end(), [] (const auto *a, const auto *b) { return a->second.pixels > b->second.pixels; });
++
++	retro_play_log(util::string_format("3D: %u lists: %u triangles and %u thousand pixels each, %u%% of them the general way, in %u us\n",
++			log.lists, uint32_t(log.triangles / log.lists), uint32_t(log.pixels / log.lists / 1000),
++			uint32_t(log.pixels ? slow_pixels * 100 / log.pixels : 0),
++			uint32_t(log.ticks * 1000000 / osd_ticks_per_second() / log.lists)).c_str());
++
++	for (size_t i = 0; i < 40 && i < list.size(); i++)
++	{
++		std::string text;
++
++		for (uint32_t reg : list[i]->first.regs)
++			text += util::string_format("%s0x%x", text.empty() ? "" : ",", reg);
++
++		retro_play_log(util::string_format("3D: TE_MODE(%s), // %u %u\n", text, list[i]->second.triangles, uint32_t(list[i]->second.pixels / 1000)).c_str());
++	}
++
++	retro_play_log(ppc_drc_report().c_str());
++
++	log.slow.clear();
++	log.triangles = 0;
++	log.pixels = 0;
++	log.ticks = 0;
++	log.lists = 0;
++	log.next = machine().time() + attotime::from_seconds(20);
++}
++
++
++//-------------------------------------------------
++//  draw_slice - one thread's work
++//-------------------------------------------------
++
++void *m2_te_device::draw_slice(void *param, int threadid)
++{
++	raster &slice = *reinterpret_cast<raster *>(param);
++	const m2_te_device &te = *slice.m_te;
++	const raster_state *state = nullptr;
++	raster::routine routine = nullptr;
++	uint32_t es_cntl = 0;
++
++	slice.m_status = 0;
++#if TEST_TIMING
++	std::fill(std::begin(slice.m_statistics), std::end(slice.m_statistics), 0);
++#endif
++
++	for (uint32_t i = 0; i < te.m_raster_triangle_count; i++)
++	{
++		const raster_triangle &triangle = te.m_raster_triangles[i];
++
++		if (state != &te.m_raster_states[triangle.state])
++		{
++			state = &te.m_raster_states[triangle.state];
++			slice.m_gc.te_master_mode = state->te_master_mode;
++			slice.m_tm = state->tm;
++			slice.m_db = state->db;
++			slice.m_tram = state->tram;
++			slice.m_pipram = state->pipram;
++			routine = nullptr;
++		}
++
++		slice.m_es = triangle.es;
++
++		if (routine == nullptr || triangle.es.es_cntl != es_cntl)
++		{
++			es_cntl = triangle.es.es_cntl;
++			routine = slice.find_routine();
++		}
++
++		const uint32_t pixels = slice.m_statistics[STAT_PIXELS_PROCESSED];
++
++		(slice.*routine)(triangle.wrange);
++
++		// The first thread's lines stand for all of them
++		if (slice.m_slice == 0 && routine == &raster::draw_triangle<any_mode>)
++		{
++			raster_log::mode_count &count = te.m_raster_log->slow[slice.current_mode()];
++			count.triangles++;
++			count.pixels += uint64_t(slice.m_statistics[STAT_PIXELS_PROCESSED] - pixels) * slice.m_slices;
++		}
++	}
++
++	return nullptr;
++}
++
++
+ //-------------------------------------------------
+ //  walk_edges -
+ //-------------------------------------------------
+ 
+-void m2_te_device::walk_edges(uint32_t wrange)
++template <typename R>
++inline void m2_te_device::raster::walk_edges(uint32_t wrange)
+ {
+-	bool dsp_off = m_es.es_cntl & ESCNTL_DSPOFF;
+-	bool du_scan = m_es.es_cntl & ESCNTL_DUSCAN;
++	bool dsp_off = R::es_cntl(*this) & ESCNTL_DSPOFF;
++	bool du_scan = R::es_cntl(*this) & ESCNTL_DUSCAN;
+ 	bool omit_right = true;
+ 	bool scan_lr = m_es.r2l == false;
+ 
+@@ -1570,8 +2094,9 @@
+ 
+ 	do
+ 	{
+-		// Render the pixels from this span
+-		walk_span(wrange, omit_right, y, xs, xe, r, g, b, a, uw, vw, w);
++		// Render the pixels from this span, if the line is ours
++		if ((y % m_slices) == m_slice)
++			walk_span<R>(wrange, omit_right, y, xs, xe, r, g, b, a, uw, vw, w);
+ 
+ 		// Now update the values
+ 		omit_right = false;
+@@ -1618,7 +2143,7 @@
+ 		}
+ 
+ 		// Update the color values
+-		if (!(m_gc.te_master_mode & TEMASTER_MODE_DSHADE))
++		if (!(R::te_master_mode(*this) & TEMASTER_MODE_DSHADE))
+ 		{
+ 			if (scan_lr)
+ 			{
+@@ -1642,7 +2167,7 @@
+ 			a = std::clamp<int32_t>(a, 0, 0x0007ffff);
+ 		}
+ 
+-		if (!(m_es.es_cntl & TEMASTER_MODE_DTEXT))
++		if (!(R::es_cntl(*this) & TEMASTER_MODE_DTEXT))
+ 		{
+ 			if (scan_lr)
+ 			{
+@@ -1660,7 +2185,7 @@
+ 			vw = std::clamp<int32_t>(vw, 0, 0x007fffff);
+ 		}
+ 
+-		if (!(m_es.es_cntl & ESCNTL_PERSPECTIVEOFF))
++		if (!(R::es_cntl(*this) & ESCNTL_PERSPECTIVEOFF))
+ 		{
+ 			if (scan_lr)
+ 				w += step_back ? m_es.slope_w + m_es.ddx_w : m_es.slope_w;
+@@ -1697,12 +2222,13 @@
+ //  texcoord_gen -
+ //-------------------------------------------------
+ 
+-void m2_te_device::texcoord_gen(uint32_t wrange, uint32_t uw, uint32_t vw, uint32_t w,
++template <typename R>
++inline void m2_te_device::raster::texcoord_gen(uint32_t wrange, uint32_t uw, uint32_t vw, uint32_t w,
+ 								uint32_t & uo, uint32_t & vo, uint32_t & wo)
+ {
+ 
+ 	// Perspective correction
+-	if (!(m_es.es_cntl & ESCNTL_PERSPECTIVEOFF))
++	if (!(R::es_cntl(*this) & ESCNTL_PERSPECTIVEOFF))
+ 	{
+ 		uint32_t wshift;
+ 
+@@ -1716,16 +2242,16 @@
+ 		uint32_t uwshift = 0;
+ 		uint32_t vwshift = 0;
+ 
+-		while ((uw < 0x00400000) && uwshift < 7)
++		if (uw < 0x00400000)
+ 		{
+-			uw <<= 1;
+-			++uwshift;
++			uwshift = std::min(std::countl_zero(uw) - 9, 7);
++			uw <<= uwshift;
+ 		}
+ 
+-		while ((vw < 0x00400000) && vwshift < 7)
++		if (vw < 0x00400000)
+ 		{
+-			vw <<= 1;
+-			++vwshift;
++			vwshift = std::min(std::countl_zero(vw) - 9, 7);
++			vw <<= vwshift;
+ 		}
+ 
+ 		uint32_t normalized_uw = uw >> 7;
+@@ -1768,7 +2294,8 @@
+ //  lod_calc -
+ //-------------------------------------------------
+ 
+-uint32_t m2_te_device::lod_calc(uint32_t u0, uint32_t v0, uint32_t u1, uint32_t v1)
++template <typename R>
++inline uint32_t m2_te_device::raster::lod_calc(uint32_t u0, uint32_t v0, uint32_t u1, uint32_t v1)
+ {
+ 	return 0;
+ }
+@@ -1778,10 +2305,11 @@
+ //  get_tram_bitdepth
+ //-------------------------------------------------
+ 
+-uint32_t m2_te_device::get_tram_bitdepth()
++template <typename R>
++inline uint32_t m2_te_device::raster::get_tram_bitdepth()
+ {
+ 	// TODO: Could cache this
+-	const uint32_t tex_type = m_tm.tex_exptype;
++	const uint32_t tex_type = R::tex_exptype(*this);
+ 
+ 	uint32_t bitdepth = 0;
+ 
+@@ -1799,23 +2327,24 @@
+ //-------------------------------------------------
+ //  get_texture_color -
+ //-------------------------------------------------
+-void m2_te_device::get_texture_color(uint32_t u, uint32_t v, uint32_t lod,
++template <typename R>
++inline void m2_te_device::raster::get_texture_color(uint32_t u, uint32_t v, uint32_t lod,
+ 									uint32_t & r, uint32_t & g, uint32_t & b, uint32_t & a, uint32_t & s)
+ {
+ 	uint32_t texaddr;
+ 	uint32_t texbit;
+-	uint32_t texdepth = get_tram_bitdepth();
++	uint32_t texdepth = get_tram_bitdepth<R>();
+ 
+ 	// TODO: Multiple LODs
+-	uint32_t filter = (m_tm.tex_addr_cntl >> TXTADDRCNTL_R12FILTERSEL_SHIFT) & TXTADDRCNTL_FILTERSEL_MASK;
++	uint32_t filter = (R::tex_addr_cntl(*this) >> TXTADDRCNTL_R12FILTERSEL_SHIFT) & TXTADDRCNTL_FILTERSEL_MASK;
+ 
+ 	switch (filter)
+ 	{
+ 		case TXTADDRCNTL_FILTERSEL_POINT:
+ 		case TXTADDRCNTL_FILTERSEL_LINEAR: // TODO
+ 		{
+-			addr_calc(u, v, lod, texaddr, texbit, texdepth);
+-			get_texel(texaddr, texbit, texdepth, r, g, b, a, s);
++			addr_calc<R>(u, v, lod, texaddr, texbit, texdepth);
++			get_texel<R>(texaddr, texbit, texdepth, r, g, b, a, s);
+ 			break;
+ 		}
+ 
+@@ -1828,14 +2357,14 @@
+ 			uint32_t r2, g2, b2, a2, s2;
+ 			uint32_t r3, g3, b3, a3, s3;
+ 
+-			addr_calc(u, v, lod, texaddr, texbit, texdepth);
+-			get_texel(texaddr, texbit, texdepth, r0, g0, b0, a0, s0);
+-			addr_calc(u + 0x10, v, lod, texaddr, texbit, texdepth);
+-			get_texel(texaddr, texbit, texdepth, r1, g1, b1, a1, s1);
+-			addr_calc(u, v + 0x10, lod, texaddr, texbit, texdepth);
+-			get_texel(texaddr, texbit, texdepth, r2, g2, b2, a2, s2);
+-			addr_calc(u + 0x10, v + 0x10, lod, texaddr, texbit, texdepth);
+-			get_texel(texaddr, texbit, texdepth, r3, g3, b3, a3, s3);
++			addr_calc<R>(u, v, lod, texaddr, texbit, texdepth);
++			get_texel<R>(texaddr, texbit, texdepth, r0, g0, b0, a0, s0);
++			addr_calc<R>(u + 0x10, v, lod, texaddr, texbit, texdepth);
++			get_texel<R>(texaddr, texbit, texdepth, r1, g1, b1, a1, s1);
++			addr_calc<R>(u, v + 0x10, lod, texaddr, texbit, texdepth);
++			get_texel<R>(texaddr, texbit, texdepth, r2, g2, b2, a2, s2);
++			addr_calc<R>(u + 0x10, v + 0x10, lod, texaddr, texbit, texdepth);
++			get_texel<R>(texaddr, texbit, texdepth, r3, g3, b3, a3, s3);
+ 
+ 			// LERP
+ 			uint32_t ufrac = u & 0xf;
+@@ -1878,7 +2407,8 @@
+ //-------------------------------------------------
+ //  addr_calc -
+ //-------------------------------------------------
+-void m2_te_device::addr_calc(uint32_t u, uint32_t v, uint32_t lod,
++template <typename R>
++inline void m2_te_device::raster::addr_calc(uint32_t u, uint32_t v, uint32_t lod,
+ 							uint32_t & texaddr, uint32_t & texbit, uint32_t & tdepth)
+ {
+ 	uint32_t u_mask = (m_tm.uv_mask & TXTUVMASK_UMASK_MASK) >> TXTUVMASK_UMASK_SHIFT;
+@@ -1900,7 +2430,7 @@
+ 	v0 = std::min(v0, v_max);
+ 
+ 	// LOD
+-	uint32_t lodmax = m_tm.tex_addr_cntl & TXTADDRCNTL_LODMAX_MASK;
++	uint32_t lodmax = R::tex_addr_cntl(*this) & TXTADDRCNTL_LODMAX_MASK;
+ 	uint32_t lod_shift = (lodmax - lod) & 3;
+ 
+ 	// 20.0
+@@ -1926,10 +2456,11 @@
+ }
+ 
+ 
+-void m2_te_device::get_texel(uint32_t tex_addr, uint32_t tex_bit, uint32_t tdepth,
++template <typename R>
++inline void m2_te_device::raster::get_texel(uint32_t tex_addr, uint32_t tex_bit, uint32_t tdepth,
+ 							uint32_t & r, uint32_t & g, uint32_t & b, uint32_t & a, uint32_t & ssb)
+ {
+-	const uint32_t tex_type = m_tm.tex_exptype;
++	const uint32_t tex_type = R::tex_exptype(*this);
+ 
+ 	uint8_t rtex, gtex, btex, atex;
+ 	uint8_t ssbtex;
+@@ -1943,7 +2474,7 @@
+ 	uint32_t tram_data = m_tram[tex_addr];
+ 
+ #if TEST_TIMING
+-	g_statistics[STAT_TEXEL_READS]++;
++	m_statistics[STAT_TEXEL_READS]++;
+ #endif
+ 
+ 
+@@ -2029,7 +2560,7 @@
+ 		ssbtex = 0;
+ 
+ 	// Select the SSB
+-	switch ((m_tm.tex_pip_cntl & TXTPIPCNTL_SSBSEL_MASK) >> TXTPIPCNTL_SSBSEL_SHIFT)
++	switch ((R::tex_pip_cntl(*this) & TXTPIPCNTL_SSBSEL_MASK) >> TXTPIPCNTL_SSBSEL_SHIFT)
+ 	{
+ 		case TXTPIPCNTL_SEL_CONSTANT:
+ 		{
+@@ -2050,7 +2581,7 @@
+ 	}
+ 
+ 	// PIP color control
+-	switch ((m_tm.tex_pip_cntl & TXTPIPCNTL_COLORSEL_MASK) >> TXTPIPCNTL_COLORSEL_SHIFT)
++	switch ((R::tex_pip_cntl(*this) & TXTPIPCNTL_COLORSEL_MASK) >> TXTPIPCNTL_COLORSEL_SHIFT)
+ 	{
+ 		case TXTPIPCNTL_SEL_CONSTANT:
+ 		{
+@@ -2077,7 +2608,7 @@
+ 	}
+ 
+ 	// Alpha control
+-	switch ((m_tm.tex_pip_cntl & TXTPIPCNTL_ALPHASEL_MASK) >> TXTPIPCNTL_ALPHASEL_SHIFT)
++	switch ((R::tex_pip_cntl(*this) & TXTPIPCNTL_ALPHASEL_MASK) >> TXTPIPCNTL_ALPHASEL_SHIFT)
+ 	{
+ 		case TXTPIPCNTL_SEL_CONSTANT:
+ 		{
+@@ -2136,7 +2667,8 @@
+ //  texture_blend -
+ //-------------------------------------------------
+ 
+-void m2_te_device::texture_blend(
++template <typename R>
++inline void m2_te_device::raster::texture_blend(
+ 	uint32_t ri, uint32_t gi, uint32_t bi, uint32_t ai,
+ 	uint32_t rt, uint32_t gt, uint32_t bt, uint32_t at, uint32_t ssbt,
+ 	uint32_t &ro, uint32_t &go, uint32_t &bo, uint32_t &ao, uint32_t &ssbo)
+@@ -2148,22 +2680,22 @@
+ 		uint32_t br, bb, bg, ba;
+ 		uint32_t tr, tb, tg;
+ 
+-		select_lerp( (m_tm.tex_tab_cntl & TXTTABCNTL_C_ASEL_MASK) >> TXTTABCNTL_C_ASEL_SHIFT,
++		select_lerp<R>( (R::tex_tab_cntl(*this) & TXTTABCNTL_C_ASEL_MASK) >> TXTTABCNTL_C_ASEL_SHIFT,
+ 					ri, gi, bi, ai,
+ 					rt, gt, bt, at, ssbt,
+ 					ar, ag, ab );
+ 
+-		select_lerp( (m_tm.tex_tab_cntl & TXTTABCNTL_C_BSEL_MASK) >> TXTTABCNTL_C_BSEL_SHIFT,
++		select_lerp<R>( (R::tex_tab_cntl(*this) & TXTTABCNTL_C_BSEL_MASK) >> TXTTABCNTL_C_BSEL_SHIFT,
+ 					ri, gi, bi, ai,
+ 					rt, gt, bt, at, ssbt,
+ 					br, bg, bb );
+ 
+-		select_lerp( (m_tm.tex_tab_cntl & TXTTABCNTL_C_TSEL_MASK) >> TXTTABCNTL_C_TSEL_SHIFT,
++		select_lerp<R>( (R::tex_tab_cntl(*this) & TXTTABCNTL_C_TSEL_MASK) >> TXTTABCNTL_C_TSEL_SHIFT,
+ 					ri, gi, bi, ai,
+ 					rt, gt, bt, at, ssbt,
+ 					tr, tg, tb );
+ 
+-		if (((m_tm.tex_tab_cntl & TXTTABCNTL_BLENDOP_MASK) >> TXTTABCNTL_BLENDOP_SHIFT) == TXTTABCNTL_BLENDOP_LERP)
++		if (((R::tex_tab_cntl(*this) & TXTTABCNTL_BLENDOP_MASK) >> TXTTABCNTL_BLENDOP_SHIFT) == TXTTABCNTL_BLENDOP_LERP)
+ 		{
+ 			rbl = lerp(ar, br, tr);
+ 			gbl = lerp(ag, bg, tg);
+@@ -2173,11 +2705,11 @@
+ 		{
+ 			// TODO: CHECK ME
+ 			// Alpha is multiply only
+-			select_mul( (m_tm.tex_tab_cntl & TXTTABCNTL_A_ASEL_MASK) >> TXTTABCNTL_A_ASEL_SHIFT,
++			select_mul<R>( (R::tex_tab_cntl(*this) & TXTTABCNTL_A_ASEL_MASK) >> TXTTABCNTL_A_ASEL_SHIFT,
+ 						ai, at, ssbt,
+ 						aa);
+ 
+-			select_mul( (m_tm.tex_tab_cntl & TXTTABCNTL_A_BSEL_MASK) >> TXTTABCNTL_A_BSEL_SHIFT,
++			select_mul<R>( (R::tex_tab_cntl(*this) & TXTTABCNTL_A_BSEL_MASK) >> TXTTABCNTL_A_BSEL_SHIFT,
+ 						ai, at, ssbt,
+ 						ba);
+ 
+@@ -2189,7 +2721,7 @@
+ 	}
+ 
+ 	// Now select the output
+-	switch ((m_tm.tex_tab_cntl & TXTTABCNTL_C_OSEL_MASK) >> TXTTABCNTL_C_OSEL_SHIFT)
++	switch ((R::tex_tab_cntl(*this) & TXTTABCNTL_C_OSEL_MASK) >> TXTTABCNTL_C_OSEL_SHIFT)
+ 	{
+ 		case TXTTABCNTL_CO_SEL_CITER:
+ 		{
+@@ -2220,7 +2752,7 @@
+ 	}
+ 
+ 	// Select alpha output
+-	switch ((m_tm.tex_tab_cntl & TXTTABCNTL_A_OSEL_MASK) >> TXTTABCNTL_A_OSEL_SHIFT)
++	switch ((R::tex_tab_cntl(*this) & TXTTABCNTL_A_OSEL_MASK) >> TXTTABCNTL_A_OSEL_SHIFT)
+ 	{
+ 		case TXTTABCNTL_AO_SEL_AITER:
+ 		{
+@@ -2245,7 +2777,8 @@
+ 	}
+ }
+ 
+-void m2_te_device::select_lerp( uint32_t sel,
++template <typename R>
++inline void m2_te_device::raster::select_lerp( uint32_t sel,
+ 								uint32_t ri, uint32_t gi, uint32_t bi, uint32_t ai,
+ 								uint32_t rt, uint32_t gt, uint32_t bt, uint32_t at, uint32_t ssbt,
+ 								uint32_t & ar, uint32_t & ag, uint32_t & ab )
+@@ -2313,7 +2846,8 @@
+ }
+ 
+ 
+-void m2_te_device::select_mul(uint32_t sel, uint32_t ai, uint32_t at, uint32_t ssbt,
++template <typename R>
++inline void m2_te_device::raster::select_mul(uint32_t sel, uint32_t ai, uint32_t at, uint32_t ssbt,
+ 							   uint32_t & a )
+ {
+ 	switch (sel)
+@@ -2350,15 +2884,16 @@
+ //  write_dst_pixel - Write pixel to framebuffer
+ //-------------------------------------------------
+ 
+-void m2_te_device::write_dst_pixel()
++template <typename R>
++inline void m2_te_device::raster::write_dst_pixel()
+ {
+-	uint32_t mask = m_db.usergen_ctrl & DBUSERGENCTL_DESTOUT_MASK;
++	uint32_t mask = R::usergen_ctrl(*this) & DBUSERGENCTL_DESTOUT_MASK;
+ 
+-	if (m_db.dst_ctrl & DBDESTCNTL_32BPP)
++	if (R::dst_ctrl(*this) & DBDESTCNTL_32BPP)
+ 	{
+ 		uint32_t dstaddr = m_db.dst_baseaddr + (m_dbstate.y * m_db.dst_xstride + m_dbstate.x) * sizeof(uint32_t);
+ 
+-		uint32_t old = m_bda->read_bus32(dstaddr);
++		uint32_t old = read_bus32(dstaddr);
+ 		uint32_t out = 0;
+ 
+ 		uint8_t sdsb_a = (old >> 24) & 0xff;
+@@ -2371,13 +2906,13 @@
+ 		out |= (mask & 2 ? m_dbstate.dst.g : sg) << 8;
+ 		out |= mask & 1 ? m_dbstate.dst.b : sb;
+ 
+-		m_bda->write_bus32(dstaddr, out);
++		write_bus32(dstaddr, out);
+ 	}
+ 	else
+ 	{
+ 		uint32_t dstaddr = m_db.dst_baseaddr + (m_dbstate.y * m_db.dst_xstride + m_dbstate.x) * sizeof(uint16_t);
+ 
+-		uint16_t old = m_bda->read_bus16(dstaddr);
++		uint16_t old = read_bus16(dstaddr);
+ 		uint16_t out = 0;
+ 
+ 		uint8_t sdsb_a = (old >> 15) & 0x1;
+@@ -2390,11 +2925,11 @@
+ 		out |= (mask & 2 ? m_dbstate.dst.g >> 3 : sg) << 5;
+ 		out |= mask & 1 ? m_dbstate.dst.b >> 3 : sb;
+ 
+-		m_bda->write_bus16(dstaddr, out);
++		write_bus16(dstaddr, out);
+ 	}
+ 
+ #if TEST_TIMING
+-	g_statistics[STAT_PIXEL_STORES]++;
++	m_statistics[STAT_PIXEL_STORES]++;
+ #endif
+ }
+ 
+@@ -2403,7 +2938,8 @@
+ //  destination_blend -
+ //-------------------------------------------------
+ 
+-void m2_te_device::destination_blend(uint32_t x, uint32_t y, uint32_t w, const rgba & ti_color, uint8_t ssb)
++template <typename R>
++inline void m2_te_device::raster::destination_blend(uint32_t x, uint32_t y, uint32_t w, const rgba & ti_color, uint8_t ssb)
+ {
+ 	m_dbstate.x = x;
+ 	m_dbstate.y = y;
+@@ -2432,7 +2968,7 @@
+ 		fbclipdis = (x >= xclip) || (y >= yclip);
+ 
+ 		if (fbclipdis)
+-			m_db.status |= DBSTATUS_FBCLIP;
++			m_status |= DBSTATUS_FBCLIP;
+ 	}
+ 
+ 	// WINCLIP
+@@ -2444,18 +2980,18 @@
+ 
+ 		bool inside = (x >= xmin) && (x < xmax) && (y >= ymin) && (y < ymax);
+ 
+-		winclipdis = ((m_db.usergen_ctrl & DBUSERGENCTL_WCLIPINEN) && inside) ||
+-					((m_db.usergen_ctrl & DBUSERGENCTL_WCLIPOUTEN) && !inside);
++		winclipdis = ((R::usergen_ctrl(*this) & DBUSERGENCTL_WCLIPINEN) && inside) ||
++					((R::usergen_ctrl(*this) & DBUSERGENCTL_WCLIPOUTEN) && !inside);
+ 
+ 		if (winclipdis)
+-			m_db.status |= DBSTATUS_WINCLIP;
++			m_status |= DBSTATUS_WINCLIP;
+ 	}
+ 
+-	select_src_pixel();
++	select_src_pixel<R>();
+ 
+-	select_tex_pixel();
++	select_tex_pixel<R>();
+ 
+-	select_alpha_dsb();
++	select_alpha_dsb<R>();
+ 
+ 
+ 	{
+@@ -2465,14 +3001,14 @@
+ 		uint32_t srccnst0 = m_db.src_coef_const0;
+ 		uint32_t srccnst1 = m_db.src_coef_const1;
+ 
+-		if ((m_db.usergen_ctrl & DBUSERGENCTL_BLENDEN) && !(m_gc.te_master_mode & TEMASTER_MODE_DBLEND))
++		if ((R::usergen_ctrl(*this) & DBUSERGENCTL_BLENDEN) && !(R::te_master_mode(*this) & TEMASTER_MODE_DBLEND))
+ 		{
+ 			// Blue
+ 			dm10 = txtcnst0 & 0xff; txtcnst0 >>= 8;
+ 			dm11 = txtcnst1 & 0xff; txtcnst1 >>= 8;
+ 			dm20 = srccnst0 & 0xff; srccnst0 >>= 8;
+ 			dm21 = srccnst1 & 0xff; srccnst1 >>= 8;
+-			m_dbstate.blend.b = color_blend(m_dbstate.texpath.b, m_dbstate.ti.b, m_dbstate.srcpath.b, m_dbstate.src.b, dm10, dm11, dm20, dm21);
++			m_dbstate.blend.b = color_blend<R>(m_dbstate.texpath.b, m_dbstate.ti.b, m_dbstate.srcpath.b, m_dbstate.src.b, dm10, dm11, dm20, dm21);
+ 
+ 			// TODO: ALURGEL for each
+ 
+@@ -2481,14 +3017,14 @@
+ 			dm11 = txtcnst1 & 0xff; txtcnst1 >>= 8;
+ 			dm20 = srccnst0 & 0xff; srccnst0 >>= 8;
+ 			dm21 = srccnst1 & 0xff; srccnst1 >>= 8;
+-			m_dbstate.blend.g = color_blend(m_dbstate.texpath.g, m_dbstate.ti.g, m_dbstate.srcpath.g, m_dbstate.src.g, dm10, dm11, dm20, dm21);
++			m_dbstate.blend.g = color_blend<R>(m_dbstate.texpath.g, m_dbstate.ti.g, m_dbstate.srcpath.g, m_dbstate.src.g, dm10, dm11, dm20, dm21);
+ 
+ 			// Red
+ 			dm10 = txtcnst0 & 0xff;
+ 			dm11 = txtcnst1 & 0xff;
+ 			dm20 = srccnst0 & 0xff;
+ 			dm21 = srccnst1 & 0xff;
+-			m_dbstate.blend.r = color_blend(m_dbstate.texpath.r, m_dbstate.ti.r, m_dbstate.srcpath.r, m_dbstate.src.r, dm10, dm11, dm20, dm21);
++			m_dbstate.blend.r = color_blend<R>(m_dbstate.texpath.r, m_dbstate.ti.r, m_dbstate.srcpath.r, m_dbstate.src.r, dm10, dm11, dm20, dm21);
+ 		}
+ 		else
+ 		{
+@@ -2498,7 +3034,7 @@
+ 		}
+ 
+ 		// Dithering
+-		if (m_db.usergen_ctrl & DBUSERGENCTL_DITHEREN)
++		if (R::usergen_ctrl(*this) & DBUSERGENCTL_DITHEREN)
+ 		{
+ 			uint32_t dith_x = x & 3;
+ 			uint32_t dith_y = y & 3;
+@@ -2507,9 +3043,9 @@
+ 			uint32_t idx = 7 ^ (((dith_y & 1) << 2) | dith_x);
+ 			uint8_t val = (dith_mtx >> (idx * 4)) & 0xf;
+ 
+-			m_dbstate.dst.r = dither(m_dbstate.blend.r, val);
+-			m_dbstate.dst.g = dither(m_dbstate.blend.g, val);
+-			m_dbstate.dst.b = dither(m_dbstate.blend.b, val);
++			m_dbstate.dst.r = dither<R>(m_dbstate.blend.r, val);
++			m_dbstate.dst.g = dither<R>(m_dbstate.blend.g, val);
++			m_dbstate.dst.b = dither<R>(m_dbstate.blend.b, val);
+ 		}
+ 		else
+ 		{
+@@ -2520,8 +3056,8 @@
+ 	}
+ 
+ 
+-	if (!(m_gc.te_master_mode & TEMASTER_MODE_DZBUF) &&
+-		(m_db.usergen_ctrl & DBUSERGENCTL_ZBUFEN))
++	if (!(R::te_master_mode(*this) & TEMASTER_MODE_DZBUF) &&
++		(R::usergen_ctrl(*this) & DBUSERGENCTL_ZBUFEN))
+ 	{
+ 		int32_t x_offs = util::sext((m_db.z_offset & DBZOFFS_XOFFS_MASK) >> DBZOFFS_XOFFS_SHIFT, 12);
+ 		int32_t y_offs = util::sext((m_db.z_offset & DBZOFFS_YOFFS_MASK) >> DBZOFFS_YOFFS_SHIFT, 12);
+@@ -2542,25 +3078,25 @@
+ 		zclip = false;
+ 	}
+ 
+-	zclipdis = zclip && (m_db.discard_ctrl & DBDISCARDCTL_ZCLIPDISEN);
++	zclipdis = zclip && (R::discard_ctrl(*this) & DBDISCARDCTL_ZCLIPDISEN);
+ 
+ 	if (zclipdis)
+-		m_db.status |= DBSTATUS_ZCLIP;
++		m_status |= DBSTATUS_ZCLIP;
+ 
+ 	// Z-path
+-	if (!(m_gc.te_master_mode & TEMASTER_MODE_DZBUF) &&
+-		(m_db.usergen_ctrl & DBUSERGENCTL_ZBUFEN) &&
++	if (!(R::te_master_mode(*this) & TEMASTER_MODE_DZBUF) &&
++		(R::usergen_ctrl(*this) & DBUSERGENCTL_ZBUFEN) &&
+ 		!zclip)
+ 	{
+ #if TEST_TIMING
+-		g_statistics[STAT_ZBUFFER_LOADS]++;
++		m_statistics[STAT_ZBUFFER_LOADS]++;
+ #endif
+ 
+ #if 1 // TODO: Why are we using this?
+-		int32_t zdiff = w - m_bda->read_bus16(zaddr);
++		int32_t zdiff = w - read_bus16(zaddr);
+ #else
+ 		// Shift W back to 0.23
+-		uint16_t oldw = m_bda->read_bus16(zaddr);
++		uint16_t oldw = read_bus16(zaddr);
+ 		uint32_t exp = (oldw & 0xc000) >> 14;
+ 		uint32_t man = (oldw & 0x3fff) << 17;
+ 
+@@ -2577,24 +3113,24 @@
+ 		// W vs Z?
+ 		if (zdiff > 0)
+ 		{
+-			zpixout = m_db.z_ctrl & 1;//DBZCNTL_ZPIXOUT_GT;
+-			zbufout = m_db.z_ctrl & 2;//DBZCNTL_ZBUFOUT_GT;
++			zpixout = R::z_ctrl(*this) & 1;//DBZCNTL_ZPIXOUT_GT;
++			zbufout = R::z_ctrl(*this) & 2;//DBZCNTL_ZBUFOUT_GT;
+ 			zgel |= 4;
+-			m_db.status |= DBSTATUS_ZFUNC_GT;
++			m_status |= DBSTATUS_ZFUNC_GT;
+ 		}
+ 		else if (zdiff == 0)
+ 		{
+-			zpixout = m_db.z_ctrl & DBZCNTL_ZPIXOUT_EQ;
+-			zbufout = m_db.z_ctrl & DBZCNTL_ZBUFOUT_EQ;
++			zpixout = R::z_ctrl(*this) & DBZCNTL_ZPIXOUT_EQ;
++			zbufout = R::z_ctrl(*this) & DBZCNTL_ZBUFOUT_EQ;
+ 			zgel |= 2;
+-			m_db.status |= DBSTATUS_ZFUNC_EQ;
++			m_status |= DBSTATUS_ZFUNC_EQ;
+ 		}
+ 		else
+ 		{
+-			zpixout = m_db.z_ctrl & 0x10;//DBZCNTL_ZPIXOUT_LT;
+-			zbufout = m_db.z_ctrl & 0x20;//DBZCNTL_ZBUFOUT_LT;
++			zpixout = R::z_ctrl(*this) & 0x10;//DBZCNTL_ZPIXOUT_LT;
++			zbufout = R::z_ctrl(*this) & 0x20;//DBZCNTL_ZBUFOUT_LT;
+ 			zgel |= 1;
+-			m_db.status |= DBSTATUS_ZFUNC_LT;
++			m_status |= DBSTATUS_ZFUNC_LT;
+ 		}
+ 	}
+ 	else
+@@ -2605,11 +3141,11 @@
+ 
+ 	// Discard logic
+ 	{
+-		bool ssbdis = (m_db.discard_ctrl & DBDISCARDCTL_SSBDISEN) && (m_dbstate.ssb == 0);
++		bool ssbdis = (R::discard_ctrl(*this) & DBDISCARDCTL_SSBDISEN) && (m_dbstate.ssb == 0);
+ 
+-		bool adis = (m_db.discard_ctrl & DBDISCARDCTL_ADISEN) && (m_dbstate.dst.a == 0);
++		bool adis = (R::discard_ctrl(*this) & DBDISCARDCTL_ADISEN) && (m_dbstate.dst.a == 0);
+ 
+-		bool rgbdis = (m_db.discard_ctrl & DBDISCARDCTL_RGBDISEN) &&
++		bool rgbdis = (R::discard_ctrl(*this) & DBDISCARDCTL_RGBDISEN) &&
+ 					(m_dbstate.dst.r == 0) && (m_dbstate.dst.g == 0) && (m_dbstate.dst.b == 0);
+ 
+ 		dis = fbclipdis || winclipdis || zclipdis || ssbdis || adis || rgbdis;
+@@ -2619,18 +3155,18 @@
+ 	if (!dis)
+ 	{
+ 		// Z-buffer
+-		if (zbufout && (m_db.usergen_ctrl & DBUSERGENCTL_ZOUTEN))
++		if (zbufout && (R::usergen_ctrl(*this) & DBUSERGENCTL_ZOUTEN))
+ 		{
+ #if TEST_TIMING
+-			g_statistics[STAT_ZBUFFER_STORES]++;
++			m_statistics[STAT_ZBUFFER_STORES]++;
+ #endif
+-			m_bda->write_bus16(zaddr, w & 0xffff);
++			write_bus16(zaddr, w & 0xffff);
+ 		}
+ 
+ 		// Color
+-		if (zpixout && (m_db.supergen_ctrl & DBSUPERGENCTL_DESTOUTEN))
++		if (zpixout && (R::supergen_ctrl(*this) & DBSUPERGENCTL_DESTOUTEN))
+ 		{
+-			write_dst_pixel();
++			write_dst_pixel<R>();
+ 		}
+ 	}
+ 
+@@ -2651,17 +3187,18 @@
+ }
+ 
+ // Select between texture unit and source pixel
+-void m2_te_device::select_tex_pixel()
++template <typename R>
++inline void m2_te_device::raster::select_tex_pixel()
+ {
+ 	uint32_t cntl;
+ 
+ 	// TODO: REGBITS
+ 	if (m_dbstate.ti.a == 0)
+-		cntl = (m_db.src_alpha_ctrl >> 4) & 3;
++		cntl = (R::src_alpha_ctrl(*this) >> 4) & 3;
+ 	else if (m_dbstate.ti.a == 255)
+-		cntl = m_db.src_alpha_ctrl & 3;
++		cntl = R::src_alpha_ctrl(*this) & 3;
+ 	else
+-		cntl = (m_db.src_alpha_ctrl >> 2) & 3;
++		cntl = (R::src_alpha_ctrl(*this) >> 2) & 3;
+ 
+ 	switch (cntl)
+ 	{
+@@ -2670,7 +3207,7 @@
+ 		case 2: m_dbstate.texpath.a = 0;                break;
+ 	}
+ 
+-	switch ((m_db.txt_mult_cntl & DBTXTMULTCNTL_INSEL_MASK) >> DBTXTMULTCNTL_INSEL_SHIFT)
++	switch ((R::txt_mult_cntl(*this) & DBTXTMULTCNTL_INSEL_MASK) >> DBTXTMULTCNTL_INSEL_SHIFT)
+ 	{
+ 		case DBTXTMULTCNTL_INSEL_CTI:
+ 		{
+@@ -2703,7 +3240,7 @@
+ 		}
+ 	}
+ 
+-	if (m_db.txt_mult_cntl & DBTXTMULTCNTL_TXTRJUST)
++	if (R::txt_mult_cntl(*this) & DBTXTMULTCNTL_TXTRJUST)
+ 	{
+ 		m_dbstate.texpath.r >>= 3;
+ 		m_dbstate.texpath.g >>= 3;
+@@ -2711,11 +3248,12 @@
+ 	}
+ }
+ 
+-void m2_te_device::select_src_pixel()
++template <typename R>
++inline void m2_te_device::raster::select_src_pixel()
+ {
+-	if ((m_db.usergen_ctrl & DBUSERGENCTL_SRCINEN)
+-		&& (m_db.usergen_ctrl & DBUSERGENCTL_BLENDEN)
+-		&& !(m_gc.te_master_mode & TEMASTER_MODE_DBLEND))
++	if ((R::usergen_ctrl(*this) & DBUSERGENCTL_SRCINEN)
++		&& (R::usergen_ctrl(*this) & DBUSERGENCTL_BLENDEN)
++		&& !(R::te_master_mode(*this) & TEMASTER_MODE_DBLEND))
+ 	{
+ 		int32_t x_offs = util::sext((m_db.src_offset & DBSRCOFFS_XOFFS_MASK) >> DBSRCOFFS_XOFFS_SHIFT, 12);
+ 		int32_t y_offs = util::sext((m_db.src_offset & DBSRCOFFS_YOFFS_MASK) >> DBSRCOFFS_YOFFS_SHIFT, 12);
+@@ -2725,17 +3263,17 @@
+ 
+ 		uint32_t addr = y_offs * m_db.src_xstride + x_offs;
+ 
+-		if (m_db.src_ctrl & DBSRCCNTL_32BPP)
++		if (R::src_ctrl(*this) & DBSRCCNTL_32BPP)
+ 		{
+ 			uint32_t srcaddr = m_db.src_baseaddr + addr * sizeof(uint32_t);
+-			uint32_t srcval = m_bda->read_bus32(srcaddr);
++			uint32_t srcval = read_bus32(srcaddr);
+ 
+ 			m_dbstate.src.a = ((srcval >> 24) & 0x7f) << 1;
+ 			m_dbstate.src.r = (srcval >> 16) & 0xff;
+ 			m_dbstate.src.g = (srcval >>  8) & 0xff;
+ 			m_dbstate.src.b = (srcval >>  0) & 0xff;
+ 
+-			if (m_db.src_ctrl & DBSRCCNTL_MSBREP)
++			if (R::src_ctrl(*this) & DBSRCCNTL_MSBREP)
+ 				m_dbstate.src.a |= (m_dbstate.src.a >> 6) & 1;
+ 
+ 			m_dbstate.dsb = (srcval >> 31) & 1;
+@@ -2743,7 +3281,7 @@
+ 		else
+ 		{
+ 			uint32_t srcaddr = m_db.src_baseaddr + addr * sizeof(uint16_t);
+-			uint32_t srcval = m_bda->read_bus16(srcaddr);
++			uint32_t srcval = read_bus16(srcaddr);
+ 
+ 			m_dbstate.src.r = (srcval >> 10) & 0x1f;
+ 			m_dbstate.src.g = (srcval >> 5) & 0x1f;
+@@ -2755,7 +3293,7 @@
+ 			m_dbstate.src.g <<= 3;
+ 			m_dbstate.src.b <<= 3;
+ 
+-			if (m_db.src_ctrl & DBSRCCNTL_MSBREP)
++			if (R::src_ctrl(*this) & DBSRCCNTL_MSBREP)
+ 			{
+ 				m_dbstate.src.r |= (m_dbstate.src.r >> 5);
+ 				m_dbstate.src.g |= (m_dbstate.src.g >> 5);
+@@ -2763,7 +3301,7 @@
+ 			}
+ 		}
+ #if TEST_TIMING
+-		g_statistics[STAT_PIXEL_LOADS]++;
++		m_statistics[STAT_PIXEL_LOADS]++;
+ #endif
+ 	}
+ 	else
+@@ -2777,7 +3315,7 @@
+ 	}
+ 
+ 	// Now
+-	switch ((m_db.src_mult_cntl & DBSRCMULTCNTL_INSEL_MASK) >> DBSRCMULTCNTL_INSEL_SHIFT)
++	switch ((R::src_mult_cntl(*this) & DBSRCMULTCNTL_INSEL_MASK) >> DBSRCMULTCNTL_INSEL_SHIFT)
+ 	{
+ 		case DBSRCMULTCNTL_INSEL_SRC:
+ 		{
+@@ -2810,7 +3348,7 @@
+ 		}
+ 	}
+ 
+-	if (m_db.src_mult_cntl & DBSRCMULTCNTL_SRCRJUST)
++	if (R::src_mult_cntl(*this) & DBSRCMULTCNTL_SRCRJUST)
+ 	{
+ 		m_dbstate.srcpath.r >>= 3;
+ 		m_dbstate.srcpath.g >>= 3;
+@@ -2820,7 +3358,8 @@
+ 	m_dbstate.srcpath.a = m_dbstate.src.a;
+ }
+ 
+-uint8_t m2_te_device::dither(uint8_t in, uint8_t dithval)
++template <typename R>
++inline uint8_t m2_te_device::raster::dither(uint8_t in, uint8_t dithval)
+ {
+ 	int32_t res;
+ 	int32_t sgn_val;
+@@ -2840,12 +3379,13 @@
+ 	return (uint8_t)res;
+ }
+ 
+-uint8_t m2_te_device::get_src_coef(uint8_t cti, uint8_t dm2const0, uint8_t dm2const1)
++template <typename R>
++inline uint8_t m2_te_device::raster::get_src_coef(uint8_t cti, uint8_t dm2const0, uint8_t dm2const1)
+ {
+ 	uint32_t sel=0;
+ 	uint8_t cnst, coef=0;
+ 
+-	switch ((m_db.src_mult_cntl & DBSRCMULTCNTL_SRCCONSTCNTL_MASK) >> DBSRCMULTCNTL_SRCCONSTCNTL_SHIFT)
++	switch ((R::src_mult_cntl(*this) & DBSRCMULTCNTL_SRCCONSTCNTL_MASK) >> DBSRCMULTCNTL_SRCCONSTCNTL_SHIFT)
+ 	{
+ 		case DBSRCMULTCNTL_SRCCONSTCNTL_TEXSSB: sel = m_dbstate.ssb;    break;
+ 		case DBSRCMULTCNTL_SRCCONSTCNTL_SRCDSB: sel = m_dbstate.dsb;    break;
+@@ -2853,7 +3393,7 @@
+ 
+ 	cnst = sel ? dm2const1 : dm2const0;
+ 
+-	switch ((m_db.src_mult_cntl & DBSRCMULTCNTL_COEFSEL_MASK) >> DBSRCMULTCNTL_COEFSEL_SHIFT)
++	switch ((R::src_mult_cntl(*this) & DBSRCMULTCNTL_COEFSEL_MASK) >> DBSRCMULTCNTL_COEFSEL_SHIFT)
+ 	{
+ 		case DBSRCMULTCNTL_COEFSEL_ATI:         coef = m_dbstate.texpath.a;     break;
+ 		case DBSRCMULTCNTL_COEFSEL_ASRC:        coef = m_dbstate.srcpath.a;     break;
+@@ -2861,19 +3401,20 @@
+ 		case DBSRCMULTCNTL_COEFSEL_CTI:         coef = cti;                     break;
+ 	}
+ 
+-	if (m_db.src_mult_cntl & DBSRCMULTCNTL_SRCCOEFCMP)
++	if (R::src_mult_cntl(*this) & DBSRCMULTCNTL_SRCCOEFCMP)
+ 		return ~coef;
+ 	else
+ 		return coef;
+ }
+ 
+-uint8_t m2_te_device::get_tex_coef(uint8_t cs, uint8_t dm1const0, uint8_t dm1const1)
++template <typename R>
++inline uint8_t m2_te_device::raster::get_tex_coef(uint8_t cs, uint8_t dm1const0, uint8_t dm1const1)
+ {
+ 	uint32_t sel=0;
+ 	uint8_t cnst, coef=0;
+ 
+ 	// TODO: Make like src coefficient
+-	uint32_t cntl = ((m_db.txt_mult_cntl & DBTXTMULTCNTL_TXTCONSTCNTL_MASK) >> DBTXTMULTCNTL_TXTCONSTCNTL_SHIFT);
++	uint32_t cntl = ((R::txt_mult_cntl(*this) & DBTXTMULTCNTL_TXTCONSTCNTL_MASK) >> DBTXTMULTCNTL_TXTCONSTCNTL_SHIFT);
+ 
+ 	if (cntl == DBTXTMULTCNTL_TXTCONSTCNTL_TEXSSB)
+ 		sel = m_dbstate.ssb;
+@@ -2882,7 +3423,7 @@
+ 
+ 	cnst = sel ? dm1const1 : dm1const0;
+ 
+-	switch ((m_db.txt_mult_cntl & DBTXTMULTCNTL_COEFSEL_MASK) >> DBTXTMULTCNTL_COEFSEL_SHIFT)
++	switch ((R::txt_mult_cntl(*this) & DBTXTMULTCNTL_COEFSEL_MASK) >> DBTXTMULTCNTL_COEFSEL_SHIFT)
+ 	{
+ 		case DBTXTMULTCNTL_COEFSEL_ATI:         coef = m_dbstate.texpath.a;     break;
+ 		case DBTXTMULTCNTL_COEFSEL_ASRC:        coef = m_dbstate.srcpath.a;     break;
+@@ -2890,20 +3431,21 @@
+ 		case DBTXTMULTCNTL_COEFSEL_CSRC:        coef = cs;                      break;
+ 	}
+ 
+-	if (m_db.txt_mult_cntl & DBTXTMULTCNTL_TXTCOEFCMP)
++	if (R::txt_mult_cntl(*this) & DBTXTMULTCNTL_TXTCOEFCMP)
+ 		return ~coef;
+ 	else
+ 		return coef;
+ }
+ 
+-void m2_te_device::select_alpha_dsb()
++template <typename R>
++inline void m2_te_device::raster::select_alpha_dsb()
+ {
+-	if ((m_db.usergen_ctrl & DBUSERGENCTL_BLENDEN) && !(m_gc.te_master_mode & TEMASTER_MODE_DBLEND))
++	if ((R::usergen_ctrl(*this) & DBUSERGENCTL_BLENDEN) && !(R::te_master_mode(*this) & TEMASTER_MODE_DBLEND))
+ 	{
+ 		uint32_t sel = 0;
+ 		uint8_t aconst;
+ 
+-		switch ((m_db.dst_alpha_ctrl & DBDSTACNTL_ADESTCONSTCNTL_MASK) >> DBDSTACNTL_ADESTCONSTCNTL_SHIFT)
++		switch ((R::dst_alpha_ctrl(*this) & DBDSTACNTL_ADESTCONSTCNTL_MASK) >> DBDSTACNTL_ADESTCONSTCNTL_SHIFT)
+ 		{
+ 			case 0: sel = m_dbstate.ssb;    break;
+ 			case 1: sel = m_dbstate.dsb;    break;
+@@ -2914,7 +3456,7 @@
+ 		else
+ 			aconst = (m_db.dst_alpha_const & DBDSTALPHACONST_CONST0_MASK) >> DBDSTALPHACONST_CONST0_SHIFT;
+ 
+-		switch ((m_db.dst_alpha_ctrl & DBDSTACNTL_ADESTSEL_MASK) >> DBDSTACNTL_ADESTSEL_SHIFT)
++		switch ((R::dst_alpha_ctrl(*this) & DBDSTACNTL_ADESTSEL_MASK) >> DBDSTACNTL_ADESTSEL_SHIFT)
+ 		{
+ 			case 0: m_dbstate.dst.a = m_dbstate.texpath.a;  break;
+ 			case 1: m_dbstate.dst.a = aconst;               break;
+@@ -2922,10 +3464,10 @@
+ 			case 3: m_dbstate.dst.a = m_dbstate.blend.r;    break;
+ 		}
+ 
+-		switch ((m_db.ssbdsb_ctrl & DBSSBDSBCNTL_DSBSEL_MASK) >> DBSSBDSBCNTL_DSBSEL_SHIFT)
++		switch ((R::ssbdsb_ctrl(*this) & DBSSBDSBCNTL_DSBSEL_MASK) >> DBSSBDSBCNTL_DSBSEL_SHIFT)
+ 		{
+ 			case 0: m_dbstate.dsb = m_dbstate.ssb;      break;
+-			case 1: m_dbstate.dsb = (m_db.ssbdsb_ctrl & DBSSBDSBCNTL_DSBCONST_MASK) >> DBSSBDSBCNTL_DSBCONST_SHIFT; break;
++			case 1: m_dbstate.dsb = (R::ssbdsb_ctrl(*this) & DBSSBDSBCNTL_DSBCONST_MASK) >> DBSSBDSBCNTL_DSBCONST_SHIFT; break;
+ 			case 2: m_dbstate.dsb = m_dbstate.dsb;      break;
+ 		}
+ 	}
+@@ -2937,31 +3479,33 @@
+ }
+ 
+ 
+-uint8_t m2_te_device::color_blend(uint8_t ct, uint8_t cti, uint8_t cs, uint8_t csrc,
++template <typename R>
++inline uint8_t m2_te_device::raster::color_blend(uint8_t ct, uint8_t cti, uint8_t cs, uint8_t csrc,
+ 								uint8_t dm10, uint8_t dm11,
+ 								uint8_t dm20, uint8_t dm21)
+ {
+ 	uint8_t tcoef, scoef;
+ 	uint16_t tm, sm;
+ 
+-	tcoef = get_tex_coef(csrc, dm10, dm11);
+-	scoef = get_src_coef(cti, dm20, dm21);
++	tcoef = get_tex_coef<R>(csrc, dm10, dm11);
++	scoef = get_src_coef<R>(cti, dm20, dm21);
+ 
+ 	tm = (tcoef == 255) ? ct : ((ct == 255) ? tcoef : ((tcoef * ct) >> 8));
+ 	sm = (scoef == 255) ? cs : ((cs == 255) ? scoef : ((scoef * cs) >> 8));
+ 
+-	return alu_calc(tm, sm);
++	return alu_calc<R>(tm, sm);
+ }
+ 
+ #if 1
+ 
+-uint8_t m2_te_device::alu_calc(uint16_t a, uint16_t b)
++template <typename R>
++inline uint8_t m2_te_device::raster::alu_calc(uint16_t a, uint16_t b)
+ {
+ 	int32_t result = 0;
+ 	uint32_t blendout;
+ 	uint32_t carry = 0;
+ 	uint32_t borrow = 0;
+-	uint32_t cntl = (m_db.alu_ctrl & DBALUCNTL_ALUOP_MASK) >> DBALUCNTL_ALUOP_SHIFT;
++	uint32_t cntl = (R::alu_ctrl(*this) & DBALUCNTL_ALUOP_MASK) >> DBALUCNTL_ALUOP_SHIFT;
+ 
+ 	// p271
+ 
+@@ -3004,7 +3548,7 @@
+ 
+ 	result &= 0x1ff;
+ 
+-	switch ((m_db.alu_ctrl & DBALUCNTL_FINALDIVIDE_MASK) >> DBALUCNTL_FINALDIVIDE_SHIFT)
++	switch ((R::alu_ctrl(*this) & DBALUCNTL_FINALDIVIDE_MASK) >> DBALUCNTL_FINALDIVIDE_SHIFT)
+ 	{
+ 		case 1:  blendout = result << 1;    break;
+ 		case 2:  blendout = result << 2;    break;
+@@ -3058,7 +3602,8 @@
+ //  walk_span -
+ //-------------------------------------------------
+ 
+-void m2_te_device::walk_span(uint32_t wrange, bool omit_right,
++template <typename R>
++inline void m2_te_device::raster::walk_span(uint32_t wrange, bool omit_right,
+ 							 uint32_t y, uint32_t xs, uint32_t xe,
+ 							 int32_t r, int32_t g, int32_t b, int32_t a,
+ 							 uint32_t uw, uint32_t vw,
+@@ -3107,23 +3652,11 @@
+ 		}
+ 	}
+ 
+-	if (g_debug)
+-	{
+-		g_debug = true;
+-	}
+-
+ 	while (xs != xe)
+ 	{
+ 		uint32_t sx = xs;
+ 		uint32_t sy = y;
+ 
+-#if 1 // DEBUG
+-		if (sx == 320/2 && sy == 200)
+-		{
+-			;
+-		}
+-#endif
+-
+ 		// Fetch RGB and A
+ 		uint32_t rt, gt, bt, at, ssbt;
+ 
+@@ -3136,17 +3669,17 @@
+ 			w16 = (normalized_w >> 7) & 0xffff;
+ 		}
+ 
+-		if (!(m_gc.te_master_mode & TEMASTER_MODE_DTEXT) && (m_tm.tex_addr_cntl & TXTADDRCNTL_LOOKUP_EN))
++		if (!(R::te_master_mode(*this) & TEMASTER_MODE_DTEXT) && (R::tex_addr_cntl(*this) & TXTADDRCNTL_LOOKUP_EN))
+ 		{
+ 			uint32_t u, v;
+ 
+ 			// UV and W
+-			texcoord_gen(wrange, uw, vw, w, u, v, w16);
++			texcoord_gen<R>(wrange, uw, vw, w, u, v, w16);
+ 
+ 			// TODO: FIXME
+-			uint32_t lod = lod_calc(u, v, u, v);
++			uint32_t lod = lod_calc<R>(u, v, u, v);
+ 
+-			get_texture_color(u, v, lod, rt, gt, bt, at, ssbt);
++			get_texture_color<R>(u, v, lod, rt, gt, bt, at, ssbt);
+ 		}
+ 		else
+ 		{
+@@ -3155,7 +3688,7 @@
+ 
+ 		uint32_t ri, gi, bi, ai;
+ 
+-		if (!(m_gc.te_master_mode & TEMASTER_MODE_DSHADE))
++		if (!(R::te_master_mode(*this) & TEMASTER_MODE_DSHADE))
+ 		{
+ 			// Remove the fractional parts of iterated ARGB
+ 			ri = r >> 11;
+@@ -3177,7 +3710,7 @@
+ 		uint32_t ssbo = ssbt;
+ 
+ 		// Blend iterated RGB with texel
+-		texture_blend(ri, gi, bi, ai,
++		texture_blend<R>(ri, gi, bi, ai,
+ 					  rt, gt, bt, at, ssbt,
+ 					  ro, go, bo, ao, ssbo);
+ 
+@@ -3193,7 +3726,7 @@
+ 		texout.b = bo;
+ 		texout.a = ao;
+ 
+-		destination_blend(sx, sy, w16, texout, ssbo);
++		destination_blend<R>(sx, sy, w16, texout, ssbo);
+ 
+ 		// Update interpolated paramters
+ 		if (scan_lr)
+@@ -3233,13 +3766,176 @@
+ 		w = std::clamp<int32_t>(w, 0, 0x007fffff);
+ 
+ #if TEST_TIMING
+-		g_statistics[STAT_PIXELS_PROCESSED]++;
++		m_statistics[STAT_PIXELS_PROCESSED]++;
+ #endif
+ 	}
+ }
+ 
+ 
+ 
++//-------------------------------------------------
++//  draw_triangle -
++//-------------------------------------------------
++
++template <typename R>
++void m2_te_device::raster::draw_triangle(uint32_t wrange)
++{
++	// Nothing else can reach this copy, so the compiler can keep it in registers while pixels are written
++	raster local(*this);
++
++	local.walk_edges<R>(wrange);
++
++	m_status = local.m_status;
++#if TEST_TIMING
++	std::copy(std::begin(local.m_statistics), std::end(local.m_statistics), std::begin(m_statistics));
++#endif
++}
++
++
++//-------------------------------------------------
++//  current_mode -
++//-------------------------------------------------
++
++te_mode m2_te_device::raster::current_mode() const
++{
++	return te_mode{ {
++			m_gc.te_master_mode & TE_MODE_MASTER_MASK,
++			m_es.es_cntl,
++			m_tm.tex_addr_cntl,
++			m_tm.tex_exptype,
++			m_tm.tex_pip_cntl & TE_MODE_PIP_MASK,
++			m_tm.tex_tab_cntl,
++			m_db.supergen_ctrl,
++			m_db.usergen_ctrl,
++			m_db.discard_ctrl,
++			m_db.dst_ctrl,
++			m_db.src_ctrl,
++			m_db.z_ctrl,
++			m_db.txt_mult_cntl,
++			m_db.src_mult_cntl,
++			m_db.alu_ctrl,
++			m_db.src_alpha_ctrl,
++			m_db.dst_alpha_ctrl,
++			m_db.ssbdsb_ctrl } };
++}
++
++
++//-------------------------------------------------
++//  find_routine - the routine for the current mode
++//-------------------------------------------------
++
++m2_te_device::raster::routine m2_te_device::raster::find_routine() const
++{
++	static const std::pair<te_mode, routine> s_routines[] =
++	{
++#define TE_MODE(...) { fixed_mode<__VA_ARGS__>::mode, &raster::draw_triangle<fixed_mode<__VA_ARGS__> > }
++		// Total Vice
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x20419,0x7,0x6ef,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x0,0x7,0x8f,0x0,0x1,0x3,0x2a,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x0,0x401,0x9200,0x0,0x7,0x68f,0x0,0x1,0x3,0x2a,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x9a0,0x408,0x9200,0x0,0x7,0x68f,0x0,0x1,0x3,0x2a,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2920,0x408,0x9200,0x8200,0x7,0x8f,0x0,0x1,0x3,0x2a,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x8200,0x7,0x68f,0x0,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x408,0x9200,0x0,0x7,0x8f,0x0,0x1,0x3,0x2a,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x0,0x408,0x9200,0x0,0x7,0x68f,0x0,0x1,0x3,0x2a,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x0,0x401,0x9200,0x0,0x7,0x68f,0x0,0x1,0x0,0x2a,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x0,0x7,0x8f,0x0,0x1,0x0,0x2a,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x404,0x9200,0x8200,0x7,0x68f,0x0,0x1,0x0,0x3,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x0,0x404,0x9200,0x0,0x7,0x68f,0x0,0x1,0x0,0x2a,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x404,0x9200,0x0,0x7,0x8f,0x0,0x1,0x0,0x2a,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x404,0x9200,0x8200,0x7,0x8f,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x404,0x9200,0x0,0x7,0x8f,0x0,0x1,0x3,0x2a,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x0,0x404,0x9200,0x0,0x7,0x68f,0x0,0x1,0x3,0x2a,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x404,0x9200,0x0,0x7,0xef,0x0,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x404,0x9200,0x200,0x7,0xef,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x401,0x9200,0x8200,0x7,0x8f,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		// Evil Night
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x20419,0x7,0x6cf,0x4,0x1,0x3,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x408,0x9200,0x0,0x7,0xef,0x0,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x0,0x7,0x8f,0x0,0x1,0x3,0x2a,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x0,0x401,0x9200,0x0,0x7,0x68f,0x0,0x1,0x3,0x2a,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x0,0x7,0x8f,0x0,0x1,0x0,0x3,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x404,0x9200,0x0,0x7,0x8f,0x0,0x1,0x0,0x3,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x0,0x7,0xef,0x0,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x401,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x0,0x3,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x0,0x401,0x9200,0x0,0x7,0x68f,0x0,0x1,0x3,0x2a,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x0,0x7,0x8f,0x0,0x1,0x3,0x2a,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x404,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x404,0x9200,0x8200,0x7,0x68f,0x0,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x408,0x9200,0x0,0x7,0xef,0x0,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x404,0x9200,0x20459,0x7,0x6ef,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x404,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		// Tobe! Polystars
++		TE_MODE(0x0,0x4,0x9a0,0x404,0x9200,0x228db,0x7,0xf,0x0,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x404,0x9200,0x228db,0x7,0xf,0x0,0x0,0x2,0x1,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x29a0,0x408,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x1,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x2ac59,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x2ac59,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x404,0x9200,0x228db,0x7,0xf,0x0,0x0,0x0,0x1,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x29a0,0x408,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x2ac59,0x7,0x6ef,0xd,0x0,0x2,0x1,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x2aadb,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x29a0,0x404,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x404,0x9200,0x20049,0x7,0xf,0x9,0x0,0x0,0x1,0x0,0x0,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x9a0,0x404,0x9200,0x20049,0x7,0x68f,0x9,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x2ac59,0x7,0x6ef,0xd,0x0,0x2,0x1,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x2ac59,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x29a0,0x408,0x9200,0x2aadb,0x7,0x6f,0xd,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x29a0,0x404,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x1,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x30adb,0x7,0x6ef,0xd,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x2aadb,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		// Total Vice, in play
++		TE_MODE(0x0,0x4,0x2920,0x408,0x9200,0x8200,0x7,0x8f,0x0,0x1,0x3,0x2a,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x404,0x9200,0x0,0x7,0xef,0x0,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x408,0x9200,0x8200,0x7,0x8f,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x408,0x9200,0x8200,0x7,0x8f,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x20419,0x7,0x6ef,0xd,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x404,0x9200,0x200,0x7,0xef,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x404,0x9200,0x20419,0x7,0x6ef,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x401,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x404,0x9200,0x8200,0x7,0x8f,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x401,0x9200,0x8200,0x7,0x8f,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x401,0x9200,0x20459,0x7,0x8f,0x4,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x404,0x9200,0x8200,0x7,0x8f,0xd,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x9a0,0x408,0x9200,0x0,0x7,0x68f,0x0,0x1,0x3,0x2a,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x401,0x9200,0x8200,0x7,0x8f,0xd,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x401,0x9200,0x20459,0x7,0x8f,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		// Evil Night, in play
++		TE_MODE(0x0,0x4,0x2000,0x408,0x9200,0x8200,0x7,0x68f,0x0,0x1,0x3,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x401,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x404,0x9200,0x20459,0x7,0x6ef,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x404,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x401,0x9200,0x8200,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x401,0x9200,0x20459,0x7,0x68f,0x4,0x1,0x3,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x0,0x0,0x0,0x0,0x7,0xf,0x0,0x1,0x0,0x2a,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x0,0x0,0x0,0x7,0xf,0x0,0x1,0x0,0x2a,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x0,0x0,0x0,0x7,0x8f,0x0,0x1,0x0,0x3,0x0,0x0,0x0,0x0,0x0,0x5),
++		// Tobe! Polystars, in play
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x202db,0x7,0x6cf,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x30c59,0x7,0x6cf,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2980,0x408,0x9200,0x202db,0x7,0x6cf,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x30adb,0x7,0x6ef,0xd,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2980,0x408,0x9200,0x30c59,0x7,0x6cf,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x30c59,0x7,0x6cf,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x2aadb,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x3556d,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x2ac59,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++#undef TE_MODE
++	};
++
++	const te_mode mode = current_mode();
++
++	for (const auto &entry : s_routines)
++		if (entry.first == mode)
++			return entry.second;
++
++	return &raster::draw_triangle<any_mode>;
++}
++
++
+ /***************************************************************************
+     INSTRUCTION PROCESSING
+ ***************************************************************************/
+@@ -3393,6 +4089,10 @@
+ 			}
+ 		}
+ 
++		// Everything has to be in memory before the end is announced
++		if (m_state != TE_RUNNING || m_gc.irp == m_gc.iwp || (m_gc.te_master_mode & (TEICNTL_STPI | TEICNTL_STEP)))
++			draw_triangles();
++
+ 		// Stop or pause execution?
+ 		if (m_gc.irp == m_gc.iwp)
+ 		{
+@@ -3441,6 +4141,7 @@
+ 	logerror("Total: %u cycles (%fusec)\n", total_cycles, clocks_to_attotime(total_cycles).as_double()*1.0e6);
+ #endif
+ 	m_done_timer->adjust(clocks_to_attotime(total_cycles));
++	log_drawing();
+ #else
+ 	// Interrupt after stopping?
+ 	if (m_gc.te_master_mode & TEICNTL_INT)
+@@ -3543,6 +4244,33 @@
+ }
+ 
+ 
++//-------------------------------------------------
++//  flush_for_texture_load - draw what is queued if
++//  the texture is loaded from there
++//-------------------------------------------------
++
++void m2_te_device::flush_for_texture_load()
++{
++	const uint32_t ram_mask = m_bda->ram_end() - m_bda->ram_start();
++	const uint32_t start = m_tm.texld_srcbase & ram_mask;
++	const uint32_t end = start + m_tm.tex_bytecnt * 4 + 4; // no texel takes more
++
++	for (uint32_t s = 0; s < m_raster_state_count; s++)
++	{
++		for (uint32_t i = 0; i < m_raster_states[s].surface_count; i++)
++		{
++			const m2_te_surface &surface = m_raster_states[s].surfaces[i];
++
++			if (surface.written && start < surface.end && surface.start < end)
++			{
++				draw_triangles();
++				return;
++			}
++		}
++	}
++}
++
++
+ // For extracting bit fields from RAM
+ uint32_t m2_te_device::readbits_from_ram(uint32_t & src_addr, uint32_t & bit_offs, uint32_t bits)
+ {
+@@ -3574,6 +4302,10 @@
+ 
+ void m2_te_device::load_texture()
+ {
++	// The texture could be something that has just been drawn
++	flush_for_texture_load();
++	m_raster_state_changed = true;
++
+ 	switch (m_tm.texld_cntl & TXTLDCNTL_LDMODE_MASK)
+ 	{
+ 		case TXTLDCNTL_LDMODE_TEXLOAD:
+--- a/src/mame/konami/3dom2_te.h
++++ b/src/mame/konami/3dom2_te.h
+@@ -45,8 +45,11 @@
+ 		REG_CLEAR,
+ 	};
+ 
++	virtual ~m2_te_device();
++
+ protected:
+ 	virtual void device_start() override ATTR_COLD;
++	virtual void device_stop() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
+ 
+ 	TIMER_CALLBACK_MEMBER(command_done);
+@@ -62,6 +65,10 @@
+ 
+ 	enum misc
+ 	{
++		RASTER_SLICES           = 8,
++		RASTER_STATES           = 64,
++		RASTER_TRIANGLES        = 2048,
++
+ 		PIP_RAM_WORDS           = 256,
+ 		TEXTURE_RAM_WORDS       = 4096,
+ 		PIP_RAM_BYTEMASK        = PIP_RAM_WORDS * 4 - 1,
+@@ -125,54 +132,17 @@
+ 	void log_triangle(uint32_t flags);
+ 	void setup_triangle(uint32_t flags);
+ 	void calculate_slope(const slope_params &sp, float q1, float q2, float q3, float &slope_out, float &ddx_out);
+-	void walk_edges(uint32_t wrange);
+-	void walk_span(uint32_t wrange, bool omit_right, uint32_t y, uint32_t xs, uint32_t xe, int32_t r, int32_t g, int32_t b, int32_t a, uint32_t uw, uint32_t vw, uint32_t w);
+-
+-	void texcoord_gen(uint32_t wrange, uint32_t uw, uint32_t vw, uint32_t w,
+-						uint32_t & uo, uint32_t & vo, uint32_t & wo);
+-
+-	uint32_t lod_calc(uint32_t u0, uint32_t v0, uint32_t u1, uint32_t v1);
+-
+-	uint32_t get_tram_bitdepth();
+-
+-	void addr_calc(uint32_t u, uint32_t v, uint32_t lod,
+-					uint32_t & texaddr, uint32_t & texbit, uint32_t & tdepth);
+-
+-	void get_texture_color(uint32_t u, uint32_t v, uint32_t lod,
+-							uint32_t & r, uint32_t & g, uint32_t & b, uint32_t & a, uint32_t & s);
+-
+-	void get_texel(uint32_t u, uint32_t v, uint32_t lod,
+-		uint32_t &r_ti, uint32_t &g_ti, uint32_t &b_ti, uint32_t &a_ti, uint32_t &ssb_ti);
+-
+-	void texture_fetch(uint32_t texaddr, uint32_t texbit, uint32_t tdepth,
+-		uint32_t &r_ti, uint32_t &g_ti, uint32_t &b_ti, uint32_t &a_ti, uint32_t &ssb_ti);
+-
+-	void select_lerp(uint32_t sel,
+-					uint32_t ri, uint32_t gi, uint32_t bi, uint32_t ai,
+-					uint32_t rt, uint32_t gt, uint32_t bt, uint32_t at, uint32_t ssbt,
+-					uint32_t & ar, uint32_t & ag, uint32_t & ab );
+-
+-	void select_mul(uint32_t sel, uint32_t ai, uint32_t at, uint32_t ssbt,
+-					uint32_t & a );
+-
+-	void texture_blend(uint32_t ri, uint32_t gi, uint32_t bi, uint32_t ai,
+-						uint32_t rt, uint32_t gt, uint32_t bt, uint32_t at, uint32_t ssbt,
+-						uint32_t &ro, uint32_t &go, uint32_t &bo, uint32_t &ao, uint32_t &ssbo);
+-
+-	void destination_blend(uint32_t x, uint32_t y, uint32_t w, const rgba & ti_color, uint8_t ssb);
+-
+-	uint8_t color_blend(uint8_t ct, uint8_t cti, uint8_t cs, uint8_t csrc,
+-						uint8_t dm10, uint8_t dm11,
+-						uint8_t dm20, uint8_t dm21);
+-
+-	void select_alpha_dsb();
+-	uint8_t get_tex_coef(uint8_t cs, uint8_t dm1const0, uint8_t dm1const1);
+-	uint8_t get_src_coef(uint8_t cti, uint8_t dm2const0, uint8_t dm2const1);
+-	uint8_t dither(uint8_t in, uint8_t dithval);
+-	uint8_t alu_calc(uint16_t a, uint16_t b);
+-	void select_src_pixel();
+-	void select_tex_pixel();
+-	void write_dst_pixel();
++	// Rasterizing: triangles are queued with the state they need, then drawn by several threads, each taking its share of the lines
++	struct raster;
++	struct raster_state;
++	struct raster_triangle;
++	struct raster_log;
++
++	void queue_triangle(uint32_t wrange);
++	void queue_state();
++	void draw_triangles();
++	void log_drawing();
++	static void *draw_slice(void *param, int threadid);
+ 
+ 	uint8_t read_tram8(offs_t address) const;
+ 	uint16_t read_tram16(offs_t address) const;
+@@ -188,6 +158,7 @@
+ 
+ 	uint32_t readbits_from_ram(uint32_t & src_addr, uint32_t & bit_offs, uint32_t bits);
+ 	void load_texture();
++	void flush_for_texture_load();
+ 
+ 	emu_timer           *m_done_timer;
+ 	m2_bda_device       *m_bda;
+@@ -388,29 +359,22 @@
+ 		uint32_t m_regs[34];
+ 	} m_db;
+ 
+-	// Destination blender state
+-	struct
+-	{
+-		uint32_t    x;
+-		uint32_t    y;
+-		uint32_t    w;
+-
+-		rgba    ti;
+-		uint8_t ssb;
+-
+-		rgba    src;
+-		uint8_t dsb;
+-
+-		rgba    srcpath;
+-		rgba    texpath;
+-		rgba    blend;
+-		rgba    dst;
+-	} m_dbstate;
+-
+ 	te_state    m_state;
+ 
+ 	std::unique_ptr<uint32_t[]> m_pipram;
+ 	std::unique_ptr<uint32_t[]> m_tram;
++
++	// Rasterizing
++	osd_work_queue      *m_raster_queue;
++	std::unique_ptr<raster[]> m_rasters;
++	std::unique_ptr<raster_state[]> m_raster_states;
++	std::unique_ptr<raster_triangle[]> m_raster_triangles;
++	std::unique_ptr<raster_log> m_raster_log;
++	uint32_t            m_raster_state_count;
++	uint32_t            m_raster_triangle_count;
++	uint32_t            m_raster_area;
++	bool                m_raster_serial;
++	bool                m_raster_state_changed;
+ };
+ 
+ DECLARE_DEVICE_TYPE(M2_TE, m2_te_device)
+--- a/src/mame/konami/konamim2.cpp
++++ b/src/mame/konami/konamim2.cpp
+@@ -695,9 +695,18 @@
+ 
+ void konamim2_state::machine_start()
+ {
++	// The DACs start at their lowest level, which pops when the first sample arrives
++	m_ldac->write(0);
++	m_rdac->write(0);
++
+ 	m_ppc1->ppcdrc_set_options(PPCDRC_COMPATIBLE_OPTIONS);
+ 	m_ppc2->ppcdrc_set_options(PPCDRC_COMPATIBLE_OPTIONS);
+ 
++	// The operating system's idle loop puts the CPU to sleep until an interrupt (MSR[POW]):
++	// oris r31,r31,4; mtmsr r31; isync; b back
++	m_ppc1->ppcdrc_set_idle_loop({ 0x67ff0004, 0x7fe00124, 0x4c00012c, 0x4bffffec }, 0);
++	m_ppc2->ppcdrc_set_idle_loop({ 0x67ff0004, 0x7fe00124, 0x4c00012c, 0x4bffffec }, 0);
++
+ 	m_ppc1->ppcdrc_add_fastram(m_bda->ram_start(), m_bda->ram_end(), false, m_bda->ram_ptr());
+ 	m_ppc2->ppcdrc_add_fastram(m_bda->ram_start(), m_bda->ram_end(), false, m_bda->ram_ptr());
+ 
