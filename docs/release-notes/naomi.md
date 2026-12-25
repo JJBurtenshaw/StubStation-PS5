@@ -5,6 +5,9 @@
   second controller. Settings > Controls has Light gun and the crosshair's rows
 - Buttons in the game menu: the game's own controls by name, each moved to another button for that game
 - Enable Test Menu works in the light gun games too
+- The light gun turns itself on in the light gun games (Settings > Controls > Light gun is Automatic)
+- Sega Clay Challenge: shots land on the crosshair. Move shots left or right (Settings > Controls) corrects another game
+- Adaptive triggers, on or off: a gun's trigger in the light gun games, the pedals in the driving games
 - Games that can't be played on one cabinet here are hidden, and Details says why
 - A pill on the shelf names each game's cabinet controls
 - Internal resolution for each game: Automatic is 2x for the 2D games and 1440x1080 for the 3D ones

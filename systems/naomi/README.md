@@ -157,6 +157,10 @@ tilting the controller, player 2's with the second controller:
 
 Settings > Controls > Light gun turns the aiming off, or on for any game; the crosshair's rows are under it. Touchpad for
 touchscreen games: touch the touchpad where you want to touch the screen instead.
+When shots land beside the crosshair in an Atomiswave gun game, Move shots left or right corrects it, for each game.
+
+**Adaptive triggers** (Settings > Controls): on, R2 clicks like a gun's trigger in the light gun games, and L2 and R2
+firm up like a brake and a gas pedal in the driving games. Off, they always move freely.
 
 **Players.** Each controller is a player, two on most cabinets and up to four on those made for four (Guilty Gear Isuka,
 Power Stone 2, Ring Out 4x4, Dirty Pigskin Football). Each player's touchpad puts in their own coin. Settings >

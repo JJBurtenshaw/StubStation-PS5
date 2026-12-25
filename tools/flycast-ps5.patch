@@ -271,6 +271,34 @@ index 85fda83..cb037c0 100644
  		// Not a multiboard game but needs the same desktop environment
  		if (gameId == "SEGA DRIVING SIMULATOR")
  		{
+diff --git a/core/hw/pvr/spg.cpp b/core/hw/pvr/spg.cpp
+index bd27b9c..9e1ec1f 100755
+--- a/core/hw/pvr/spg.cpp
++++ b/core/hw/pvr/spg.cpp
+@@ -241,6 +241,14 @@ static int spg_line_sched(int tag, int cycles, int jitter, void *arg)
+ 	return getNextSpgInterrupt();
+ }
+ 
++// NaomiStation: the gun's horizontal position moved by this many pixels (+ right), for a game that expects its beam's
++// count to start elsewhere than the others do. Added after the screen's edges are checked, so all of it can be aimed at.
++static int lightgunShift;
++extern "C" void flycast_lightgun_shift(int pixels)
++{
++	lightgunShift = pixels;
++}
++
+ void read_lightgun_position(int x, int y)
+ {
+ 	static u32 flip;
+@@ -256,7 +264,7 @@ void read_lightgun_position(int x, int y)
+ 		// For some reason returning the same position twice makes it register off screen.
+ 		// Atomiswave Clay Challenge wants more wiggle than others for shots to register.
+ 		lightgun_line ^= (flip >> 1) & 1;
+-		lightgun_hpos = (x + 286) ^ (flip & 1);
++		lightgun_hpos = (x + 286 + lightgunShift) ^ (flip & 1);
+ 		flip++;
+ 	}
+ }
 diff --git a/core/linux/common.cpp b/core/linux/common.cpp
 index 9e20784..a69ff1b 100644
 --- a/core/linux/common.cpp

@@ -72,6 +72,7 @@
 #define STATION_NO_SERIAL_TAG tr("No serial")
 #endif
 #define SwanStationPS5_PATH_MAX 512
+#define GUN_SHIFT_MAX 120 /* Settings > Controls > Move shots left or right (gun_shift) */
 #define GAME_FOLDERS_MAX 8 /* Settings > System > Games folders: how many of them */
 
 /* Pad bits use RetroPad numbering so the host can hand the mask to the core
@@ -296,6 +297,7 @@ typedef struct
     bool touch_mouse;     /* mouse games: the touchpad moves the pointer */
     bool touchpad_aim;    /* NaomiStation's touchscreen games: a finger on the touchpad points and touches (off: the
                            * controller's motion aims, as a light gun's, R2 touches) */
+    int gun_shift;        /* NaomiStation's Atomiswave gun games: shots moved left (-) or right (+), in the game's pixels */
     int run_ahead;        /* 0 off, 1 to 10 frames less input lag */
     bool fast_effects;    /* screen effects on the GPU, without the software copy */
     bool fsr;             /* FSR 1 scales the picture before the shader */
