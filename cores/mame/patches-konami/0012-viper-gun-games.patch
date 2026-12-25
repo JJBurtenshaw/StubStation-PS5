@@ -569,7 +569,7 @@ Four more Viper games: Warzaid (wcombatu), Police 911, Silent Scope EX and Tsuru
 +void viper_state::body_position(double &across, double &back)
 +{
 +	const u32 body = m_body.read_safe(0);
-+	across = (s32(m_lean.read_safe(0x80)) - 0x80) / 127.0 + (BIT(body, 2) - BIT(body, 1));
++	across = (s32(m_lean.read_safe(0x80)) - 0x80) / 127.0 + (int(BIT(body, 2)) - int(BIT(body, 1)));
 +	across = std::clamp(across, -1.0, 1.0);
 +	back = BIT(body, 0) ? 1.2 : 0.6;
 +}
