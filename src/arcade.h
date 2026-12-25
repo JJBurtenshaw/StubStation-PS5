@@ -36,6 +36,7 @@ bool arcade_game_info(const char *path, ArcadeGame *out);
 bool konami_analog_game(const char *path);
 bool konami_gun_game(const char *path); /* its cabinet has a light gun */
 bool konami_sword_game(const char *path); /* Tsurugi: a sword, aimed as a gun is */
+bool konami_golf_game(const char *path); /* Mocap Golf: a golf club */
 bool konami_own_sight_game(const char *path); /* a gun game that draws its own crosshair */
 bool konami_bomb_game(const char *path); /* a gun game whose second button throws a bomb, not reloads */
 bool konami_wheel_game(const char *path); /* its cabinet has a steering wheel */

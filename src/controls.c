@@ -10,6 +10,7 @@
 #include "controls.h"
 #if defined(STATION_KONAMI)
 #include "arcade.h" /* konami_gun_game */
+#include "golf_swing.h"
 #endif
 
 #include "cheats.h"
@@ -398,6 +399,9 @@ static struct
     bool has_wheel, tippy; /* the cabinet has a wheel; its cars tip over (konami_tippy_game) */
     bool stick_aim;        /* the left stick aims, not the motion sensor */
     bool sword;            /* what's aimed is Tsurugi's sword: where the stick is, there it is */
+    bool golf;             /* Mocap Golf's club is swung with the controller (golf_swing.h), beside the left stick */
+    GolfSwing swing;
+    int thump;             /* frames of rumble left, for the hit */
     bool own_sight;        /* the game draws its own crosshair (Silent Scope EX) */
     bool bombs;            /* the gun's second button is a bomb */
     float wheel[SwanStationPS5_MAX_PADS]; /* where the wheel is, -1..1 (steer) */
@@ -429,11 +433,12 @@ void controls_start(const Game *g, const Settings *s)
     C.sword = g && konami_sword_game(g->path);
     C.own_sight = g && konami_own_sight_game(g->path);
     C.bombs = g && konami_bomb_game(g->path);
+    C.golf = g && konami_golf_game(g->path) && s->lightgun != 1;
     C.stick_aim = s->lightgun == 1 || (C.sword && s->lightgun != 2);
 #endif
     C.special = controls_special_for(g, s);
 #if defined(STATION_KONAMI)
-    plat_pad_motion(C.gun != 0 && !C.stick_aim);
+    plat_pad_motion((C.gun != 0 && !C.stick_aim) || C.golf);
 #else
     plat_pad_motion(C.gun != 0);
 #endif
@@ -474,6 +479,10 @@ bool controls_gun_active(void)
 #if defined(STATION_KONAMI)
 const char *controls_gun_help(void)
 {
+    if (C.golf)
+        return "Hold {R2} or {L2} to grip the club, then swing the controller back and through the ball";
+    if (!C.gun)
+        return NULL;
     if (C.sword)
         return C.stick_aim ? "Left stick swings the sword, {L1} guards, {L2} steps in, {R2} special technique"
                            : "The controller is the sword: {L1} guards, {L2} steps in, {R2} special technique, {L3} re-centres";
@@ -758,6 +767,30 @@ static void steer(PadState *p, int port, float dt)
 }
 #endif
 
+#if defined(STATION_KONAMI)
+/* Mocap Golf: with R2 or L2 held, the controller is the club */
+static void update_golf(PadState *p, const Settings *s, float dt)
+{
+    const int before = C.swing.state;
+    float stick;
+    if (p->motion && golf_swing(&C.swing, (p->buttons & (BIT(BTN_R2) | BIT(BTN_L2))) != 0, p->quat, dt, &stick))
+        p->ly = clamp16(stick * 32767.0f); /* (left and right stay the stick's: a hook or a slice) */
+    if (C.swing.state == before)
+        ;
+    else if (C.swing.state == GOLF_PUSHING)
+        SwanStationPS5_log("golf: hit at %.1f rad/s after %.0f degrees back, power %.0f%%", C.swing.speed,
+                           C.swing.top * 57.3f, C.swing.power * 100.0f);
+    else if (C.swing.state == GOLF_DONE && s->vibration)
+    {
+        const uint16_t level = (uint16_t)(20000.0f + 45000.0f * C.swing.power);
+        plat_rumble(0, level, level);
+        C.thump = 8;
+    }
+    if (C.thump && --C.thump == 0)
+        plat_rumble(0, 0, 0);
+}
+#endif
+
 void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, float dt)
 {
     for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
@@ -774,6 +807,8 @@ void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, f
             steer(p, i, dt);
         else
             C.wheel[i] = 0;
+        if (C.golf && i == 0)
+            update_golf(p, s, dt);
 #endif
         /* in every game when it's on; with a NeGcon the triggers are analog already: no digital remap */
         if (s->racing_triggers && C.special != 1 && !(C.gun && i < C.guns))

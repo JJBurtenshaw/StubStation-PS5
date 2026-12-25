@@ -35,7 +35,7 @@ static const Row KONAMI_STEER[] = {
 static const char *const KONAMI_GYRO[] = {"Automatic", "Off", "On"};
 
 static const Row KONAMI_AIM[] = {
-    {NULL, "Gyro aiming", "The light gun games aimed by tilting the controller (its motion sensor); {L3} centres the sight where you point. Off: the left stick aims. Automatic: tilting in every gun game, and the left stick for Tsurugi's sword.",
+    {NULL, "Gyro aiming", "The light gun games aimed by tilting the controller (its motion sensor); {L3} centres the sight where you point. Off: the left stick aims. Automatic: tilting in every gun game, and the left stick for Tsurugi's sword. Mocap Golf's club is swung with the controller too, unless this is Off.",
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(lightgun), KONAMI_GYRO, 3, 0, NULL},
     STATION_CROSSHAIR_ROWS,
 };

@@ -54,7 +54,7 @@ void controls_stop(void);
 void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, float dt);
 bool controls_gun_active(void);
 #if defined(STATION_KONAMI)
-const char *controls_gun_help(void); /* how the game's gun (or sword) is held, as it starts */
+const char *controls_gun_help(void); /* how the game's gun, sword or golf club is held, as it starts; NULL: none */
 #endif
 /* Station: the light gun's crosshair (Settings > Controls > Crosshair), over the game's picture at x, y, w, h on the
  * screen, where the controller aims */
