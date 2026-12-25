@@ -1,0 +1,1000 @@
+NWK-TR's Thrill Drive and Racing Jam, Hornet's Silent Scope and Silent Scope 2, and Viper's Police 911 2, Silent Scope
+Fortune Hunter and Mocap Boxing play
+
+Each starts with the operator's settings its first start asks for. NWK-TR and the Silent Scopes run their DSPs recompiled; a
+SHARC DMA waiting to start says it's busy, which Racing Jam: Chapter II waits for. Silent Scope's second screen, the scope's,
+is a round sight over the first while the scope is held. Silent Scope 2 keeps its textures where the real board's texture
+memory has them, its S and T address bits taking turns: ours is in rows, so the game's table of places is written for that.
+Mocap Boxing's gloves are punches on buttons. The drawing routines are those the eight games use most.
+
+--- a/src/mame/konami/viper.cpp
++++ b/src/mame/konami/viper.cpp
+@@ -599,6 +599,8 @@
+ 		m_reload(*this, "RELOAD"),
+ 		m_lean(*this, "LEAN"),
+ 		m_body(*this, "BODY"),
++		m_back(*this, "BACK"),
++		m_punch(*this, "PUNCH"),
+ 		m_rifle(*this, "RIFLE.%u", 0U),
+ 		m_sword(*this, "SWORD.%u", 0U),
+ 		m_io_ppp_sensors(*this, "SENSOR%u", 1U),
+@@ -796,6 +798,7 @@
+ 	required_ioport_array<4> m_gun_input;
+ 	optional_ioport m_reload; // KonamiStation
+ 	optional_ioport m_lean, m_body; // KonamiStation: Police 911
++	optional_ioport m_back, m_punch; // KonamiStation: Mocap Boxing
+ 	optional_ioport_array<2> m_rifle; // KonamiStation: Silent Scope EX
+ 	optional_ioport_array<3> m_sword; // KonamiStation: Tsurugi
+ 	u8 m_adc_low[16] = {}, m_adc_high[16] = {}; bool m_adc_read[16] = {}; // KonamiStation: what the game read from each ADC channel, for the log
+@@ -806,6 +809,11 @@
+ 	// KonamiStation: the converter that measures how Silent Scope EX's rifle is turned
+ 	void rifle_clock_w(int state);
+ 	void rifle_data_w(u8 data);
++	void rifle_latch();
++	bool m_rifle_fh = false;
++	s32 glove_r(int channel);
++	u8 m_glove_select = 0, m_punches = 0;
++	attotime m_punch_time[6];
+ 	u8 rifle_r();
+ 	u8 m_rifle_data = 0, m_rifle_command = 0;
+ 	int m_rifle_clock = 0, m_rifle_bits = 0;
+@@ -1037,6 +1045,8 @@
+ 						s32 diff = util::sext(m_analog_input[m_i2c.addr_latch & 0x3]->read(), 9);
+ 						if (m_wheel_test && m_motor_ways && !(m_i2c.addr_latch & 0x3))
+ 							diff = motor_wheel(); // KonamiStation: code1d turns the wheel itself
++						if (m_punch.found())
++							diff = -glove_r(m_i2c.addr_latch & 0x3); // the inputs are wired the other way round
+ 						res = std::clamp<s32>(BIT(m_i2c.addr_latch, 2) ? diff : -diff, 0, 0xff);
+ 					}
+ 					else
+@@ -1996,6 +2006,32 @@
+ 	return s32(m_wheel);
+ }
+ 
++// KonamiStation: Mocap Boxing's gloves, an acceleration sensor in each. Channels 0 and 2 are the left and the right one's
++// rear to front; 1 and 3 are left to right, or bottom to top when the select lines are low. A punch is a push, then the
++// arm's stop.
++s32 viper_state::glove_r(int channel)
++{
++	attotime const now = machine().time();
++	u8 const punches = m_punch->read();
++	for (int i = 0; i < 6; i++)
++		if (BIT(punches & ~m_punches, i))
++			m_punch_time[i] = now;
++	m_punches = punches;
++	auto const push = [&] (int punch) -> s32
++	{
++		double const age = (now - m_punch_time[punch]).as_double();
++		return m_punch_time[punch].is_zero() ? 0 : age < 0.08 ? 0xe0 : age < 0.16 ? -0x90 : 0;
++	};
++	// straight, hook and uppercut of the left glove, then of the right one
++	int const glove = channel >> 1;
++	s32 const straight = push(glove * 3), hook = push(glove * 3 + 1), uppercut = push(glove * 3 + 2);
++	if (!BIT(channel, 0))
++		return straight + (hook + uppercut) / 2;
++	if (!BIT(m_glove_select, 0))
++		return uppercut;
++	return glove ? -hook : hook; // a hook comes from its own side
++}
++
+ void viper_state::motor_w(u8 data)
+ {
+ 	if (!m_wheel_test)
+@@ -2013,22 +2049,46 @@
+ // port the command (upside down) and bit 4 the chip select, and at 0xffe28000 bit 2 is the answer
+ // and bit 0 says the converter is ready. A command is eight bits, the channel first (0x80 across,
+ // 0xc0 up and down), and while it goes in, the twelve bits and sign of the one before come out.
++void viper_state::rifle_latch()
++{
++	switch (m_rifle_command)
++	{
++		case 0x80: m_rifle_value = m_rifle[0].read_safe(0); break;
++		case 0xc0: m_rifle_value = m_rifle[1].read_safe(0); break;
++		default:   m_rifle_value = 0; break;
++	}
++}
++
+ void viper_state::rifle_data_w(u8 data)
+ {
++	if (m_rifle_fh)
++	{
++		// Silent Scope Fortune Hunter: the same converter, all its lines here: bit 4 the clock, 5 the data, 6 the select,
++		// each inverted
++		if (!BIT(data, 6))
++		{
++			if (m_rifle_bits == 12)
++				rifle_latch();
++			m_rifle_command = 0;
++			m_rifle_bits = 0;
++		}
++		else if (!BIT(data, 4) && BIT(m_rifle_data, 4))
++		{
++			if (m_rifle_bits < 8)
++				m_rifle_command = (m_rifle_command << 1) | BIT(~data, 5);
++			m_rifle_bits++;
++		}
++		m_rifle_clock = !BIT(data, 4);
++		m_rifle_data = data;
++		return;
++	}
+ 	if (BIT(data, 4) && !BIT(m_rifle_data, 4))
+ 	{
+ 		m_rifle_command = 0;
+ 		m_rifle_bits = 0;
+ 	}
+ 	else if (!BIT(data, 4) && BIT(m_rifle_data, 4) && m_rifle_bits == 12)
+-	{
+-		switch (m_rifle_command)
+-		{
+-			case 0x80: m_rifle_value = m_rifle[0].read_safe(0); break;
+-			case 0xc0: m_rifle_value = m_rifle[1].read_safe(0); break;
+-			default:   m_rifle_value = 0; break;
+-		}
+-	}
++		rifle_latch();
+ 	m_rifle_data = data;
+ }
+ 
+@@ -2069,7 +2129,7 @@
+ 	map(0xffe00000, 0xffe0000f).rw(m_duart_com, FUNC(pc16552_device::read), FUNC(pc16552_device::write));
+ 	map(0xffe08000, 0xffe08007).nopw(); // timestamp? watchdog?
+ 	map(0xffe10000, 0xffe10007).rw(FUNC(viper_state::input_r), FUNC(viper_state::output_w));
+-	map(0xffe20000, 0xffe20007).lw8(NAME([this] (offs_t offset, u8 data) { if (offset == 0) { motor_w(data); rifle_data_w(data); } })); // motor k-type for deluxe force feedback (xtrial, gticlub2, jpark3)
++	map(0xffe20000, 0xffe20007).lw8(NAME([this] (offs_t offset, u8 data) { if (offset == 0) { motor_w(data); rifle_data_w(data); m_glove_select = data; } })); // motor k-type for deluxe force feedback (xtrial, gticlub2, jpark3)
+ 	map(0xffe28000, 0xffe28007).nopw(); // ppp2nd/boxingm extended leds
+ 	map(0xffe28000, 0xffe28007).lr8(NAME([this] (offs_t offset) { return offset ? u8(0) : rifle_r(); })); // KonamiStation: sscopex's rifle
+ 	// boxingm reads and writes here to read the pad sensor values, 2nd adc?
+@@ -2441,7 +2501,19 @@
+ 	PORT_INCLUDE( p911 )
+ 
+ 	PORT_MODIFY("IN2")
++	PORT_DIPNAME( 0x08, 0x08, "Body Sensor" ) PORT_DIPLOCATION("SW:1") // off: buttons in its place, and the start-up check fails
++	PORT_DIPSETTING( 0x08, DEF_STR( On ) )
++	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
+ 	PORT_BIT( 0x20, IP_ACTIVE_HIGH, IPT_CUSTOM ) PORT_READ_LINE_MEMBER(FUNC(viper_state::ds2430_combined_r))
++
++	// KonamiStation: the same gun, but the game's own offsets, measured in its gun check
++	PORT_MODIFY("GUN0")
++	PORT_BIT( 0xf800, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x07ff, 0x298, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX( 0x0076, 0x04ba ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++
++	PORT_MODIFY("GUN1")
++	PORT_BIT( 0xfe00, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x01ff, 0x0d3, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX( 0x0013, 0x0193 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1) PORT_REVERSE
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( mfightc )
+@@ -2499,26 +2571,26 @@
+ 	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
+ 
+ 	PORT_MODIFY("IN4")
+-	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Left Button")
+-	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Right Button")
++	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_JOYSTICK_LEFT ) PORT_NAME("Left Button")
++	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_JOYSTICK_RIGHT ) PORT_NAME("Right Button")
+ 
+ 	PORT_MODIFY("IN5")
+ 	PORT_BIT(0x40, IP_ACTIVE_LOW, IPT_UNKNOWN ) // P2 SHT2 (checks and fails serial if pressed)
+ 
+-	// TODO: placeholders, not really IPT_PEDALs and not really PORT_PLAYER(2)
+-	PORT_MODIFY("AN0")
+-	PORT_BIT( 0xfff, 0x00, IPT_PEDAL ) PORT_NAME("Left Glove Rear-Front") PORT_MINMAX(0x000,0xfff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE
+-
+-	PORT_MODIFY("AN1")
+-	PORT_BIT( 0xfff, 0x00, IPT_PEDAL2 ) PORT_NAME("Left Glove Left-Right") PORT_MINMAX(0x000,0xfff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE
+-	// TODO: Left Glove Bottom-Top
++	// KonamiStation: where the player stands, and the punches (glove_r)
++	PORT_START("LEAN")
++	PORT_BIT( 0xff, 0x80, IPT_AD_STICK_X ) PORT_MINMAX(0x01, 0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(20) PORT_NAME("Lean")
+ 
+-	PORT_MODIFY("AN2")
+-	PORT_BIT( 0xfff, 0x00, IPT_PEDAL ) PORT_NAME("Right Glove Rear-Front") PORT_MINMAX(0x00,0xfff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE PORT_PLAYER(2)
++	PORT_START("BACK")
++	PORT_BIT( 0xff, 0x80, IPT_AD_STICK_Y ) PORT_MINMAX(0x01, 0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(20) PORT_NAME("Step in or back")
+ 
+-	PORT_MODIFY("AN3")
+-	PORT_BIT( 0xfff, 0x00, IPT_PEDAL2 ) PORT_NAME("Right Glove Left-Right") PORT_MINMAX(0x00,0xfff) PORT_SENSITIVITY(50) PORT_KEYDELTA(25) PORT_REVERSE PORT_PLAYER(2)
+-	// TODO: Right Glove Bottom-Top
++	PORT_START("PUNCH")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON3 ) PORT_NAME("Left straight")
++	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_BUTTON5 ) PORT_NAME("Left hook")
++	PORT_BIT( 0x04, IP_ACTIVE_HIGH, IPT_BUTTON4 ) PORT_NAME("Left uppercut")
++	PORT_BIT( 0x08, IP_ACTIVE_HIGH, IPT_BUTTON1 ) PORT_NAME("Right straight")
++	PORT_BIT( 0x10, IP_ACTIVE_HIGH, IPT_BUTTON6 ) PORT_NAME("Right hook")
++	PORT_BIT( 0x20, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("Right uppercut")
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( sscopefh )
+@@ -2533,18 +2605,29 @@
+ 	PORT_DIPSETTING( 0x00, DEF_STR( Off ) )
+ 
+ 	PORT_MODIFY("IN3")
++	PORT_BIT( 0x04, IP_ACTIVE_LOW, IPT_COIN4 )
+ 	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_SERVICE2 ) PORT_NAME("Refill Key")
+ 	PORT_BIT( 0x80, IP_ACTIVE_HIGH, IPT_OTHER ) PORT_NAME("Hopper") // causes hopper errors if pressed, TBD
+ 
+ 	PORT_MODIFY("IN4")
+ 	PORT_BIT( 0x02, IP_ACTIVE_LOW, IPT_COIN3 ) PORT_NAME("Credit 2 Pounds") // Currency probably changes between regions
+-	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_COIN4 ) PORT_NAME("Credit 1 Pound") // Can be used in refill mode to insert coins into the hopper
++	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_COIN1 ) PORT_NAME("Credit 1 Pound") // Can be used in refill mode to insert coins into the hopper
+ 	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_COIN5 ) PORT_NAME("Credit 0.50 Pounds")
+ 	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Gun Trigger")
+ 	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_COIN6 ) PORT_NAME("Credit 0.20 Pounds")
+ 
+ 	PORT_MODIFY("IN5")
+ 	PORT_BIT(0x40, IP_ACTIVE_LOW, IPT_UNKNOWN ) // P2 SHT2 (checks and fails serial if pressed)
++
++	// KonamiStation: the rifle turns on its stand, and two potentiometers measure it
++	PORT_START("SCOPE")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("Look Through the Scope")
++
++	PORT_START("RIFLE.0")
++	PORT_BIT( 0xfff, 0x800, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0x200,0xe00) PORT_SENSITIVITY(50) PORT_KEYDELTA(40) PORT_PLAYER(1)
++
++	PORT_START("RIFLE.1")
++	PORT_BIT( 0xfff, 0x800, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0x300,0xd00) PORT_SENSITIVITY(50) PORT_KEYDELTA(40) PORT_PLAYER(1) PORT_REVERSE
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( sogeki )
+@@ -2880,6 +2963,32 @@
+ 	{ 0x14ef, 0x7e }, { 0x1f4a, 0x45 }, { 0x1f4e, 0xdf },
+ };
+ 
++static constexpr nvram_setup f_sscopefh_setup[] =
++{
++	{ 0x0040, 0xff }, { 0x0041, 0xff }, { 0x0042, 0xf3 }, { 0x0043, 0xb5 }, { 0x0044, 0x08 }, { 0x004a, 0x09 }, { 0x004b, 0xa3 }, { 0x004c, 0x08 },
++	{ 0x0062, 0x53 }, { 0x0063, 0x53 }, { 0x0064, 0x33 }, { 0x0066, 0x6e }, { 0x0067, 0x53 }, { 0x006c, 0x53 }, { 0x006d, 0x53 }, { 0x006e, 0x33 },
++	{ 0x0070, 0x79 }, { 0x0071, 0xac }, { 0x007b, 0x01 }, { 0x007c, 0x53 }, { 0x007d, 0x53 }, { 0x007e, 0x33 }, { 0x0080, 0x79 }, { 0x0081, 0xab },
++	{ 0x038a, 0x02 }, { 0x038f, 0x08 }, { 0x0393, 0x3b }, { 0x039b, 0x06 }, { 0x03a3, 0xec }, { 0x03a7, 0x06 }, { 0x03a8, 0xff }, { 0x03a9, 0xd8 },
++	{ 0x03aa, 0xf1 }, { 0x03ab, 0x96 }, { 0x03ac, 0xf7 }, { 0x03ad, 0xff }, { 0x03ae, 0x6d }, { 0x03af, 0xfe }, { 0x03b2, 0xfd }, { 0x03b3, 0xfa },
++	{ 0x065c, 0x6b }, { 0x065d, 0xbc }, { 0x065e, 0x53 }, { 0x065f, 0x53 }, { 0x0660, 0x33 }, { 0x0662, 0xbb }, { 0x0663, 0x4b }, { 0x068c, 0x0a },
++	{ 0x068d, 0x0a }, { 0x068e, 0x20 }, { 0x0692, 0x01 }, { 0x0693, 0x14 }, { 0x0694, 0x01 }, { 0x0695, 0x01 }, { 0x0696, 0x08 }, { 0x0697, 0x03 },
++	{ 0x0699, 0x03 }, { 0x069b, 0x02 }, { 0x069c, 0x01 }, { 0x069e, 0x01 }, { 0x06a0, 0x01 }, { 0x06a1, 0x53 }, { 0x06a2, 0x53 }, { 0x06a3, 0x33 },
++	{ 0x06a5, 0x75 }, { 0x06a6, 0x52 }, { 0x06e6, 0x53 }, { 0x06e7, 0x53 }, { 0x06e8, 0x33 }, { 0x06ea, 0x79 }, { 0x06eb, 0xac }, { 0x0738, 0x53 },
++	{ 0x0739, 0x53 }, { 0x073a, 0x33 }, { 0x073c, 0x79 }, { 0x073d, 0xac }, { 0x0752, 0x53 }, { 0x0753, 0x53 }, { 0x0754, 0x33 }, { 0x0756, 0x79 },
++	{ 0x0757, 0xac }, { 0x0898, 0xff }, { 0x0899, 0xff }, { 0x089a, 0xf3 }, { 0x089b, 0xb5 }, { 0x089c, 0x08 }, { 0x08a2, 0x09 }, { 0x08a3, 0xa3 },
++	{ 0x08a4, 0x08 }, { 0x08ba, 0x53 }, { 0x08bb, 0x53 }, { 0x08bc, 0x33 }, { 0x08be, 0x6e }, { 0x08bf, 0x53 }, { 0x08c4, 0x53 }, { 0x08c5, 0x53 },
++	{ 0x08c6, 0x33 }, { 0x08c8, 0x79 }, { 0x08c9, 0xac }, { 0x08d3, 0x01 }, { 0x08d4, 0x53 }, { 0x08d5, 0x53 }, { 0x08d6, 0x33 }, { 0x08d8, 0x79 },
++	{ 0x08d9, 0xab }, { 0x0be2, 0x02 }, { 0x0be7, 0x08 }, { 0x0beb, 0x3b }, { 0x0bf3, 0x06 }, { 0x0bfb, 0xec }, { 0x0bff, 0x06 }, { 0x0c00, 0xff },
++	{ 0x0c01, 0xd8 }, { 0x0c02, 0xf1 }, { 0x0c03, 0x96 }, { 0x0c04, 0xf7 }, { 0x0c05, 0xff }, { 0x0c06, 0x6d }, { 0x0c07, 0xfe }, { 0x0c0a, 0xfd },
++	{ 0x0c0b, 0xfa }, { 0x0eb4, 0x6b }, { 0x0eb5, 0xbc }, { 0x0eb6, 0x53 }, { 0x0eb7, 0x53 }, { 0x0eb8, 0x33 }, { 0x0eba, 0xbb }, { 0x0ebb, 0x4b },
++	{ 0x0ee4, 0x0a }, { 0x0ee5, 0x0a }, { 0x0ee6, 0x20 }, { 0x0eea, 0x01 }, { 0x0eeb, 0x14 }, { 0x0eec, 0x01 }, { 0x0eed, 0x01 }, { 0x0eee, 0x08 },
++	{ 0x0eef, 0x03 }, { 0x0ef1, 0x03 }, { 0x0ef3, 0x02 }, { 0x0ef4, 0x01 }, { 0x0ef6, 0x01 }, { 0x0ef8, 0x01 }, { 0x0ef9, 0x53 }, { 0x0efa, 0x53 },
++	{ 0x0efb, 0x33 }, { 0x0efd, 0x75 }, { 0x0efe, 0x52 }, { 0x0f3e, 0x53 }, { 0x0f3f, 0x53 }, { 0x0f40, 0x33 }, { 0x0f42, 0x79 }, { 0x0f43, 0xac },
++	{ 0x0f90, 0x53 }, { 0x0f91, 0x53 }, { 0x0f92, 0x33 }, { 0x0f94, 0x79 }, { 0x0f95, 0xac }, { 0x0faa, 0x53 }, { 0x0fab, 0x53 }, { 0x0fac, 0x33 },
++	{ 0x0fae, 0x79 }, { 0x0faf, 0xac }, { 0x10b2, 0xc3 }, { 0x10b3, 0x50 }, { 0x1310, 0x01 }, { 0x1311, 0x10 }, { 0x1312, 0x53 }, { 0x1313, 0x53 },
++	{ 0x1314, 0x33 }, { 0x1316, 0xb7 }, { 0x1317, 0x2d }, { 0x13b0, 0x32 }, { 0x13b1, 0xc0 }, { 0x13b2, 0xbe }, { 0x13b3, 0x2d }, { 0x13bb, 0x42 },
++	{ 0x15c0, 0x59 }, { 0x15c1, 0x2e }, { 0x15c2, 0x53 }, { 0x15c3, 0x53 }, { 0x15c4, 0x33 }, { 0x15c6, 0x30 }, { 0x15c7, 0x4e },
++};
+ static constexpr nvram_setup f_sscopexu_setup[] =
+ {
+ 	{ 0x0040, 0xff }, { 0x0041, 0xff }, { 0x0042, 0xf4 }, { 0x0044, 0x08 }, { 0x004a, 0x0a }, { 0x004c, 0x08 }, { 0x0066, 0x6c }, { 0x0067, 0xab },
+@@ -2906,6 +3015,8 @@
+ 		set_up(0x0040, f_sscopex_setup);
+ 	else if (name == "sscopexu")
+ 		set_up(0x0040, f_sscopexu_setup);
++	else if (name == "sscopefh")
++		set_up(0x0040, f_sscopefh_setup);
+ 	else if (name == "wcombatu")
+ 	{
+ 		// its factory volume, 5 of 30, is all but silent without the cabinet's amplifier: 20 is as loud as it
+@@ -2929,6 +3040,7 @@
+ 
+ 	// KonamiStation: code1d's wheel (motor_w)
+ 	m_wheel_test = !strncmp(machine().system().name, "code1d", 6);
++	m_rifle_fh = !strcmp(machine().system().name, "sscopefh");
+ 	m_motor = m_motor_ways = 0;
+ 	m_wheel = 0;
+ 
+@@ -3039,6 +3151,8 @@
+ 	across = (s32(m_lean.read_safe(0x80)) - 0x80) / 127.0 + (int(BIT(body, 2)) - int(BIT(body, 1)));
+ 	across = std::clamp(across, -1.0, 1.0);
+ 	back = BIT(body, 0) ? 1.2 : 0.6;
++	if (m_back.found())
++		back = 0.6 + (s32(m_back->read()) - 0x80) / 127.0 * 0.6;
+ }
+ 
+ void viper_state::viper_sword(machine_config &config)
+--- a/src/mame/konami/nwk-tr.cpp
++++ b/src/mame/konami/nwk-tr.cpp
+@@ -326,6 +326,7 @@
+ 
+ 	void ppc_map(address_map &map) ATTR_COLD;
+ 	template <unsigned Board> void sharc_map(address_map &map) ATTR_COLD;
++	void first_time_setup();
+ 	void sound_memmap(address_map &map) ATTR_COLD;
+ };
+ 
+@@ -521,8 +522,8 @@
+ static INPUT_PORTS_START( nwktr_gq )
+ 	PORT_START("IN0")
+ 	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_START1 )
+-	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_JOYSTICK_UP ) PORT_NAME("Gear Shift Up")
+-	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_JOYSTICK_DOWN ) PORT_NAME("Gear Shift Down")
++	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_BUTTON6 ) PORT_NAME("Gear Shift Up")
++	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_BUTTON5 ) PORT_NAME("Gear Shift Down")
+ 	PORT_BIT( 0x1f, IP_ACTIVE_LOW, IPT_UNKNOWN )
+ 
+ 	PORT_START("IN1")
+@@ -581,7 +582,7 @@
+ 	PORT_INCLUDE(nwktr_gq)
+ 
+ 	PORT_MODIFY("ANALOG4")
+-	PORT_BIT( 0xfff, 0x000, IPT_PEDAL3 ) PORT_NAME("Handbrake Lever") PORT_MINMAX(0x000, 0xfff) PORT_SENSITIVITY(100) PORT_KEYDELTA(60)
++	PORT_BIT( 0xfff, 0x000, IPT_PEDAL3 ) PORT_NAME("Handbrake Lever") PORT_MINMAX(0x000, 0xfff) PORT_SENSITIVITY(100) PORT_KEYDELTA(400) PORT_CODE_INC(JOYCODE_BUTTON3)
+ INPUT_PORTS_END
+ 
+ static INPUT_PORTS_START( nwktr_gn )
+@@ -622,8 +623,142 @@
+ 	return (double)(value) / 4095.0;
+ }
+ 
++// KonamiStation: what each game's memory holds once the operator has gone through its first setup and left everything
++// as the factory set it: the settings and the best times. A game whose memory has never been set up stops and asks.
++static u8 const f_racingj_setup[] = {
++	0x55, 0x05, 0xaa, 0xfa, 0xa8, 0xf4, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x43, 0x33, 0x13, 0x13, 0x23, 0x23, 0x23, 0x13, 0x0e, 0x70, 0x00, 0x00,
++	0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x05, 0x00, 0x05, 0x00, 0x09, 0x00,
++	0x10, 0x00, 0x10, 0x00, 0x10, 0x00, 0x10, 0x00, 0x9c, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x04, 0x28, 0xfb, 0xd7, 0x3c, 0x4d, 0x2e, 0x4b, 0x00, 0x00, 0x1f, 0x1d, 0x08, 0x59, 0x2e, 0x49, 0x00, 0x00, 0x1f, 0x67, 0x10, 0x59, 0x2e, 0x46,
++	0x00, 0x00, 0x1f, 0x80, 0x04, 0x54, 0x2e, 0x4b, 0x00, 0x00, 0x1f, 0xbe, 0x40, 0x4b, 0x2e, 0x4b, 0x00, 0x00, 0x1f, 0xf0, 0x3c, 0x4b, 0x2e, 0x4b,
++	0x00, 0x00, 0x1d, 0xcd, 0x0c, 0x54, 0x2e, 0x4b, 0x00, 0x00, 0x1e, 0x17, 0x10, 0x59, 0x2e, 0x46, 0x00, 0x00, 0x1e, 0x30, 0x00, 0x59, 0x2e, 0x49,
++	0x00, 0x00, 0x1e, 0x6e, 0x40, 0x4d, 0x2e, 0x4b, 0x00, 0x00, 0x1e, 0xa0, 0x38, 0x59, 0x2e, 0x49, 0x00, 0x00, 0x20, 0xa5, 0x0d, 0x59, 0x2e, 0x46,
++	0x00, 0x00, 0x20, 0xef, 0x14, 0x54, 0x2e, 0x4b, 0x00, 0x00, 0x21, 0x08, 0x01, 0x4b, 0x2e, 0x4b, 0x00, 0x00, 0x21, 0x46, 0x40, 0x49, 0x2e, 0x4b,
++	0x00, 0x00, 0x21, 0x78, 0x00, 0x41, 0x2e, 0x4b, 0x00, 0x00, 0x21, 0x15, 0x40, 0x4d, 0x2e, 0x49, 0x00, 0x00, 0x21, 0x5f, 0x14, 0x4b, 0x2e, 0x46,
++	0x00, 0x00, 0x21, 0x78, 0x3d, 0x59, 0x2e, 0x4b, 0x00, 0x00, 0x21, 0xb6, 0x09, 0x4d, 0x2e, 0x4b, 0x00, 0x00, 0x21, 0xe8, 0x3d, 0x4b, 0x2e, 0x4d,
++	0x00, 0x00, 0x0d, 0x65, 0x09, 0x59, 0x2e, 0x49, 0x00, 0x00, 0x0d, 0xaf, 0x11, 0x59, 0x2e, 0x46, 0x00, 0x00, 0x0d, 0xc8, 0x39, 0x4b, 0x2e, 0x4b,
++	0x00, 0x00, 0x0e, 0x06, 0x41, 0x54, 0x2e, 0x4b, 0x00, 0x00, 0x0e, 0x38, 0x09, 0x4d, 0x2e, 0x4b, 0x00, 0x00, 0x0e, 0x7d, 0x41, 0x49, 0x2e, 0x59,
++	0x00, 0x00, 0x0e, 0xc7, 0x15, 0x59, 0x2e, 0x46, 0x00, 0x00, 0x0e, 0xe0, 0x3d, 0x4b, 0x2e, 0x4b, 0x00, 0x00, 0x0f, 0x1e, 0x41, 0x4b, 0x2e, 0x54,
++	0x00, 0x00, 0x0f, 0x50, 0x3d, 0x4d, 0x2e, 0x4b, 0x00, 0x00, 0x0e, 0x7d, 0x09, 0x59, 0x2e, 0x49, 0x00, 0x00, 0x0e, 0xc7, 0x15, 0x46, 0x2e, 0x59,
++	0x00, 0x00, 0x0e, 0xe0, 0x39, 0x4b, 0x2e, 0x4b, 0x00, 0x00, 0x0f, 0x1e, 0x41, 0x54, 0x2e, 0x4b, 0x00, 0x00, 0x0f, 0x50, 0x3d, 0x4d, 0x2e, 0x4b,
++	0x00, 0x00, 0x0d, 0x65, 0x09, 0x59, 0x2e, 0x49, 0x00, 0x00, 0x0d, 0xaf, 0x15, 0x46, 0x2e, 0x59, 0x00, 0x00, 0x0d, 0xc8, 0x39, 0x4b, 0x2e, 0x4b,
++	0x00, 0x00, 0x0e, 0x06, 0x41, 0x54, 0x2e, 0x4b, 0x00, 0x00, 0x0e, 0x38,
++};
++
++static u8 const f_racingj2_setup[] = {
++	0x35, 0x51, 0xca, 0xae, 0xa8, 0xf4, 0x00, 0x00, 0xc0, 0x00, 0x00, 0x00, 0x43, 0x33, 0x43, 0x13, 0x0e, 0x70, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x05, 0x00, 0x05, 0x00, 0x09, 0x00,
++	0x10, 0x00, 0x10, 0x00, 0x10, 0x00, 0x10, 0x00, 0x9c, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0xcc, 0x92, 0x33, 0x6d, 0x3c, 0x59, 0x2e, 0x46, 0x00, 0x00, 0x1d, 0x5d, 0x0c, 0x4d, 0x2e, 0x4b, 0x00, 0x00, 0x1d, 0xa7, 0x10, 0x4b, 0x2e, 0x4b,
++	0x00, 0x00, 0x1d, 0xc0, 0x00, 0x59, 0x2e, 0x4f, 0x00, 0x00, 0x1e, 0x36, 0x40, 0x48, 0x2e, 0x4d, 0x00, 0x00, 0x1e, 0x84, 0x3c, 0x59, 0x2e, 0x4b,
++	0x00, 0x00, 0x1e, 0x05, 0x08, 0x48, 0x2e, 0x54, 0x00, 0x00, 0x1e, 0x4f, 0x10, 0x54, 0x2e, 0x54, 0x00, 0x00, 0x1e, 0x68, 0x04, 0x59, 0x2e, 0x46,
++	0x00, 0x00, 0x1e, 0xde, 0x40, 0x54, 0x2e, 0x4d, 0x00, 0x00, 0x1f, 0x2c, 0x38, 0x4b, 0x2e, 0x4b, 0x00, 0x00, 0x1a, 0xf5, 0x0c, 0x4d, 0x2e, 0x4d,
++	0x00, 0x00, 0x1b, 0x3f, 0x14, 0x54, 0x2e, 0x4b, 0x00, 0x00, 0x1b, 0x58, 0x00, 0x49, 0x2e, 0x4b, 0x00, 0x00, 0x1b, 0xd4, 0x40, 0x59, 0x2e, 0x48,
++	0x00, 0x00, 0x1c, 0x1c, 0x00, 0x59, 0x2e, 0x46, 0x00, 0x00, 0x1a, 0x4d, 0x40, 0x59, 0x2e, 0x49, 0x00, 0x00, 0x1a, 0x97, 0x14, 0x54, 0x2e, 0x41,
++	0x00, 0x00, 0x1a, 0xb0, 0x3c, 0x4e, 0x2e, 0x4e, 0x00, 0x00, 0x1b, 0x2c, 0x08, 0x59, 0x2e, 0x4b, 0x00, 0x00, 0x1b, 0x74,
++};
++
++static u8 const f_thrilld_setup[] = {
++	0xfd, 0xa6, 0x92, 0xcb, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x01, 0x0f, 0x01,
++	0x02, 0x01, 0x01, 0x00, 0x00, 0x0b, 0x07, 0x00, 0x14, 0x00, 0x01, 0x01, 0x00, 0x00, 0x0f, 0x0f, 0x02, 0x02, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00,
++	0x01, 0x01, 0x00, 0x01, 0x01, 0x00, 0x00, 0x00, 0x06, 0xa4, 0x04, 0x4c, 0x04, 0x4c, 0x04, 0x4c, 0x04, 0x4c, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x1d, 0x4c, 0xb4, 0x00, 0x44, 0x2e, 0x49, 0x00, 0x1d, 0x56, 0xb2, 0x40, 0x52, 0x2e, 0x56, 0x00, 0x1d, 0x60, 0xb0, 0x80, 0x49, 0x2e, 0x45, 0x00,
++	0x1d, 0x6a, 0xae, 0xc0, 0x56, 0x2e, 0x53, 0x00, 0x1d, 0x74, 0xad, 0x00, 0x45, 0x2e, 0x54, 0x00, 0x1d, 0x7e, 0xab, 0x40, 0x4d, 0x2e, 0x52, 0x00,
++	0x1d, 0x88, 0xa9, 0x80, 0x41, 0x2e, 0x45, 0x00, 0x1d, 0x92, 0xa6, 0x00, 0x53, 0x2e, 0x45, 0x00, 0x1d, 0x9c, 0xa4, 0x40, 0x54, 0x2e, 0x54, 0x00,
++	0x1d, 0xa6, 0xa2, 0x80, 0x45, 0x2e, 0x4d, 0x00, 0x1d, 0xb0, 0xa0, 0xc0, 0x52, 0x2e, 0x41, 0x00, 0x1d, 0xba, 0x9f, 0x00, 0x53, 0x2e, 0x44, 0x00,
++	0x1d, 0xc4, 0x9d, 0x40, 0x50, 0x2e, 0x4e, 0x00, 0x1d, 0xce, 0x9b, 0x80, 0x45, 0x2e, 0x45, 0x00, 0x1d, 0xd8, 0x98, 0x00, 0x45, 0x2e, 0x53, 0x00,
++	0x1d, 0xe2, 0x96, 0x40, 0x44, 0x2e, 0x53, 0x00, 0x1d, 0xec, 0x94, 0x80, 0x4d, 0x2e, 0x54, 0x00, 0x1d, 0xf6, 0x92, 0xc0, 0x41, 0x2e, 0x45, 0x00,
++	0x1e, 0x00, 0x91, 0x00, 0x4e, 0x2e, 0x52, 0x00, 0x1e, 0x0a, 0x8f, 0x40, 0x49, 0x2e, 0x52, 0x00, 0x1e, 0x14, 0x8d, 0x80, 0x41, 0x2e, 0x4f, 0x00,
++	0x1e, 0x1e, 0x8a, 0x00, 0x43, 0x2e, 0x52, 0x00, 0x1e, 0x28, 0x88, 0x40, 0x54, 0x2e, 0x44, 0x00, 0x1e, 0x32, 0x86, 0x80, 0x48, 0x2e, 0x52, 0x00,
++	0x1e, 0x3c, 0x84, 0xc0, 0x52, 0x2e, 0x49, 0x00, 0x1e, 0x46, 0x83, 0x00, 0x49, 0x2e, 0x56, 0x00, 0x1e, 0x50, 0x81, 0x40, 0x4c, 0x2e, 0x45, 0x00,
++	0x1e, 0x5a, 0x7f, 0x80, 0x4c, 0x2e, 0x44, 0x00, 0x1e, 0x64, 0x7c, 0x00, 0x44, 0x2e, 0x52, 0x00, 0x1e, 0x6e, 0x7a, 0x40, 0x52, 0x2e, 0x49, 0x00,
++	0x1d, 0x4c, 0xb4, 0x00, 0x44, 0x2e, 0x49, 0x00, 0x1d, 0x56, 0xb2, 0x40, 0x52, 0x2e, 0x56, 0x00, 0x1d, 0x60, 0xb0, 0x80, 0x49, 0x2e, 0x45, 0x00,
++	0x1d, 0x6a, 0xae, 0xc0, 0x56, 0x2e, 0x53, 0x00, 0x1d, 0x74, 0xad, 0x00, 0x45, 0x2e, 0x54, 0x00, 0x1d, 0x7e, 0xab, 0x40, 0x4d, 0x2e, 0x52, 0x00,
++	0x1d, 0x88, 0xa9, 0x80, 0x41, 0x2e, 0x45, 0x00, 0x1d, 0x92, 0xa6, 0x00, 0x53, 0x2e, 0x45, 0x00, 0x1d, 0x9c, 0xa4, 0x40, 0x54, 0x2e, 0x54, 0x00,
++	0x1d, 0xa6, 0xa2, 0x80, 0x45, 0x2e, 0x4d, 0x00, 0x1d, 0xb0, 0xa0, 0xc0, 0x52, 0x2e, 0x41, 0x00, 0x1d, 0xba, 0x9f, 0x00, 0x53, 0x2e, 0x44, 0x00,
++	0x1d, 0xc4, 0x9d, 0x40, 0x50, 0x2e, 0x4e, 0x00, 0x1d, 0xce, 0x9b, 0x80, 0x45, 0x2e, 0x45, 0x00, 0x1d, 0xd8, 0x98, 0x00, 0x45, 0x2e, 0x53, 0x00,
++	0x1d, 0xe2, 0x96, 0x40, 0x44, 0x2e, 0x53, 0x00, 0x1d, 0xec, 0x94, 0x80, 0x4d, 0x2e, 0x54, 0x00, 0x1d, 0xf6, 0x92, 0xc0, 0x41, 0x2e, 0x45, 0x00,
++	0x1e, 0x00, 0x91, 0x00, 0x4e, 0x2e, 0x52, 0x00, 0x1e, 0x0a, 0x8f, 0x40, 0x49, 0x2e, 0x52, 0x00, 0x1e, 0x14, 0x8d, 0x80, 0x41, 0x2e, 0x4f, 0x00,
++	0x1e, 0x1e, 0x8a, 0x00, 0x43, 0x2e, 0x52, 0x00, 0x1e, 0x28, 0x88, 0x40, 0x54, 0x2e, 0x44, 0x00, 0x1e, 0x32, 0x86, 0x80, 0x48, 0x2e, 0x52, 0x00,
++	0x1e, 0x3c, 0x84, 0xc0, 0x52, 0x2e, 0x49, 0x00, 0x1e, 0x46, 0x83, 0x00, 0x49, 0x2e, 0x56, 0x00, 0x1e, 0x50, 0x81, 0x40, 0x4c, 0x2e, 0x45, 0x00,
++	0x1e, 0x5a, 0x7f, 0x80, 0x4c, 0x2e, 0x44, 0x00, 0x1e, 0x64, 0x7c, 0x00, 0x44, 0x2e, 0x52, 0x00, 0x1e, 0x6e, 0x7a, 0x40, 0x52, 0x2e, 0x49, 0x00,
++	0x1d, 0x4c, 0xb4, 0x00, 0x44, 0x2e, 0x49, 0x00, 0x1d, 0x56, 0xb2, 0x40, 0x52, 0x2e, 0x56, 0x00, 0x1d, 0x60, 0xb0, 0x80, 0x49, 0x2e, 0x45, 0x00,
++	0x1d, 0x6a, 0xae, 0xc0, 0x56, 0x2e, 0x53, 0x00, 0x1d, 0x74, 0xad, 0x00, 0x45, 0x2e, 0x54, 0x00, 0x1d, 0x7e, 0xab, 0x40, 0x4d, 0x2e, 0x52, 0x00,
++	0x1d, 0x88, 0xa9, 0x80, 0x41, 0x2e, 0x45, 0x00, 0x1d, 0x92, 0xa6, 0x00, 0x53, 0x2e, 0x45, 0x00, 0x1d, 0x9c, 0xa4, 0x40, 0x54, 0x2e, 0x54, 0x00,
++	0x1d, 0xa6, 0xa2, 0x80, 0x45, 0x2e, 0x4d, 0x00, 0x1d, 0xb0, 0xa0, 0xc0, 0x52, 0x2e, 0x41, 0x00, 0x1d, 0xba, 0x9f, 0x00, 0x53, 0x2e, 0x44, 0x00,
++	0x1d, 0xc4, 0x9d, 0x40, 0x50, 0x2e, 0x4e, 0x00, 0x1d, 0xce, 0x9b, 0x80, 0x45, 0x2e, 0x45, 0x00, 0x1d, 0xd8, 0x98, 0x00, 0x45, 0x2e, 0x53, 0x00,
++	0x1d, 0xe2, 0x96, 0x40, 0x44, 0x2e, 0x53, 0x00, 0x1d, 0xec, 0x94, 0x80, 0x4d, 0x2e, 0x54, 0x00, 0x1d, 0xf6, 0x92, 0xc0, 0x41, 0x2e, 0x45, 0x00,
++	0x1e, 0x00, 0x91, 0x00, 0x4e, 0x2e, 0x52, 0x00, 0x1e, 0x0a, 0x8f, 0x40, 0x49, 0x2e, 0x52, 0x00, 0x1e, 0x14, 0x8d, 0x80, 0x41, 0x2e, 0x4f, 0x00,
++	0x1e, 0x1e, 0x8a, 0x00, 0x43, 0x2e, 0x52, 0x00, 0x1e, 0x28, 0x88, 0x40, 0x54, 0x2e, 0x44, 0x00, 0x1e, 0x32, 0x86, 0x80, 0x48, 0x2e, 0x52, 0x00,
++	0x1e, 0x3c, 0x84, 0xc0, 0x52, 0x2e, 0x49, 0x00, 0x1e, 0x46, 0x83, 0x00, 0x49, 0x2e, 0x56, 0x00, 0x1e, 0x50, 0x81, 0x40, 0x4c, 0x2e, 0x45, 0x00,
++	0x1e, 0x5a, 0x7f, 0x80, 0x4c, 0x2e, 0x44, 0x00, 0x1e, 0x64, 0x7c, 0x00, 0x44, 0x2e, 0x52, 0x00, 0x1e, 0x6e, 0x7a, 0x40, 0x52, 0x2e, 0x49, 0x00,
++	0x01, 0x31, 0x2d, 0x00, 0x44, 0x2e, 0x49, 0x00, 0x01, 0x2f, 0xa6, 0x60, 0x52, 0x2e, 0x56, 0x01, 0x01, 0x2e, 0x1f, 0xc0, 0x49, 0x2e, 0x45, 0x02,
++	0x01, 0x2c, 0x99, 0x20, 0x56, 0x2e, 0x53, 0x03, 0x01, 0x2b, 0x12, 0x80, 0x45, 0x2e, 0x54, 0x04, 0x01, 0x29, 0x8b, 0xe0, 0x4d, 0x2e, 0x52, 0x05,
++	0x01, 0x28, 0x05, 0x40, 0x41, 0x2e, 0x45, 0x06, 0x01, 0x26, 0x7e, 0xa0, 0x53, 0x2e, 0x45, 0x00, 0x01, 0x24, 0xf8, 0x00, 0x54, 0x2e, 0x54, 0x01,
++	0x01, 0x23, 0x71, 0x60, 0x45, 0x2e, 0x4d, 0x02, 0x01, 0x21, 0xea, 0xc0, 0x52, 0x2e, 0x41, 0x00, 0x01, 0x20, 0x64, 0x20, 0x53, 0x2e, 0x44, 0x01,
++	0x01, 0x1e, 0xdd, 0x80, 0x50, 0x2e, 0x4e, 0x02, 0x01, 0x1d, 0x56, 0xe0, 0x45, 0x2e, 0x45, 0x03, 0x01, 0x1b, 0xd0, 0x40, 0x45, 0x2e, 0x53, 0x04,
++	0x01, 0x1a, 0x49, 0xa0, 0x44, 0x2e, 0x53, 0x05, 0x01, 0x18, 0xc3, 0x00, 0x4d, 0x2e, 0x54, 0x06, 0x01, 0x17, 0x3c, 0x60, 0x41, 0x2e, 0x45, 0x00,
++	0x01, 0x15, 0xb5, 0xc0, 0x4e, 0x2e, 0x52, 0x01, 0x01, 0x14, 0x2f, 0x20, 0x49, 0x2e, 0x52, 0x02, 0x01, 0x12, 0xa8, 0x80, 0x41, 0x2e, 0x4f, 0x00,
++	0x01, 0x11, 0x21, 0xe0, 0x43, 0x2e, 0x52, 0x01, 0x01, 0x0f, 0x9b, 0x40, 0x54, 0x2e, 0x44, 0x02, 0x01, 0x0e, 0x14, 0xa0, 0x48, 0x2e, 0x52, 0x03,
++	0x01, 0x0c, 0x8e, 0x00, 0x52, 0x2e, 0x49, 0x04, 0x01, 0x0b, 0x07, 0x60, 0x49, 0x2e, 0x56, 0x05, 0x01, 0x09, 0x80, 0xc0, 0x4c, 0x2e, 0x45, 0x06,
++	0x01, 0x07, 0xfa, 0x20, 0x4c, 0x2e, 0x44, 0x00, 0x01, 0x06, 0x73, 0x80, 0x44, 0x2e, 0x52, 0x01, 0x01, 0x04, 0xec, 0xe0, 0x52, 0x2e, 0x49, 0x02,
++	0x01, 0x31, 0x2d, 0x00, 0x44, 0x2e, 0x49, 0x00, 0x01, 0x2f, 0xa6, 0x60, 0x52, 0x2e, 0x56, 0x01, 0x01, 0x2e, 0x1f, 0xc0, 0x49, 0x2e, 0x45, 0x02,
++	0x01, 0x2c, 0x99, 0x20, 0x56, 0x2e, 0x53, 0x03, 0x01, 0x2b, 0x12, 0x80, 0x45, 0x2e, 0x54, 0x04, 0x01, 0x29, 0x8b, 0xe0, 0x4d, 0x2e, 0x52, 0x05,
++	0x01, 0x28, 0x05, 0x40, 0x41, 0x2e, 0x45, 0x06, 0x01, 0x26, 0x7e, 0xa0, 0x53, 0x2e, 0x45, 0x00, 0x01, 0x24, 0xf8, 0x00, 0x54, 0x2e, 0x54, 0x01,
++	0x01, 0x23, 0x71, 0x60, 0x45, 0x2e, 0x4d, 0x02, 0x01, 0x21, 0xea, 0xc0, 0x52, 0x2e, 0x41, 0x00, 0x01, 0x20, 0x64, 0x20, 0x53, 0x2e, 0x44, 0x01,
++	0x01, 0x1e, 0xdd, 0x80, 0x50, 0x2e, 0x4e, 0x02, 0x01, 0x1d, 0x56, 0xe0, 0x45, 0x2e, 0x45, 0x03, 0x01, 0x1b, 0xd0, 0x40, 0x45, 0x2e, 0x53, 0x04,
++	0x01, 0x1a, 0x49, 0xa0, 0x44, 0x2e, 0x53, 0x05, 0x01, 0x18, 0xc3, 0x00, 0x4d, 0x2e, 0x54, 0x06, 0x01, 0x17, 0x3c, 0x60, 0x41, 0x2e, 0x45, 0x00,
++	0x01, 0x15, 0xb5, 0xc0, 0x4e, 0x2e, 0x52, 0x01, 0x01, 0x14, 0x2f, 0x20, 0x49, 0x2e, 0x52, 0x02, 0x01, 0x12, 0xa8, 0x80, 0x41, 0x2e, 0x4f, 0x00,
++	0x01, 0x11, 0x21, 0xe0, 0x43, 0x2e, 0x52, 0x01, 0x01, 0x0f, 0x9b, 0x40, 0x54, 0x2e, 0x44, 0x02, 0x01, 0x0e, 0x14, 0xa0, 0x48, 0x2e, 0x52, 0x03,
++	0x01, 0x0c, 0x8e, 0x00, 0x52, 0x2e, 0x49, 0x04, 0x01, 0x0b, 0x07, 0x60, 0x49, 0x2e, 0x56, 0x05, 0x01, 0x09, 0x80, 0xc0, 0x4c, 0x2e, 0x45, 0x06,
++	0x01, 0x07, 0xfa, 0x20, 0x4c, 0x2e, 0x44, 0x00, 0x01, 0x06, 0x73, 0x80, 0x44, 0x2e, 0x52, 0x01, 0x01, 0x04, 0xec, 0xe0, 0x52, 0x2e, 0x49, 0x02,
++	0x01, 0x31, 0x2d, 0x00, 0x44, 0x2e, 0x49, 0x00, 0x01, 0x2f, 0xa6, 0x60, 0x52, 0x2e, 0x56, 0x01, 0x01, 0x2e, 0x1f, 0xc0, 0x49, 0x2e, 0x45, 0x02,
++	0x01, 0x2c, 0x99, 0x20, 0x56, 0x2e, 0x53, 0x03, 0x01, 0x2b, 0x12, 0x80, 0x45, 0x2e, 0x54, 0x04, 0x01, 0x29, 0x8b, 0xe0, 0x4d, 0x2e, 0x52, 0x05,
++	0x01, 0x28, 0x05, 0x40, 0x41, 0x2e, 0x45, 0x06, 0x01, 0x26, 0x7e, 0xa0, 0x53, 0x2e, 0x45, 0x00, 0x01, 0x24, 0xf8, 0x00, 0x54, 0x2e, 0x54, 0x01,
++	0x01, 0x23, 0x71, 0x60, 0x45, 0x2e, 0x4d, 0x02, 0x01, 0x21, 0xea, 0xc0, 0x52, 0x2e, 0x41, 0x00, 0x01, 0x20, 0x64, 0x20, 0x53, 0x2e, 0x44, 0x01,
++	0x01, 0x1e, 0xdd, 0x80, 0x50, 0x2e, 0x4e, 0x02, 0x01, 0x1d, 0x56, 0xe0, 0x45, 0x2e, 0x45, 0x03, 0x01, 0x1b, 0xd0, 0x40, 0x45, 0x2e, 0x53, 0x04,
++	0x01, 0x1a, 0x49, 0xa0, 0x44, 0x2e, 0x53, 0x05, 0x01, 0x18, 0xc3, 0x00, 0x4d, 0x2e, 0x54, 0x06, 0x01, 0x17, 0x3c, 0x60, 0x41, 0x2e, 0x45, 0x00,
++	0x01, 0x15, 0xb5, 0xc0, 0x4e, 0x2e, 0x52, 0x01, 0x01, 0x14, 0x2f, 0x20, 0x49, 0x2e, 0x52, 0x02, 0x01, 0x12, 0xa8, 0x80, 0x41, 0x2e, 0x4f, 0x00,
++	0x01, 0x11, 0x21, 0xe0, 0x43, 0x2e, 0x52, 0x01, 0x01, 0x0f, 0x9b, 0x40, 0x54, 0x2e, 0x44, 0x02, 0x01, 0x0e, 0x14, 0xa0, 0x48, 0x2e, 0x52, 0x03,
++	0x01, 0x0c, 0x8e, 0x00, 0x52, 0x2e, 0x49, 0x04, 0x01, 0x0b, 0x07, 0x60, 0x49, 0x2e, 0x56, 0x05, 0x01, 0x09, 0x80, 0xc0, 0x4c, 0x2e, 0x45, 0x06,
++	0x01, 0x07, 0xfa, 0x20, 0x4c, 0x2e, 0x44, 0x00, 0x01, 0x06, 0x73, 0x80, 0x44, 0x2e, 0x52, 0x01, 0x01, 0x04, 0xec, 0xe0, 0x52, 0x2e, 0x49, 0x02,
++};
++
++void nwktr_state::first_time_setup()
++{
++	timekeeper_device &nvram(*subdevice<timekeeper_device>("m48t58"));
++	auto const set_up = [&nvram] (offs_t start, auto const &setup)
++	{
++		for (offs_t i = 0; i < std::size(setup); i++)
++			if (nvram.read(start + i) != 0)
++				return;
++		for (offs_t i = 0; i < std::size(setup); i++)
++			nvram.write(start + i, setup[i]);
++	};
++	std::string_view const name = machine().system().name;
++	std::string_view const parent = machine().system().parent;
++	if (name == "racingj" || parent == "racingj")
++		set_up(0x40, f_racingj_setup);
++	else if (name == "racingj2" || parent == "racingj2")
++		set_up(0x40, f_racingj2_setup);
++	else if (name == "thrilld" || parent == "thrilld")
++		set_up(0x10, f_thrilld_setup);
++}
++
+ void nwktr_state::machine_reset()
+ {
++	first_time_setup();
++
+ 	m_dsp[0]->set_input_line(INPUT_LINE_RESET, ASSERT_LINE);
+ 	m_dsp[1]->set_input_line(INPUT_LINE_RESET, ASSERT_LINE);
+ 
+@@ -643,10 +778,14 @@
+ 	ADSP21062(config, m_dsp[0], 36_MHz_XTAL);
+ 	m_dsp[0]->set_boot_mode(adsp21062_device::BOOT_MODE_EPROM);
+ 	m_dsp[0]->set_addrmap(AS_DATA, &nwktr_state::sharc_map<0>);
++	m_dsp[0]->enable_recompiler();
++	m_dsp[0]->set_dma_chain_on_pointer(true);
+ 
+ 	ADSP21062(config, m_dsp[1], 36_MHz_XTAL);
+ 	m_dsp[1]->set_boot_mode(adsp21062_device::BOOT_MODE_EPROM);
+ 	m_dsp[1]->set_addrmap(AS_DATA, &nwktr_state::sharc_map<1>);
++	m_dsp[1]->enable_recompiler();
++	m_dsp[1]->set_dma_chain_on_pointer(true);
+ 
+ 	config.set_maximum_quantum(attotime::from_hz(9000));
+ 
+--- a/src/mame/konami/hornet.cpp
++++ b/src/mame/konami/hornet.cpp
+@@ -447,6 +447,7 @@
+ #include "speaker.h"
+ 
+ #include "layout/generic.h"
++#include "sscope.lh"
+ 
+ #define LOG_SYSREG (1 << 1)
+ #define LOG_COMM   (1 << 2)
+@@ -488,6 +489,7 @@
+ 		m_dsw(*this, "DSW"),
+ 		m_eepromout(*this, "EEPROMOUT"),
+ 		m_analog(*this, "ANALOG%u", 1U),
++		m_scope(*this, "SCOPE"),
+ 		m_pcb_digit(*this, "pcbdigit%u", 0U),
+ 		m_cg_view(*this, "cg_view")
+ 	{ }
+@@ -514,6 +516,9 @@
+ 	void jamma_jvs_w(uint8_t data);
+ 
+ 	template <uint8_t Which> uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
++	void first_time_setup();
++	void fix_texture_tiles(screen_device &screen);
++	uint32_t screen_update_sscope(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
+ 	INTERRUPT_GEN_MEMBER(sound_irq);
+ 
+ 	void hornet_map(address_map &map) ATTR_COLD;
+@@ -543,9 +548,14 @@
+ 	required_ioport m_dsw;
+ 	optional_ioport m_eepromout;
+ 	optional_ioport_array<5> m_analog;
++	optional_ioport m_scope;
+ 	output_finder<2> m_pcb_digit;
+ 	memory_view m_cg_view;
+ 
++	bitmap_rgb32 m_scope_bitmap;
++	uint32_t m_texture_tiles = 0; // where the game's table of them is in the work RAM, once known
++	uint32_t m_texture_tiles_frames = 0;
++
+ 	bool m_sound_irq_enabled = false;
+ 	bool m_sndres = false;
+ };
+@@ -631,6 +641,76 @@
+ 	return 0;
+ }
+ 
++// KonamiStation: a big texture is loaded in tiles of 0x2000 texels, each to a base address of its own.  The Voodoo keeps
++// a texture's texels in an order where the bits of S and T alternate, so tile 1 of a 256x256 one is 0x800 texels from its
++// start and tile 2 is 0x2000.  Ours keeps them row by row, and there they follow each other: the game's table says so.
++void hornet_state::fix_texture_tiles(screen_device &screen)
++{
++	static constexpr uint32_t TILES[] = { 0x800, 0x2000, 0x2800, 0x8000, 0x8800, 0xa000, 0xa800, 0x2000, 0x4000, 0x6000, 0x2000, 0x800, 0x2000, 0x2800, 0x800, 0x2000 };
++	static constexpr uint32_t ROWS[] = { 0x2000, 0x4000, 0x6000, 0x8000, 0xa000, 0xc000, 0xe000, 0x2000, 0x4000, 0x6000, 0x2000, 0x2000, 0x4000, 0x6000, 0x2000, 0x2000 };
++
++	uint32_t *const begin = &m_workram[0], *const end = begin + m_workram.bytes() / 4;
++	if (m_texture_tiles == 0)
++	{
++		// the program unpacks itself into the RAM after a reset
++		if ((screen.frame_number() & 15) != 0)
++			return;
++		uint32_t const *const found = std::search(begin, end, std::begin(TILES), std::end(TILES));
++		if (found == end)
++			return;
++		m_texture_tiles = found - begin;
++	}
++	// the self test adds up the program first, long before it loads a texture
++	if (!std::equal(std::begin(TILES), std::end(TILES), begin + m_texture_tiles))
++		m_texture_tiles_frames = 0;
++	else if (++m_texture_tiles_frames >= 300)
++		std::copy(std::begin(ROWS), std::end(ROWS), begin + m_texture_tiles);
++}
++
++// KonamiStation: the main screen, and while the SCOPE button is held the screen inside the rifle's
++// scope as a round picture over its middle
++uint32_t hornet_state::screen_update_sscope(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
++{
++	fix_texture_tiles(screen);
++	screen_update<0>(screen, bitmap, cliprect);
++
++	if (!BIT(m_scope->read(), 0))
++		return 0;
++
++	screen_device &scope(*subdevice<screen_device>("rscreen"));
++	rectangle const &area = scope.visible_area();
++	m_scope_bitmap.resize(scope.width(), scope.height());
++	screen_update<1>(scope, m_scope_bitmap, area);
++
++	// its pixels are 4:3 over 768x236, so a circle there is wider than it is high
++	rectangle const &visible = screen.visible_area();
++	int const cx = visible.width() / 2, cy = visible.height() / 2;
++	int const radius = cy * 15 / 16, rim = radius + std::max(radius / 40, 2);
++	int const span = area.width() * 3 / 4;
++	for (int y = -rim; y <= rim; y++)
++	{
++		if (!cliprect.contains(visible.min_x + cx, visible.min_y + cy + y))
++			continue;
++		u32 *const dest = &bitmap.pix(visible.min_y + cy + y, visible.min_x + cx);
++		int const v = std::clamp((y + radius) * area.height() * 128 / radius, 0, (area.height() - 2) * 256);
++		for (int x = -rim; x <= rim; x++)
++		{
++			int const distance = x * x + y * y;
++			if (distance >= radius * radius)
++			{
++				if (distance < rim * rim)
++					dest[x] = 0;
++				continue;
++			}
++			int const u = (area.width() - span) * 128 + (x + radius) * span * 128 / radius;
++			u32 const *const src0 = &m_scope_bitmap.pix(area.min_y + (v >> 8), area.min_x + (u >> 8));
++			u32 const *const src1 = &m_scope_bitmap.pix(area.min_y + (v >> 8) + 1, area.min_x + (u >> 8));
++			dest[x] = rgbaint_t::bilinear_filter(src0[0], src0[1], src1[0], src1[1], u & 0xff, v & 0xff);
++		}
++	}
++	return 0;
++}
++
+ /*****************************************************************************/
+ 
+ uint8_t hornet_state::sysreg_r(offs_t offset)
+@@ -1212,11 +1292,15 @@
+ 	PORT_DIPSETTING( 0x40, DEF_STR( Off ) )
+ 	PORT_DIPSETTING( 0x00, DEF_STR( On ) )
+ 
++	// KonamiStation: aimed like a light gun, with a button for looking through the scope
+ 	PORT_START("ANALOG1") // Gun Yaw
+-	PORT_BIT( 0x7ff, 0x400, IPT_AD_STICK_X ) PORT_MINMAX(0x000, 0x7ff) PORT_SENSITIVITY(35) PORT_KEYDELTA(20) PORT_CENTERDELTA(0)
++	PORT_BIT( 0x7ff, 0x400, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0x000, 0x7ff) PORT_SENSITIVITY(35) PORT_KEYDELTA(20)
+ 
+ 	PORT_START("ANALOG2") // Gun Pitch
+-	PORT_BIT( 0x7ff, 0x3ff, IPT_AD_STICK_Y ) PORT_MINMAX(0x000, 0x7ff) PORT_SENSITIVITY(35) PORT_KEYDELTA(20) PORT_CENTERDELTA(0) PORT_INVERT
++	PORT_BIT( 0x7ff, 0x3ff, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0x000, 0x7ff) PORT_SENSITIVITY(35) PORT_KEYDELTA(20) PORT_INVERT
++
++	PORT_START("SCOPE")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("Look Through Scope")
+ INPUT_PORTS_END
+ 
+ static INPUT_PORTS_START( sscope2 )
+@@ -1347,8 +1431,55 @@
+ 	m_comm_bank->configure_entries(0, m_comm_board_rom.bytes() / 0x10000, &m_comm_board_rom[0], 0x10000);
+ }
+ 
++// KonamiStation: what the operator would set up in Test mode before Silent Scope starts: the factory settings, the clock,
++// and in both games a rifle that reaches the edges of the screen (its ends of 0 and 0x7ff).  Each part is in the memory twice,
++// and is only written over what the sets come with.
++void hornet_state::first_time_setup()
++{
++	static constexpr struct { uint16_t copy[2]; uint8_t size; uint8_t before[20], after[20]; } SETUP[] = {
++		// Silent Scope
++		{ { 0x0c2, 0x692 }, 20, { }, { 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10, 0x11, 0x00, 0x51, 0x4c } },
++		{ { 0x0dc, 0x6ac }, 16, { }, { 0xfe, 0xc9, 0x01, 0x36, 0xf0, 0x82, 0x07, 0xff, 0x0f, 0x7e, 0x07, 0xff, 0xfb, 0xf4, 0x04, 0x0b } },
++		{ { 0x0f8, 0x6c8 },  2, { }, { 0xff, 0xff } },
++		{ { 0x100, 0x6d0 }, 16, { }, { 0x29, 0x80, 0x00, 0x00, 0x74, 0x09, 0x44, 0x00, 0x00, 0x02, 0x10, 0x00, 0xfe, 0x83, 0x01, 0x7c } },
++		{ { 0x120, 0x6f0 }, 11, { }, { 0x01, 0x12, 0x00, 0x00, 0x2e, 0x07, 0x00, 0x05, 0x1a, 0x0c, 0x1a } },
++		{ { 0x288, 0x858 },  4, { }, { 0xff, 0x72, 0x00, 0x8d } },
++		{ { 0x2c8, 0x898 },  2, { }, { 0xff, 0xff } },
++		// Silent Scope 2
++		{ { 0x0b0, 0x720 }, 16, { 0xf3, 0x26, 0x09, 0x29, 0x0a, 0x4a, 0x06, 0xed, 0x41, 0x4e, 0x4c, 0x47, 0xfc, 0x4b, 0x03, 0xb4 },
++				{ 0xf0, 0x82, 0x07, 0xff, 0x0f, 0x7e, 0x07, 0xff, 0x41, 0x4e, 0x4c, 0x47, 0xfa, 0xd2, 0x05, 0x2d } }
++	};
++	timekeeper_device &nvram(*subdevice<timekeeper_device>("m48t58"));
++	auto const has = [&nvram] (auto const &part)
++	{
++		for (offs_t const start : part.copy)
++			for (offs_t i = 0; i < part.size; i++)
++				if (nvram.read(start + i) != part.before[i])
++					return false;
++		return true;
++	};
++	auto const write = [&nvram] (auto const &part)
++	{
++		for (offs_t const start : part.copy)
++			for (offs_t i = 0; i < part.size; i++)
++				nvram.write(start + i, part.after[i]);
++	};
++
++	std::string_view const name = machine().system().name;
++	if (name.starts_with("sscope2"))
++	{
++		if (has(SETUP[7]))
++			write(SETUP[7]);
++	}
++	else if (std::all_of(&SETUP[0], &SETUP[7], has))
++		std::for_each(&SETUP[0], &SETUP[7], write);
++}
++
+ void hornet_state::machine_reset()
+ {
++	if (m_scope.found())
++		first_time_setup();
++
+ 	m_dsp[0]->set_input_line(INPUT_LINE_RESET, ASSERT_LINE);
+ 	if (m_dsp[1].found())
+ 		m_dsp[1]->set_input_line(INPUT_LINE_RESET, ASSERT_LINE);
+@@ -1514,6 +1645,11 @@
+ 	m_dsp[1]->set_boot_mode(adsp21062_device::BOOT_MODE_EPROM);
+ 	m_dsp[1]->set_addrmap(AS_DATA, &hornet_state::sharc_map<1>);
+ 
++	m_dsp[0]->enable_recompiler();
++	m_dsp[1]->enable_recompiler();
++	m_dsp[0]->set_dma_chain_on_pointer(true);
++	m_dsp[1]->set_dma_chain_on_pointer(true);
++
+ 	m_k037122[0]->set_screen("lscreen");
+ 
+ 	K037122(config, m_k037122[1]); // unknown input clock
+@@ -1538,7 +1674,7 @@
+ 	screen_device &lscreen(SCREEN(config, "lscreen", SCREEN_TYPE_RASTER));
+ 	// default 24KHz parameter in both 037122 and voodoo, input clock correct? (58~Hz Vsync, 50MHz/3 or 64MHz/4?)
+ 	lscreen.set_raw(64_MHz_XTAL / 4, 644, 41, 41 + 512, 428, 27, 27 + 384);
+-	lscreen.set_screen_update(FUNC(hornet_state::screen_update<0>));
++	lscreen.set_screen_update(FUNC(hornet_state::screen_update_sscope));
+ 
+ 	screen_device &rscreen(SCREEN(config, "rscreen", SCREEN_TYPE_RASTER)); // for scope
+ 	// scope screen is 15khz, verified default parameter in both 037122 and voodoo, input clock correct? (60~Hz Vsync, 50MHz/3 or 64MHz/4?)
+@@ -3715,50 +3851,50 @@
+ GAME(  1998, thrilldgkk,  thrilld,  hornet_lan, thrilld_gp, hornet_state, init_hornet, ROT0, "Konami", "Thrill Drive (ver GK713K*B)", MACHINE_NOT_WORKING | MACHINE_IMPERFECT_SOUND | MACHINE_SUPPORTS_SAVE )
+ 
+ // Revisions C and D removed Japanese region support but introduced Voodoo 2 support.
+-GAMEL( 1999, sscope,   0,      sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAD, Ver 1.33)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopee,  sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAD, Ver 1.33)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopea,  sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAD, Ver 1.33)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeuc, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAC, Ver 1.30)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeec, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAC, Ver 1.30)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeac, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAC, Ver 1.30)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeub, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAB, Ver 1.20)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeeb, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAB, Ver 1.20)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeab, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAB, Ver 1.20)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopejb, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver JAB, Ver 1.20)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeua, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAA, Ver 1.00)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeea, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAA, Ver 1.00)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeaa, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAA, Ver 1.00)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeja, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver JAA, Ver 1.00)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
++GAMEL( 1999, sscope,   0,      sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAD, Ver 1.33)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopee,  sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAD, Ver 1.33)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopea,  sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAD, Ver 1.33)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeuc, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAC, Ver 1.30)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeec, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAC, Ver 1.30)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeac, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAC, Ver 1.30)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeub, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAB, Ver 1.20)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeeb, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAB, Ver 1.20)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeab, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAB, Ver 1.20)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopejb, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver JAB, Ver 1.20)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeua, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAA, Ver 1.00)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeea, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAA, Ver 1.00)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeaa, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAA, Ver 1.00)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeja, sscope, sscope, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver JAA, Ver 1.00)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
+ // This version of Silent Scope runs on GQ871 video boards (Voodoo 2 instead of Voodoo 1). Only revisions C and D of the available program ROMs have support for Voodoo 2.
+-GAMEL( 1999, sscopevd2,   sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAD, Ver 1.33, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeevd2,  sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAD, Ver 1.33, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeavd2,  sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAD, Ver 1.33, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeucvd2, sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAC, Ver 1.30, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeecvd2, sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAC, Ver 1.30, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-GAMEL( 1999, sscopeacvd2, sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAC, Ver 1.30, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_dualhsxs )
+-
+-GAMEL( 2000, sscope2,   0,       sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAD, Ver 1.03)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2e,  sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAD, Ver 1.03)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2j,  sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAD, Ver 1.03)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2a,  sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAD, Ver 1.03)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2uc, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAC, Ver 1.02)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2ec, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAC, Ver 1.02)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2jc, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAC, Ver 1.02)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2ac, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAC, Ver 1.02)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2ub, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAB, Ver 1.01)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2eb, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAB, Ver 1.01)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2jb, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAB, Ver 1.01)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2ab, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAB, Ver 1.01)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
++GAMEL( 1999, sscopevd2,   sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAD, Ver 1.33, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeevd2,  sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAD, Ver 1.33, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeavd2,  sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAD, Ver 1.33, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeucvd2, sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver UAC, Ver 1.30, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeecvd2, sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver EAC, Ver 1.30, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++GAMEL( 1999, sscopeacvd2, sscope, sscope_voodoo2, sscope, hornet_state, init_sscope, ROT0, "Konami", "Silent Scope (ver AAC, Ver 1.30, GQ871 Voodoo 2 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE, layout_sscope )
++
++GAMEL( 2000, sscope2,   0,       sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAD, Ver 1.03)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2e,  sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAD, Ver 1.03)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2j,  sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAD, Ver 1.03)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2a,  sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAD, Ver 1.03)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2uc, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAC, Ver 1.02)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2ec, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAC, Ver 1.02)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2jc, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAC, Ver 1.02)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2ac, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAC, Ver 1.02)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2ub, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAB, Ver 1.01)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2eb, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAB, Ver 1.01)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2jb, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAB, Ver 1.01)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2ab, sscope2, sscope2, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAB, Ver 1.01)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
+ // These versions of Silent Scope 2 run on GN715 video boards (Voodoo 1 instead of Voodoo 2)
+-GAMEL( 2000, sscope2vd1,   sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAD, Ver 1.03, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2evd1,  sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAD, Ver 1.03, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2jvd1,  sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAD, Ver 1.03, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2avd1,  sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAD, Ver 1.03, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2ucvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAC, Ver 1.02, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2ecvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAC, Ver 1.02, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2jcvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAC, Ver 1.02, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2acvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAC, Ver 1.02, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2ubvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAB, Ver 1.01, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2ebvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAB, Ver 1.01, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2jbvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAB, Ver 1.01, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
+-GAMEL( 2000, sscope2abvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAB, Ver 1.01, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_dualhsxs )
++GAMEL( 2000, sscope2vd1,   sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAD, Ver 1.03, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2evd1,  sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAD, Ver 1.03, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2jvd1,  sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAD, Ver 1.03, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2avd1,  sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAD, Ver 1.03, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2ucvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAC, Ver 1.02, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2ecvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAC, Ver 1.02, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2jcvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAC, Ver 1.02, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2acvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAC, Ver 1.02, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2ubvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Dark Silhouette (ver UAB, Ver 1.01, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2ebvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Fatal Judgement (ver EAB, Ver 1.01, GN715 Voodoo 1 video board)",  MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2jbvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver JAB, Ver 1.01, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
++GAMEL( 2000, sscope2abvd1, sscope2, sscope2_voodoo1, sscope2, sscope2_state, init_sscope2, ROT0, "Konami", "Silent Scope 2 : Innocent Sweeper (ver AAB, Ver 1.01, GN715 Voodoo 1 video board)", MACHINE_IMPERFECT_SOUND | MACHINE_NOT_WORKING | MACHINE_SUPPORTS_SAVE | MACHINE_NODEVICE_LAN, layout_sscope )
+--- a/src/devices/cpu/sharc/sharc.cpp
++++ b/src/devices/cpu/sharc/sharc.cpp
+@@ -393,7 +393,11 @@
+ 
+ 		case 0x37:      // DMA status
+ 		{
+-			return m_core->dma_status;
++			// A transfer counts as busy as soon as it is enabled.  The recompiler can read this before the delayed start.
++			uint32_t status = m_core->dma_status;
++			if (m_enable_drc && !m_core->delayed_iop_timer->expire().is_never() && (m_core->iop_delayed_data & 0x1))
++				status |= 1 << (m_core->iop_delayed_reg - 0x1c + 6);
++			return status;
+ 		}
+ 		default:
+ 		if (!machine().side_effects_disabled())
+--- a/src/osd/modules/osdwindow.cpp
++++ b/src/osd/modules/osdwindow.cpp
+@@ -139,6 +139,10 @@
+ 	if ((!*view || !strcmp(view, "auto")) && (*defview && strcmp(defview, "auto")))
+ 		view = defview;
+ 
++	// KonamiStation: Silent Scope's layout has its main screen alone, which "auto" passes over for a view with every screen
++	if (!strcmp(view, "auto"))
++		view = "Main Screen";
++
+ 	// query the video system to help us pick a view
+ 	int viewindex = m_target->configured_view(view, index, video_config.numscreens);
+ 
+--- a/src/devices/video/voodoo_render.cpp
++++ b/src/devices/video/voodoo_render.cpp
+@@ -3274,6 +3274,157 @@
+ 	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x0002173D, 0x00000007, 0xFFFFFFFF ) //    45495    9482000
+ 	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x00021739, 0x00000007, 0xFFFFFFFF ) //      423    9047000
+ 
++	// KonamiStation: mocapb, from play
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x0002167B, 0x00000087, 0xFFFFFFFF ) //    71906  273239000
++	RASTERIZER( 0x0B, 0x10484104, 0x0004511D, 0x00000000, 0x0002167B, 0x000000C7, 0x000000C7 ) //    12611  201098000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x0002167B, 0x00000A87, 0xFFFFFFFF ) //    31179  160660000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x0002167B, 0x00000AC7, 0xFFFFFFFF ) //  1797218  140218000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004411D, 0x00000000, 0x0002167B, 0x00000AC7, 0x00000AC7 ) //    55444  110270000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x0002167B, 0x00000AC7, 0xFFFFFFFF ) //   161655   87167000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x0002167B, 0x000000C7, 0xFFFFFFFF ) //    24777   84004000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000000, 0x0002167B, 0x00000A87, 0x00000A87 ) //    14734   68534000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000000, 0x0002167B, 0x00000087, 0x00000087 ) //    24573   63426000
++	RASTERIZER( 0x05, 0x11022401, 0x0004421D, 0x00000000, 0x0002167B, 0x00000AC7, 0xFFFFFFFF ) //   231542   45676000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x0002167B, 0x00000A87, 0x00000A87 ) //    13813   28897000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x0002166B, 0x000000C0, 0x000000C0 ) //    17573   27828000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x00021679, 0x00000AC6, 0xFFFFFFFF ) //    38036   27290000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x0002126B, 0x00000AC6, 0xFFFFFFFF ) //   155330   22728000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x00021679, 0x00000A06, 0xFFFFFFFF ) //      218   21430000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x0002167B, 0x00000A87, 0xFFFFFFFF ) //   106895   21073000
++	RASTERIZER( 0x05, 0x10482405, 0x0004241D, 0x00000000, 0x0002167B, 0x00000AC7, 0xFFFFFFFF ) //   135077   20752000
++
++	// KonamiStation: p9112, from play
++	RASTERIZER( 0x05, 0x11022401, 0x0004511F, 0x00000000, 0x0002127B, 0x000000C7, 0xFFFFFFFF ) //     1544   27282000
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x0002176B, 0x000000C0, 0x000000C0 ) //    81832    5237000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511F, 0x00000000, 0x0002166B, 0x000000C6, 0xFFFFFFFF ) //     2816    4077000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511F, 0x00000000, 0x0002166B, 0x000000C6, 0x000000C6 ) //      182    4066000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511F, 0x00000041, 0x0002167B, 0x000000C7, 0xFFFFFFFF ) //    39064    3829000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511F, 0x00000000, 0x0002166B, 0x00000AC6, 0xFFFFFFFF ) //      432    3704000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511F, 0x00000041, 0x0002167B, 0x000000C7, 0x000000C7 ) //    22214    2426000
++	RASTERIZER( 0x05, 0x11022401, 0x00000000, 0x00000041, 0x0002177B, 0x00000AC7, 0xFFFFFFFF ) //   109156    2306000
++	RASTERIZER( 0x0B, 0x11022401, 0x00000000, 0x00000041, 0x0002177B, 0x00000AC7, 0x00000AC7 ) //   125865    2083000
++	RASTERIZER( 0x0B, 0x10484104, 0x00045110, 0x00000000, 0x0002137B, 0x000000C7, 0x000000C7 ) //     2158    1682000
++	RASTERIZER( 0x0B, 0x11022401, 0x00000000, 0x00000041, 0x0000177B, 0x00000AC7, 0x00000AC7 ) //     6786     824000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511F, 0x00000041, 0x0002167B, 0x00000AC7, 0xFFFFFFFF ) //      276     743000
++	RASTERIZER( 0x05, 0x10484104, 0x0004411F, 0x00000000, 0x0000127B, 0x00000007, 0xFFFFFFFF ) //      962     730000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004421F, 0x00000000, 0x000012DB, 0x000008C7, 0x000008C7 ) //       59     712000
++
++	// KonamiStation: sscopefh, from play
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0000167F, 0x00000A07, 0x00000A07 ) //    38996   84346000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x000216FF, 0x00000AC7, 0xFFFFFFFF ) //     1840   45217000
++	RASTERIZER( 0x0B, 0x10484104, 0x0004511D, 0x00000041, 0x0002167F, 0x00000087, 0x00000087 ) //    24794   38040000
++	RASTERIZER( 0x05, 0x10482405, 0x0004041D, 0x00000041, 0x0000167F, 0x00000A07, 0xFFFFFFFF ) //    69611   29031000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000041, 0x0000167F, 0x00000A07, 0x00000A07 ) //     9087   26017000
++	RASTERIZER( 0x0B, 0x10484104, 0x0004511D, 0x00000041, 0x0000167F, 0x00000087, 0x00000087 ) //     1922   24671000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000000, 0x0002167F, 0x00000A07, 0x00000A07 ) //     6311   19955000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x0000167F, 0x00000A07, 0xFFFFFFFF ) //    88282   19263000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x000216FF, 0x00000A07, 0xFFFFFFFF ) //     1512   16514000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000000, 0x000216FF, 0x00000001, 0x00000001 ) //     3904   15990000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000000, 0x000216FF, 0x00000AC7, 0x00000AC7 ) //     2178   13939000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x0002167F, 0x00000AC7, 0xFFFFFFFF ) //    89676   13842000
++	RASTERIZER( 0x05, 0x11022401, 0x00000000, 0x00000000, 0x00001269, 0x00000AC6, 0xFFFFFFFF ) //      408   13369000
++	RASTERIZER( 0x05, 0x11022401, 0x00042210, 0x00000000, 0x00021279, 0x00000AC7, 0xFFFFFFFF ) //     6436   12809000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x0000167F, 0x00000A07, 0xFFFFFFFF ) //     2408   12779000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004411D, 0x00000000, 0x0002127F, 0x000000C7, 0x000000C7 ) //    15670   11554000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000000, 0x000216FF, 0x000000C7, 0x000000C7 ) //      756   11450000
++	RASTERIZER( 0x05, 0x10482405, 0x0004411D, 0x00000000, 0x0002127F, 0x000000C7, 0xFFFFFFFF ) //     3284   10926000
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x000216FF, 0x000000C7, 0xFFFFFFFF ) //    26510   10079000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x000016FF, 0x00000AC6, 0xFFFFFFFF ) //     2178    8920000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x000216FF, 0x00000007, 0xFFFFFFFF ) //      756    8256000
++	RASTERIZER( 0x0B, 0x10484104, 0x0004411D, 0x00000000, 0x000216FF, 0x000000C7, 0x000000C7 ) //      360    8114000
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x000216FF, 0x000000C6, 0xFFFFFFFF ) //    36548    7015000
++	RASTERIZER( 0x05, 0x11022401, 0x00040410, 0x00000000, 0x00001269, 0x00000AC6, 0xFFFFFFFF ) //      204    6632000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x00000AC7, 0xFFFFFFFF ) //   676688    5719000
++	RASTERIZER( 0x05, 0x11022401, 0x00045110, 0x00000000, 0x00021269, 0x00000AC7, 0xFFFFFFFF ) //      928    5701000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004411D, 0x00000000, 0x0000166D, 0x00000AC7, 0x00000AC7 ) //     8518    5475000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x00000AC7, 0x00000AC7 ) //   454289    5286000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x000216FF, 0x000000C7, 0xFFFFFFFF ) //     1858    5255000
++	RASTERIZER( 0x05, 0x10482405, 0x00044110, 0x00000000, 0x00001269, 0x00000A06, 0xFFFFFFFF ) //      816    4974000
++
++	// KonamiStation: racingj, from play
++	RASTERIZER( 0x0B, 0x01420031, 0x00005110, 0x00000000, 0x0003027B, 0x08442AC7, 0x00000AC7 ) //    33939  136347000
++	RASTERIZER( 0x0B, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x08442A07, 0x00000A07 ) //    98487  100904000
++	RASTERIZER( 0x05, 0x01420031, 0x00005110, 0x00000000, 0x0003027B, 0x00000AC7, 0xFFFFFFFF ) //    27435   90570000
++	RASTERIZER( 0x05, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x00000A87, 0xFFFFFFFF ) //   289298   25480000
++	RASTERIZER( 0x05, 0x01260031, 0x00005110, 0x00000001, 0x0003067B, 0x00000AC7, 0xFFFFFFFF ) //     2526   20692000
++	RASTERIZER( 0x0B, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x08442A87, 0x00000A87 ) //   198200   16440000
++	RASTERIZER( 0x0B, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x08442AC7, 0x00000AC7 ) //   138782   15213000
++	RASTERIZER( 0x05, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x00000AC7, 0xFFFFFFFF ) //   165871   14281000
++	RASTERIZER( 0x05, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x00000A07, 0xFFFFFFFF ) //    67233   11311000
++	RASTERIZER( 0x05, 0x03662831, 0x00005110, 0x00000000, 0x0003067B, 0x00000AC7, 0xFFFFFFFF ) //   135096   10677000
++	RASTERIZER( 0x0B, 0x01260031, 0x00005110, 0x00000001, 0x0003027B, 0x08442AC7, 0x00000AC7 ) //    24198    6932000
++
++	// KonamiStation: racingj2, from play
++	RASTERIZER( 0x0B, 0x01420031, 0x00005110, 0x00000000, 0x0003027B, 0x08442A87, 0x00000A87 ) //    67493  308789000
++	RASTERIZER( 0x0B, 0x01262831, 0x00005110, 0x00000001, 0x0003027B, 0x08442AC7, 0x00000AC7 ) //    55210   83410000
++	RASTERIZER( 0x0B, 0x01260031, 0x00005110, 0x00000001, 0x0003067B, 0x08442A07, 0x00000A07 ) //   108143   53086000
++	RASTERIZER( 0x0B, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x08442AC1, 0x00000AC1 ) //    32930   45636000
++	RASTERIZER( 0x05, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x00000A47, 0xFFFFFFFF ) //    24405   31233000
++	RASTERIZER( 0x05, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x00000AC1, 0xFFFFFFFF ) //    31755   26269000
++	RASTERIZER( 0x05, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x00000A81, 0xFFFFFFFF ) //    31852   19053000
++	RASTERIZER( 0x05, 0x01260031, 0x00005110, 0x00000001, 0x0003067B, 0x00000A87, 0xFFFFFFFF ) //    41696   13427000
++	RASTERIZER( 0x0B, 0x01260031, 0x00005110, 0x00000001, 0x0003067B, 0x08442A87, 0x00000A87 ) //    23306   10083000
++	RASTERIZER( 0x0B, 0x01422831, 0x00005110, 0x00000001, 0x0003067B, 0x08442A81, 0x00000A81 ) //     6501    8063000
++
++	// KonamiStation: thrilld, from play
++	RASTERIZER( 0x05, 0x00006C15, 0x00000000, 0x00000001, 0x000306F9, 0x00000A87, 0xFFFFFFFF ) //    23960  127008000
++	RASTERIZER( 0x05, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000047, 0xFFFFFFFF ) //   153556   54394000
++	RASTERIZER( 0x0B, 0x01446235, 0x00005110, 0x00000000, 0x0003069B, 0x00000AC7, 0x00000AC7 ) //      704   34603000
++	RASTERIZER( 0x05, 0x00006C15, 0x00000000, 0x00000001, 0x000306FB, 0x00000A87, 0xFFFFFFFF ) //     1326   20578000
++	RASTERIZER( 0x0B, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000087, 0x00000087 ) //    39887   17323000
++	RASTERIZER( 0x05, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000087, 0xFFFFFFFF ) //    50927   15731000
++	RASTERIZER( 0x0B, 0x01446235, 0x00005110, 0x00000000, 0x000306F9, 0x00000AC7, 0x00000AC7 ) //      304   14942000
++	RASTERIZER( 0x05, 0x01402C39, 0x00005110, 0x00000001, 0x000306F9, 0x00000A87, 0xFFFFFFFF ) //      577   12582000
++	RASTERIZER( 0x0B, 0x00002C15, 0x0000000D, 0x00000001, 0x00030679, 0x00000AC7, 0x00000AC7 ) //   276313   11704000
++	RASTERIZER( 0x05, 0x00002C15, 0x0000000D, 0x00000001, 0x00030679, 0x00000AC7, 0xFFFFFFFF ) //   273917   11157000
++	RASTERIZER( 0x0B, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000047, 0x00000047 ) //    13354   10236000
++	RASTERIZER( 0x0B, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000AC7, 0x00000AC7 ) //    54830   10131000
++	RASTERIZER( 0x0B, 0x03446235, 0x00005110, 0x00000001, 0x000306F9, 0x00000AC7, 0x00000AC7 ) //      204   10027000
++	RASTERIZER( 0x05, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000007, 0xFFFFFFFF ) //     8940    9893000
++	RASTERIZER( 0x05, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x000000C7, 0xFFFFFFFF ) //    23862    9481000
++	RASTERIZER( 0x0B, 0x00586035, 0x0000511B, 0x00000001, 0x0003067B, 0x000000C7, 0x000000C7 ) //     2121    9330000
++	RASTERIZER( 0x05, 0x00586035, 0x0000511B, 0x00000001, 0x0003067B, 0x000000C7, 0xFFFFFFFF ) //     2348    9111000
++	RASTERIZER( 0x0B, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000007, 0x00000007 ) //    10751    9089000
++	RASTERIZER( 0x0B, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x000000C7, 0x000000C7 ) //    24645    6859000
++	RASTERIZER( 0x05, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000A87, 0xFFFFFFFF ) //     4918    4692000
++	RASTERIZER( 0x05, 0x00006C15, 0x0000000B, 0x00000001, 0x00030679, 0x00000AC7, 0xFFFFFFFF ) //    39140    4081000
++	RASTERIZER( 0x05, 0x00006C15, 0x0000000B, 0x00000001, 0x0003067B, 0x00000AC7, 0xFFFFFFFF ) //    20519    3884000
++
++	// KonamiStation: sscope, from play
++	RASTERIZER( 0x05, 0x01424031, 0x00000119, 0x00000000, 0x000306FB, 0x00000A87, 0xFFFFFFFF ) //     1152   56623000
++	RASTERIZER( 0x05, 0x01426831, 0x00000009, 0x00000001, 0x0003067B, 0x00000007, 0xFFFFFFFF ) //    15212   39818000
++	RASTERIZER( 0x05, 0x01264031, 0x00005119, 0x00000000, 0x000302FB, 0x00000A87, 0xFFFFFFFF ) //      284   27918000
++	RASTERIZER( 0x05, 0x01264031, 0x00005119, 0x00000000, 0x000302FB, 0x000000C7, 0xFFFFFFFF ) //      904   22216000
++	RASTERIZER( 0x05, 0x01426831, 0x00000009, 0x00000001, 0x0003067B, 0x00000A07, 0xFFFFFFFF ) //    13334   19466000
++	RASTERIZER( 0x05, 0x01426831, 0x00000009, 0x00000001, 0x0003067B, 0x000000C7, 0xFFFFFFFF ) //   174333   16553000
++	RASTERIZER( 0x05, 0x01426831, 0x00000009, 0x00000001, 0x0003067B, 0x00000087, 0xFFFFFFFF ) //    54910   10551000
++	RASTERIZER( 0x05, 0x01260231, 0x00005119, 0x00000000, 0x0003027B, 0x00000AC7, 0xFFFFFFFF ) //     2676    9604000
++	RASTERIZER( 0x05, 0x01426831, 0x00000009, 0x00000001, 0x0003067B, 0x00000A87, 0xFFFFFFFF ) //    27865    9475000
++	RASTERIZER( 0x05, 0x01424031, 0x00005119, 0x00000000, 0x0003067B, 0x00000AC7, 0xFFFFFFFF ) //    76451    8643000
++	RASTERIZER( 0x05, 0x01264031, 0x00005119, 0x00000000, 0x000302FB, 0x00000AC7, 0xFFFFFFFF ) //    12940    8416000
++	RASTERIZER( 0x05, 0x01260231, 0x00005119, 0x00000000, 0x0003067B, 0x00000AC7, 0xFFFFFFFF ) //     1344    6876000
++	RASTERIZER( 0x05, 0x01264031, 0x00005119, 0x00000000, 0x0003027B, 0x00000AC7, 0xFFFFFFFF ) //     7682    6188000
++	RASTERIZER( 0x05, 0x01426831, 0x00000009, 0x00000001, 0x0003067B, 0x00000AC7, 0xFFFFFFFF ) //   194759    4609000
++	RASTERIZER( 0x05, 0x01266831, 0x00005119, 0x00000001, 0x0003067B, 0x00000AC7, 0xFFFFFFFF ) //    18382    4143000
++	RASTERIZER( 0x05, 0x01266831, 0x00005119, 0x00000000, 0x000302FB, 0x00000AC7, 0xFFFFFFFF ) //     6972    4118000
++
++	// KonamiStation: sscope2, from play
++	RASTERIZER( 0x05, 0x01264031, 0x00005110, 0x00000000, 0x000312FF, 0x000000C7, 0xFFFFFFFF ) //      244   23986000
++	RASTERIZER( 0x05, 0x01264031, 0x00005119, 0x00000000, 0x000312FF, 0x00000AC7, 0xFFFFFFFF ) //     1830   18790000
++	RASTERIZER( 0x05, 0x01270031, 0x00000009, 0x00000000, 0x000312FF, 0x000000C7, 0xFFFFFFFF ) //      188   18481000
++	RASTERIZER( 0x05, 0x01264031, 0x00005019, 0x00000000, 0x000312FF, 0x000000C7, 0xFFFFFFFF ) //      188   18481000
++	RASTERIZER( 0x05, 0x01262431, 0x00004419, 0x00000000, 0x000312FF, 0x000000C7, 0xFFFFFFFF ) //      291   18462000
++	RASTERIZER( 0x05, 0x01264031, 0x00005110, 0x00000000, 0x000312FF, 0x00000AC7, 0xFFFFFFFF ) //     3606   17121000
++	RASTERIZER( 0x05, 0x01426831, 0x00000009, 0x00000001, 0x0003167F, 0x000000C7, 0xFFFFFFFF ) //    10479   14939000
++	RASTERIZER( 0x05, 0x01424031, 0x00000119, 0x00000000, 0x000316FF, 0x00000A87, 0xFFFFFFFF ) //      252   12386000
++	RASTERIZER( 0x00, 0x01424032, 0x00000009, 0x00000000, 0x000312FF, 0xFFFFFFFF, 0xFFFFFFFF ) //     1264    9792000
++	RASTERIZER( 0x05, 0x01266831, 0x00005119, 0x00000001, 0x0003167F, 0x00000AC7, 0xFFFFFFFF ) //    25078    6412000
++	RASTERIZER( 0x05, 0x01260231, 0x00005119, 0x00000000, 0x0003127F, 0x000000C7, 0xFFFFFFFF ) //      876    6053000
++	RASTERIZER( 0x05, 0x01264031, 0x00005110, 0x00000000, 0x0003165F, 0x00000AC7, 0xFFFFFFFF ) //   284463    3688000
++	RASTERIZER( 0x05, 0x01264031, 0x00005110, 0x00000000, 0x0003167F, 0x00000AC7, 0xFFFFFFFF ) //   284463    3688000
++	RASTERIZER( 0x05, 0x01260231, 0x00005119, 0x00000000, 0x0003167F, 0x000000C7, 0xFFFFFFFF ) //      128    3246000
++	RASTERIZER( 0x05, 0x01266831, 0x00005119, 0x00000001, 0x0003167F, 0x00000A07, 0xFFFFFFFF ) //      898    2960000
++
+ 	{ nullptr, rasterizer_params(0xffffffff) }
+ };
+ 
+--- a/src/mame/layout/sscope.lay
++++ b/src/mame/layout/sscope.lay
+@@ -0,0 +1,13 @@
++<?xml version="1.0"?>
++<!--
++license:CC0-1.0
++
++KonamiStation: the main screen alone. The driver draws the one inside the rifle's scope over it.
++-->
++<mamelayout version="2">
++	<view name="Main Screen">
++		<screen index="0">
++			<bounds x="0" y="0" width="4" height="3" />
++		</screen>
++	</view>
++</mamelayout>

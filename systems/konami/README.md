@@ -5,7 +5,7 @@
 Konami's 3D arcade boards of 1995 to 2002 on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
 on the Station interface ([SwanStationPS5](https://github.com/darkxex/SwanStationPS5)'s, by AngelXex).
 
-**A test build**: the games of five boards, with their speed on screen. MAME's PowerPC recompiler runs on the
+**A test build**: the games of six boards, with their speed on screen. MAME's PowerPC recompiler runs on the
 console.
 
 | Game | Board | Sets (MAME 0.289), in the version menu's order |
@@ -16,8 +16,13 @@ console.
 | GTI Club | GTI Club | `gticlubu`, `gticlub`, `gticluba`, `gticlubj` |
 | Solar Assault | GTI Club | `slrasslt`, `slrassltj`, `slrassltj1` |
 | Hang Pilot | GTI Club | `hangpltu`, `hangplt` |
+| Racing Jam | NWK-TR | `racingj`, `racingje`, `racingja`, `racingjj`, and each with `m` or `n` after `racingj` |
+| Racing Jam: Chapter II | NWK-TR | `racingj2`, `racingj2e`, `racingj2a`, `racingj2j`, and each with `m` or `n` after `racingj2` |
+| Thrill Drive | NWK-TR | `thrilld`, `thrilldb`, `thrillde`, `thrilldbe`, `thrillda`, `thrilldab`, `thrilldba`, `thrilldbab`, `thrilldj`, `thrilldja`, `thrilldbj`, `thrilldbja` |
 | Gradius IV | Hornet | `gradius4u`, `gradius4ua`, `gradius4`, `gradius4a`, `gradius4ja`, `gradius4aa` |
 | NBA Play By Play | Hornet | `nbapbp`, `nbapbpua`, `nbaatw`, `nbaatwa`, `nbapbpa`, `nbapbpaa`, `nbapbpj`, `nbapbpja` |
+| Silent Scope | Hornet | `sscope`, `sscopeuc`, `sscopeub`, `sscopeua`, `sscopee`, `sscopeec`, `sscopeeb`, `sscopeea`, `sscopea`, `sscopeac`, `sscopeab`, `sscopeaa`, `sscopejb`, `sscopeja` |
+| Silent Scope 2 | Hornet | `sscope2`, `sscope2uc`, `sscope2ub`, `sscope2e`, `sscope2ec`, `sscope2eb`, `sscope2a`, `sscope2ac`, `sscope2ab`, `sscope2j`, `sscope2jc`, `sscope2jb` |
 | Thrill Drive 2 | Viper | `thrild2`, `thrild2a`, `thrild2j` |
 | GTI Club 2: Corso Italiano | Viper | `gticlub2ea`, `gticlub2` |
 | Xtrial Racing | Viper | `xtrial` |
@@ -27,12 +32,15 @@ console.
 | Police 911 / Police 24/7 | Viper | `p911ud`, `p911ed`, `p911` |
 | Silent Scope EX | Viper | `sscopexu`, `sscopex` |
 | Tsurugi | Viper | `tsurugi` |
+| Police 911 2 | Viper | `p9112` |
+| Silent Scope Fortune Hunter | Viper | `sscopefh` |
+| Mocap Boxing | Viper | `mocapb`, `mocapbj` |
 | Total Vice | M2 | `totlvice` |
 | Evil Night / Hell Night | M2 | `evilngt`, `hellngt` |
 | Tobe! Polystars | M2 | `polystar` |
 
 MAME marks the first three boards' games as running with imperfect graphics or sound, the M2 games as running with
-imperfect timing, and every Viper game as not working:
+imperfect timing, and Silent Scope 1 and 2 and every NWK-TR and Viper game as not working:
 how far one gets varies.
 
 ## Getting started
@@ -60,6 +68,9 @@ named after the set (or its parent), beside the zips too:
 | `p911` | `p911/a00uad02.chd` |
 | `sscopexu`, `sscopex` | `sscopex/a13c02.chd` |
 | `tsurugi` | `tsurugi/a30b02.chd` |
+| `p9112` | `p9112/b11a02.chd` |
+| `sscopefh` | `sscopefh/ccca02.chd` |
+| `mocapb`, `mocapbj` | `mocapb/a29b02.chd`, `mocapbj/a29a02.chd` |
 
 The M2 games need their CD the same way, and no BIOS:
 
@@ -93,6 +104,7 @@ The touchpad is the coin and Options is Start in every game.
 | GTI Club | left stick steers, R2 gas, L2 brake, Square handbrake, R1 and L1 shift, Triangle automatic or manual |
 | Midnight Run, Winding Heat | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Triangle automatic or manual |
 | Jet Wave | left stick steers, R2 throttle, L1 and R1 lean, Circle angle |
+| Thrill Drive, Racing Jam 1 and 2 | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Square handbrake |
 | Hang Pilot | left stick, L1 and R1 select |
 | Thrill Drive 2 | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Options changes the view |
 | GTI Club 2, Xtrial Racing | the same, Square handbrake |
@@ -100,8 +112,9 @@ The touchpad is the coin and Options is Start in every game.
 | Total Vice, Evil Night | the same as Jurassic Park III, without the escapes |
 | Jurassic Park III | point the controller to aim, R2 or Cross fires, L2, Square or a shot off the screen reloads, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: the left stick aims, in every gun game; Trigger effects: R2's click on or off) |
 | Warzaid | the same as Jurassic Park III; reloading holds up the shield |
-| Police 911 | point the controller to aim, R2 or Cross fires; the left or right stick leans, L1 and R1 lean all the way, and L2 or Square, held, ducks; being behind cover reloads (Gyro aiming off: the right stick leans) |
-| Silent Scope EX | point the controller to aim, R2 or Cross fires; L2 or Square, held, looks through the scope |
+| Police 911 1 and 2 | point the controller to aim, R2 or Cross fires; the left or right stick leans, L1 and R1 lean all the way, and L2 or Square, held, ducks; being behind cover reloads (Gyro aiming off: the right stick leans) |
+| Silent Scope 1, 2, EX and Fortune Hunter | point the controller to aim, R2 or Cross fires; L2 or Square, held, looks through the scope (Fortune Hunter's Prize Mode shows its scope all the time) |
+| Mocap Boxing | Square, L1, Triangle: left straight, hook, uppercut; Cross, R1, Circle: right straight, hook, uppercut; the left stick leans and steps in or back; D-pad left and right choose |
 | Tsurugi | the left stick is the sword: flick it across to cut (Gyro aiming on: the controller is the sword); L1, held, keeps it upright to guard; L2 or Square is the foot pedal (step in); R2 or Cross the special technique |
 
 **Settings > Controls > Steering**: how the left stick turns a cabinet's wheel. Gradual takes a quarter of a second to full
@@ -123,8 +136,8 @@ nothing from you, and takes about half a minute of the game's time, run fast.
   on the game's first start: Test held for 30 seconds, or until Cross is pressed.
 - **Another game with a memory error**: Enable Test Menu on, Reset in the game menu, and hold D-pad up until the game says
   to let go.
-- **Police 911 and Silent Scope EX** ask for the operator's settings on a cabinet's first start: the app gives them the usual
-  ones.
+- **Police 911, the Silent Scope games, Mocap Boxing, Thrill Drive and Racing Jam** ask for the operator's settings on a
+  cabinet's first start: the app gives them the usual ones.
 - MAME writes a game's memory to its file as the game is closed: leave it with Quit to shelf.
 
 ## Building from source
