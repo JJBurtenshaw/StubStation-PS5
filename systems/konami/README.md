@@ -23,6 +23,10 @@ console.
 | Xtrial Racing | Viper | `xtrial` |
 | Code One Dispatch | Viper | `code1d`, `code1db` |
 | Jurassic Park III | Viper | `jpark3u`, `jpark3` |
+| Warzaid (World Combat) | Viper | `wcombatu` |
+| Police 911 / Police 24/7 | Viper | `p911ud`, `p911ed`, `p911` |
+| Silent Scope EX | Viper | `sscopexu`, `sscopex` |
+| Tsurugi | Viper | `tsurugi` |
 | Total Vice | M2 | `totlvice` |
 | Evil Night / Hell Night | M2 | `evilngt`, `hellngt` |
 | Tobe! Polystars | M2 | `polystar` |
@@ -51,6 +55,11 @@ named after the set (or its parent), beside the zips too:
 | `xtrial` | `xtrial/b4xb02.chd` |
 | `code1d`, `code1db` | `code1d/922d02.chd`, `code1db/922b02.chd` |
 | `jpark3u`, `jpark3` | `jpark3/b41c02.chd` |
+| `wcombatu` | `wcombatu/c22d02.chd` |
+| `p911ud`, `p911ed` | `p911ud/a00eaa02.chd`, `p911ed/a00eaa02.chd` |
+| `p911` | `p911/a00uad02.chd` |
+| `sscopexu`, `sscopex` | `sscopex/a13c02.chd` |
+| `tsurugi` | `tsurugi/a30b02.chd` |
 
 The M2 games need their CD the same way, and no BIOS:
 
@@ -90,6 +99,10 @@ The touchpad is the coin and Options is Start in every game.
 | Code One Dispatch | left stick steers, R2 gas, L2 brake, Square action |
 | Total Vice, Evil Night | the same as Jurassic Park III, without the escapes |
 | Jurassic Park III | point the controller to aim, R2 or Cross fires, L2, Square or a shot off the screen reloads, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: left stick aims, Cross fires, Circle reloads; Trigger effects: R2's click on or off) |
+| Warzaid | the same as Jurassic Park III; reloading holds up the shield |
+| Police 911 | point the controller to aim, R2 or Cross fires; L2 or Square, held, hides (that reloads too); the left or right stick leans, and L1 and R1 lean all the way (Gyro aiming off: the right stick leans) |
+| Silent Scope EX | point the controller to aim, R2 or Cross fires; L2 or Square, held, looks through the scope |
+| Tsurugi | point the controller to move the sword and sweep it to cut; L1, held, keeps it upright to guard; L2 or Square is the foot pedal (step in); R2 or Cross the special technique |
 
 **Settings > Controls > Steering**: how the left stick turns a cabinet's wheel. Gradual takes a quarter of a second to full
 lock, Direct follows the stick at once. Automatic is Gradual in GTI Club 2 and Direct in the other games.
@@ -110,6 +123,8 @@ nothing from you, and takes about half a minute of the game's time, run fast.
   on the game's first start: Test held for 30 seconds, or until Cross is pressed.
 - **Another game with a memory error**: Enable Test Menu on, Reset in the game menu, and hold D-pad up until the game says
   to let go.
+- **Police 911 and Silent Scope EX** ask for the operator's settings on a cabinet's first start: the app gives them the usual
+  ones.
 - MAME writes a game's memory to its file as the game is closed: leave it with Quit to shelf.
 
 ## Building from source

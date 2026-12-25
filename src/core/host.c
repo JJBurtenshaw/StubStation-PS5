@@ -963,7 +963,11 @@ static void apply_mame_options(bool threads)
     set_option("mame_throttle", "disabled");
     set_option("mame_thread_mode", threads ? "enabled" : "disabled");
     set_option("mame_alternate_renderer", "disabled");
+#if defined(STATION_KONAMI)
+    set_option("mame_rotation_mode", "internal"); /* (Police 911's monitor stands on its side: MAME turns the picture) */
+#else
     set_option("mame_rotation_mode", "libretro");
+#endif
 }
 #endif
 
@@ -3545,6 +3549,14 @@ static int16_t RETRO_CALLCONV input_state_cb(unsigned port, unsigned device, uns
 #endif
         if (index == RETRO_DEVICE_INDEX_ANALOG_LEFT)
             return id == RETRO_DEVICE_ID_ANALOG_X ? p->lx : p->ly;
+#if defined(STATION_KONAMI)
+        /* Police 911's player leans with the right stick; with the left one too when it doesn't aim the gun */
+        if (index == RETRO_DEVICE_INDEX_ANALOG_RIGHT && id == RETRO_DEVICE_ID_ANALOG_X && gun_device)
+        {
+            const int x = p->rx + p->lx;
+            return (int16_t)(x > 32767 ? 32767 : x < -32767 ? -32767 : x);
+        }
+#endif
         if (index == RETRO_DEVICE_INDEX_ANALOG_RIGHT)
             return id == RETRO_DEVICE_ID_ANALOG_X ? p->rx : p->ry;
         if (index == RETRO_DEVICE_INDEX_ANALOG_BUTTON)

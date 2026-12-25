@@ -1,0 +1,739 @@
+Four more Viper games: Warzaid (wcombatu), Police 911, Silent Scope EX and Tsurugi
+
+- viper.cpp: Police 911's two body sensors on the serial port, with where the player stands (LEAN, Hide); Silent Scope
+  EX's rifle, on a serial converter clocked by DTR, its scope's picture shown in the game's own while it is looked
+  through; Tsurugi's sword, the sensor that measures where it is; Warzaid's guns, their ranges and reload; the
+  operator's settings Police 911 and Silent Scope EX stop to ask for on their first start.
+- voodoo_render: triangles are clipped in the game's own coordinates, before the picture is turned over, as the fast
+  fill is; the 8 + 8-bit texture formats have their alpha in the low byte on the Banshee and Voodoo 3; the drawing
+  modes these games use most.
+
+--- a/src/mame/konami/viper.cpp
++++ b/src/mame/konami/viper.cpp
+@@ -394,6 +394,7 @@
+ #include "bus/ata/hdd.h"
+ #include "cpu/powerpc/ppc.h"
+ #include "cpu/upd78k/upd78k4.h"
++#include "diserial.h"
+ #include "machine/ds2430a.h"
+ #include "machine/ins8250.h"
+ #include "machine/k056230.h"
+@@ -426,6 +427,151 @@
+ 
+ void retro_play_log(const char *line); // KonamiStation: the log while a game runs (retromain.cpp)
+ 
++// KonamiStation: Police 911's body sensors, two ultrasonic range finders on the UART. The game sends a 0 for each measurement
++// (about 30 a second) and gets 4 bytes: the strength of each echo (below 0x40), then the distance to each side (0x20 to 0xfc).
++// From them it works out where the player stands: across is 2/3 of 1/1000 of difference * depth, and depth 1/50 of the sum
++// (+ 0x60) less 1/60 of the difference.
++class viper_body_sensor_device : public device_t, public device_buffered_serial_interface<16U>
++{
++public:
++	viper_body_sensor_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
++
++	auto txd_callback() { return m_txd.bind(); }
++	auto cts_callback() { return m_cts.bind(); }
++	template <typename... T> void set_position_callback(T &&... args) { m_position.set(std::forward<T>(args)...); }
++
++	void rxd_w(int state) { rx_w(state); }
++
++protected:
++	virtual void device_start() override ATTR_COLD;
++	virtual void device_reset() override ATTR_COLD;
++
++private:
++	virtual void tra_callback() override { m_txd(transmit_register_get_data_bit()); }
++	virtual void received_byte(u8 byte) override;
++
++	devcb_write_line m_txd, m_cts;
++	device_delegate<void (double &across, double &back)> m_position;
++};
++
++DEFINE_DEVICE_TYPE(VIPER_BODY_SENSOR, viper_body_sensor_device, "viper_body_sensor", "Police 911 body sensors")
++
++viper_body_sensor_device::viper_body_sensor_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
++	: device_t(mconfig, VIPER_BODY_SENSOR, tag, owner, clock)
++	, device_buffered_serial_interface(mconfig, *this)
++	, m_txd(*this)
++	, m_cts(*this)
++	, m_position(*this)
++{
++}
++
++void viper_body_sensor_device::device_start()
++{
++	m_position.resolve_safe();
++}
++
++void viper_body_sensor_device::device_reset()
++{
++	clear_fifo();
++	receive_register_reset();
++	transmit_register_reset();
++	set_data_frame(1, 8, PARITY_NONE, STOP_BITS_1);
++	set_rate(clock(), 16 * 26); // the divisor the game sets
++	m_txd(1);
++	m_cts(0); // clear to send: the game waits for it
++}
++
++void viper_body_sensor_device::received_byte(u8 byte)
++{
++	if (byte) // the self test sends a text and wants it back
++	{
++		transmit_byte(byte);
++		return;
++	}
++
++	double across = 0, back = 0; // in the units of the game's I/O test: across -1.4 (left) to 1.4 (right), back 0 to 2
++	m_position(across, back);
++	const double depth = back * 5 + 3;
++	const double diff = across * 300 / depth;
++	const double sum = (depth + fabs(diff) / 60) * 50 - 0x60;
++	transmit_byte(0x20);
++	transmit_byte(0x20);
++	transmit_byte(std::clamp<int>((sum + diff) / 2 + 0.5, 0x20, 0xfc));
++	transmit_byte(std::clamp<int>((sum - diff) / 2 + 0.5, 0x20, 0xfc));
++}
++
++
++// KonamiStation: Tsurugi's sword, an ultrasonic sender in the grip heard by two receivers. The game sends 0x03 and the
++// frequency to use, then a 0x06 for each measurement and gets 10 bytes: x, y and z from one receiver, the same from the other,
++// 0, a bit for each receiver that hears the sword, 0x75 and the sum of the nine, inverted.
++class viper_sword_sensor_device : public device_t, public device_buffered_serial_interface<16U>
++{
++public:
++	viper_sword_sensor_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock);
++
++	auto txd_callback() { return m_txd.bind(); }
++	auto cts_callback() { return m_cts.bind(); }
++	template <typename... T> void set_position_callback(T &&... args) { m_position.set(std::forward<T>(args)...); }
++
++	void rxd_w(int state) { rx_w(state); }
++
++protected:
++	virtual void device_start() override ATTR_COLD;
++	virtual void device_reset() override ATTR_COLD;
++
++private:
++	virtual void tra_callback() override { m_txd(transmit_register_get_data_bit()); }
++	virtual void received_byte(u8 byte) override;
++
++	devcb_write_line m_txd, m_cts;
++	device_delegate<void (u8 *position)> m_position;
++};
++
++DEFINE_DEVICE_TYPE(VIPER_SWORD_SENSOR, viper_sword_sensor_device, "viper_sword_sensor", "Tsurugi sword sensor")
++
++viper_sword_sensor_device::viper_sword_sensor_device(const machine_config &mconfig, const char *tag, device_t *owner, u32 clock)
++	: device_t(mconfig, VIPER_SWORD_SENSOR, tag, owner, clock)
++	, device_buffered_serial_interface(mconfig, *this)
++	, m_txd(*this)
++	, m_cts(*this)
++	, m_position(*this)
++{
++}
++
++void viper_sword_sensor_device::device_start()
++{
++	m_position.resolve_safe();
++}
++
++void viper_sword_sensor_device::device_reset()
++{
++	clear_fifo();
++	receive_register_reset();
++	transmit_register_reset();
++	set_data_frame(1, 8, PARITY_ODD, STOP_BITS_1);
++	set_rate(clock(), 16 * 55); // the divisor the game sets
++	m_txd(1);
++	m_cts(0); // clear to send: the game waits for it
++}
++
++void viper_sword_sensor_device::received_byte(u8 byte)
++{
++	if (byte != 0x06)
++		return;
++
++	u8 position[3] = { 0x80, 0x80, 0x80 };
++	m_position(position);
++	u8 const packet[9] = { position[0], position[1], position[2], position[0], position[1], position[2], 0x00, 0x03, 0x75 };
++	u8 sum = 0;
++	for (u8 const data : packet)
++	{
++		transmit_byte(data);
++		sum += data;
++	}
++	transmit_byte(~sum);
++}
++
++
+ namespace {
+ 
+ #define PCI_CLOCK           (XTAL(33'868'800))
+@@ -451,6 +597,10 @@
+ 		m_analog_input(*this, "AN%u", 0U),
+ 		m_gun_input(*this, "GUN%u", 0U),
+ 		m_reload(*this, "RELOAD"),
++		m_lean(*this, "LEAN"),
++		m_body(*this, "BODY"),
++		m_rifle(*this, "RIFLE.%u", 0U),
++		m_sword(*this, "SWORD.%u", 0U),
+ 		m_io_ppp_sensors(*this, "SENSOR%u", 1U),
+ 		m_dmadac(*this, { "dacr", "dacl" })
+ 	{
+@@ -459,6 +609,7 @@
+ 	void viper(machine_config &config) ATTR_COLD;
+ 	void viper_ppp(machine_config &config) ATTR_COLD;
+ 	void viper_omz(machine_config &config) ATTR_COLD;
++	void viper_sword(machine_config &config) ATTR_COLD;
+ 	void viper_fullbody(machine_config &config) ATTR_COLD;
+ 	void viper_fbdongle(machine_config &config) ATTR_COLD;
+ 
+@@ -469,6 +620,8 @@
+ 	int ds2430_combined_r();
+ 
+ protected:
++	bool m_scope_on = false; // KonamiStation: Silent Scope EX
++
+ 	virtual void machine_start() override ATTR_COLD;
+ 	virtual void machine_reset() override ATTR_COLD;
+ 
+@@ -511,6 +664,8 @@
+ 
+ 	void lanc_int(int state);
+ 	void uart_int(int state);
++	void body_position(double &across, double &back);
++	void sword_position(u8 *position);
+ 
+ 	void voodoo_vblank(int state);
+ 	void voodoo_pciint(int state);
+@@ -640,10 +795,21 @@
+ 	required_ioport_array<4> m_analog_input;
+ 	required_ioport_array<4> m_gun_input;
+ 	optional_ioport m_reload; // KonamiStation
++	optional_ioport m_lean, m_body; // KonamiStation: Police 911
++	optional_ioport_array<2> m_rifle; // KonamiStation: Silent Scope EX
++	optional_ioport_array<3> m_sword; // KonamiStation: Tsurugi
+ 	u8 m_adc_low[16] = {}, m_adc_high[16] = {}; bool m_adc_read[16] = {}; // KonamiStation: what the game read from each ADC channel, for the log
+ 	int m_adc_frames = 0;
+ 	// KonamiStation: code1d's wheel, turned by its motor as the game starts
++	void first_time_setup();
+ 	void motor_w(u8 data);
++	// KonamiStation: the converter that measures how Silent Scope EX's rifle is turned
++	void rifle_clock_w(int state);
++	void rifle_data_w(u8 data);
++	u8 rifle_r();
++	u8 m_rifle_data = 0, m_rifle_command = 0;
++	int m_rifle_clock = 0, m_rifle_bits = 0;
++	u16 m_rifle_value = 0;
+ 	s32 motor_wheel();
+ 	bool m_wheel_test = false;
+ 	u8 m_motor = 0, m_motor_ways = 0;
+@@ -663,12 +829,14 @@
+ public:
+ 	viper_subscreen_state(const machine_config &mconfig, device_type type, const char *tag)
+ 		: viper_state(mconfig, type, tag)
++		, m_scope(*this, "SCOPE")
+ 	{}
+ 
+ protected:
+ 	virtual uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect) override;
+ 	virtual void video_start() override ATTR_COLD;
+ private:
++	optional_ioport m_scope; // KonamiStation: Silent Scope EX
+ 	std::unique_ptr<bitmap_rgb32> m_voodoo_buf;
+ 	std::unique_ptr<bitmap_rgb32> m_ttl_buf;
+ };
+@@ -711,9 +879,47 @@
+ // TODO: we need to read the secondary TV out for nothing atm, otherwise sscopefh (at least) will hang (???)
+ uint32_t viper_subscreen_state::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
+ {
+-	m_voodoo->update(screen.frame_number() & 1 ? *m_voodoo_buf : *m_ttl_buf, cliprect);
++	if (!m_scope.found())
++	{
++		m_voodoo->update(screen.frame_number() & 1 ? *m_voodoo_buf : *m_ttl_buf, cliprect);
++
++		copybitmap(bitmap, *m_voodoo_buf, 0, 0, cliprect.min_x, cliprect.min_y, cliprect);
++		return 0;
++	}
+ 
+-	copybitmap(bitmap, *m_voodoo_buf, 0, 0, cliprect.min_x, cliprect.min_y, cliprect);
++	// KonamiStation: the board shows the main screen and the one inside the rifle's scope by turns,
++	// and only the overlay's right edge tells them apart (vidOverlayEndScreenCoord)
++	bool const scope = (m_voodoo->read_io(0xa0 / 4) & 0xfff) != 0x3ff;
++	m_voodoo->update(scope ? *m_ttl_buf : *m_voodoo_buf, cliprect);
++	copybitmap(bitmap, *m_voodoo_buf, 0, 0, 0, 0, cliprect);
++
++	// looking through the scope: its round picture, 256x224 at 15,26, over the middle of the main one
++	if (m_scope_on && BIT(m_scope->read(), 0))
++	{
++		int const cx = cliprect.width() / 2, cy = cliprect.height() / 2;
++		int const radius = cy * 15 / 16, rim = radius + std::max(radius / 40, 2);
++		for (int y = -rim; y <= rim; y++)
++		{
++			if (!cliprect.contains(cliprect.min_x + cx, cliprect.min_y + cy + y))
++				continue;
++			u32 *const dest = &bitmap.pix(cliprect.min_y + cy + y, cliprect.min_x + cx);
++			int const v = 26 * 256 + (y + radius) * 224 * 128 / radius;
++			for (int x = -rim; x <= rim; x++)
++			{
++				int const distance = x * x + y * y;
++				if (distance >= radius * radius)
++				{
++					if (distance < rim * rim)
++						dest[x] = 0;
++					continue;
++				}
++				int const u = 15 * 256 + (x + radius) * 256 * 128 / radius;
++				u32 const *const src0 = &m_ttl_buf->pix(v >> 8, u >> 8);
++				u32 const *const src1 = &m_ttl_buf->pix((v >> 8) + 1, u >> 8);
++				dest[x] = rgbaint_t::bilinear_filter(src0[0], src0[1], src1[0], src1[1], u & 0xff, v & 0xff);
++			}
++		}
++	}
+ 	return 0;
+ }
+ 
+@@ -1660,6 +1866,7 @@
+ 		machine().bookkeeping().coin_counter_w(0, BIT(data, 0));
+ 		machine().bookkeeping().coin_counter_w(1, BIT(data, 1));
+ 		m_sound_irq_enabled = bool(BIT(data, 5));
++		m_scope_on = BIT(data, 2); // KonamiStation
+ 		return;
+ 	}
+ 	LOG("output_w %02x -> %02x\n", offset, data);
+@@ -1801,6 +2008,49 @@
+ 		m_wheel_test = false;
+ }
+ 
++// KonamiStation: Silent Scope EX turns its rifle on two potentiometers. A 12-bit converter reads
++// them, on a serial line made of odd pins: the second UART's DTR is the clock, bit 5 of the motor
++// port the command (upside down) and bit 4 the chip select, and at 0xffe28000 bit 2 is the answer
++// and bit 0 says the converter is ready. A command is eight bits, the channel first (0x80 across,
++// 0xc0 up and down), and while it goes in, the twelve bits and sign of the one before come out.
++void viper_state::rifle_data_w(u8 data)
++{
++	if (BIT(data, 4) && !BIT(m_rifle_data, 4))
++	{
++		m_rifle_command = 0;
++		m_rifle_bits = 0;
++	}
++	else if (!BIT(data, 4) && BIT(m_rifle_data, 4) && m_rifle_bits == 12)
++	{
++		switch (m_rifle_command)
++		{
++			case 0x80: m_rifle_value = m_rifle[0].read_safe(0); break;
++			case 0xc0: m_rifle_value = m_rifle[1].read_safe(0); break;
++			default:   m_rifle_value = 0; break;
++		}
++	}
++	m_rifle_data = data;
++}
++
++void viper_state::rifle_clock_w(int state)
++{
++	if (state && !m_rifle_clock && BIT(m_rifle_data, 4))
++	{
++		if (m_rifle_bits < 8)
++			m_rifle_command = (m_rifle_command << 1) | BIT(~m_rifle_data, 5);
++		m_rifle_bits++;
++	}
++	m_rifle_clock = state;
++}
++
++u8 viper_state::rifle_r()
++{
++	if (!m_rifle[0].found())
++		return 0;
++	int const bit = 12 - m_rifle_bits + (m_rifle_clock ? 1 : 0);
++	return 0x01 | ((bit >= 0 && bit <= 12) ? BIT(m_rifle_value, bit) << 2 : 0);
++}
++
+ void viper_state::viper_map(address_map &map)
+ {
+ //  map.unmap_value_high();
+@@ -1819,9 +2069,9 @@
+ 	map(0xffe00000, 0xffe0000f).rw(m_duart_com, FUNC(pc16552_device::read), FUNC(pc16552_device::write));
+ 	map(0xffe08000, 0xffe08007).nopw(); // timestamp? watchdog?
+ 	map(0xffe10000, 0xffe10007).rw(FUNC(viper_state::input_r), FUNC(viper_state::output_w));
+-	map(0xffe20000, 0xffe20007).lw8(NAME([this] (offs_t offset, u8 data) { if (offset == 0) motor_w(data); })); // motor k-type for deluxe force feedback (xtrial, gticlub2, jpark3)
++	map(0xffe20000, 0xffe20007).lw8(NAME([this] (offs_t offset, u8 data) { if (offset == 0) { motor_w(data); rifle_data_w(data); } })); // motor k-type for deluxe force feedback (xtrial, gticlub2, jpark3)
+ 	map(0xffe28000, 0xffe28007).nopw(); // ppp2nd/boxingm extended leds
+-	map(0xffe28000, 0xffe28007).nopr(); // sscopex busy flag for secondary screen?
++	map(0xffe28000, 0xffe28007).lr8(NAME([this] (offs_t offset) { return offset ? u8(0) : rifle_r(); })); // KonamiStation: sscopex's rifle
+ 	// boxingm reads and writes here to read the pad sensor values, 2nd adc?
+ 	// $10 bit 7 (w) clk_write, $18 bit 7 (r) do_read
+ //  map(0xffe28008, 0xffe2801f).noprw();
+@@ -2161,18 +2411,30 @@
+ 	PORT_BIT(0x40, IP_ACTIVE_LOW, IPT_UNKNOWN ) // P2 SHT2 (checks and fails serial if pressed)
+ 	PORT_BIT(0x80, IP_ACTIVE_LOW, IPT_UNKNOWN )
+ 
+-	// TODO: corrupted GFXs on calibration screen
++	// KonamiStation: where the player stands, which its two sensors measure
++	PORT_START("LEAN")
++	PORT_BIT( 0xff, 0x80, IPT_PADDLE ) PORT_CODE(JOYCODE_U) PORT_MINMAX(0x01, 0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(20) PORT_NAME("Lean") // the right stick: the left one can aim
++
++	PORT_START("BODY")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("Hide")
++	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_BUTTON5 ) PORT_NAME("Lean left")
++	PORT_BIT( 0x04, IP_ACTIVE_HIGH, IPT_BUTTON6 ) PORT_NAME("Lean right")
++
++	// KonamiStation: the monitor stands on its side, so X along its lines is up and down for the player. The ranges
++	// are the picture's edges: the game takes (X - 194) * 120 / 256 and Y - 17, of 12 and 10 bits, for the spot on its 512x384
+ 	PORT_MODIFY("GUN0")
+-	PORT_BIT( 0x07ff, 0x2f8, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(Y, -1.0, 0.0, 0) PORT_MINMAX( 0x00e0, 0x0510 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0xf800, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x07ff, 0x2e4, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX( 0x00c2, 0x0506 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
+ 
+ 	PORT_MODIFY("GUN1")
+-	PORT_BIT( 0x01ff, 0x0e7, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0x0020, 0x01af) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0xfe00, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x01ff, 0x0d1, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX( 0x0011, 0x0191 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1) PORT_REVERSE
+ 
+ 	PORT_MODIFY("GUN2")
+-	PORT_BIT( 0x07ff, 0x2f8, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(Y, -1.0, 0.0, 0) PORT_MINMAX( 0x00e0, 0x0510 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0xffff, IP_ACTIVE_HIGH, IPT_UNUSED )
+ 
+ 	PORT_MODIFY("GUN3")
+-	PORT_BIT( 0x01ff, 0x0e7, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0x0020, 0x01af) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0xffff, IP_ACTIVE_HIGH, IPT_UNUSED )
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( p9112 )
+@@ -2300,6 +2562,16 @@
+ 
+ 	PORT_MODIFY("IN4")
+ 	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Gun Trigger")
++
++	// KonamiStation: the rifle turns on its stand, and two potentiometers measure it
++	PORT_START("SCOPE")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("Look Through the Scope")
++
++	PORT_START("RIFLE.0")
++	PORT_BIT( 0xfff, 0x800, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0x200,0xe00) PORT_SENSITIVITY(50) PORT_KEYDELTA(40) PORT_PLAYER(1)
++
++	PORT_START("RIFLE.1")
++	PORT_BIT( 0xfff, 0x800, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0x300,0xd00) PORT_SENSITIVITY(50) PORT_KEYDELTA(40) PORT_PLAYER(1) PORT_REVERSE
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( sscopex )
+@@ -2321,7 +2593,14 @@
+ 	PORT_BIT(0x20, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Foot Pedal")
+ 	PORT_BIT(0x40, IP_ACTIVE_LOW, IPT_UNKNOWN ) // deluxe ID? memory card check?
+ 												// if off tries to check UART & "lampo"/bleeder at POST
+-	PORT_BIT(0x80, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("Sensor Grip")
++	PORT_BIT(0x80, IP_ACTIVE_LOW, IPT_BUTTON5 ) PORT_NAME("Hold the Sword Upright")
++
++	// KonamiStation: where the sword is
++	PORT_START("SWORD.0")
++	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
++
++	PORT_START("SWORD.1")
++	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( wcombat_common )
+@@ -2357,17 +2636,27 @@
+ INPUT_PORTS_START( wcombat2p )
+ 	PORT_INCLUDE( wcombat_common )
+ 
++	// KonamiStation: as in jpark3, a shot off the screen reloads, the bits above the gun's must be 0, and the ranges are the
++	// picture's edges, from the game's own sums: x = (X - 243) * 124 / 256, y = Y - 27
++	PORT_START("RELOAD")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("P1 Reload") PORT_PLAYER(1)
++	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("P2 Reload") PORT_PLAYER(2)
++
+ 	PORT_MODIFY("GUN0")
+-	PORT_BIT( 0x07ff, 0x2f8, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX( 0x00e0, 0x0510 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0xf800, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x07ff, 0x302, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x00f3, 0x0512 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
+ 
+ 	PORT_MODIFY("GUN1")
+-	PORT_BIT( 0x01ff, 0x0e7, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0x0020, 0x01af) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0xfe00, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x01ff, 0x0da, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x001b, 0x019a) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
+ 
+ 	PORT_MODIFY("GUN2")
+-	PORT_BIT( 0x07ff, 0x2f8, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX( 0x00e0, 0x0510 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0xf800, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x07ff, 0x302, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x00f3, 0x0512 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
+ 
+ 	PORT_MODIFY("GUN3")
+-	PORT_BIT( 0x01ff, 0x0e7, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0x0020, 0x01af) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0xfe00, IP_ACTIVE_HIGH, IPT_UNUSED )
++	PORT_BIT( 0x01ff, 0x0da, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x001b, 0x019a) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
+ INPUT_PORTS_END
+ 
+ // 4 player verion running on two viper pcbs networked using IR guns
+@@ -2545,6 +2834,12 @@
+ 	save_item(NAME(m_i2c.sr));
+ 	save_item(NAME(m_i2c.state));
+ 
++	save_item(NAME(m_scope_on));
++	save_item(NAME(m_rifle_data));
++	save_item(NAME(m_rifle_command));
++	save_item(NAME(m_rifle_clock));
++	save_item(NAME(m_rifle_bits));
++	save_item(NAME(m_rifle_value));
+ 	save_item(STRUCT_MEMBER(m_epic.irq, vector));
+ 	save_item(STRUCT_MEMBER(m_epic.irq, priority));
+ 	save_item(STRUCT_MEMBER(m_epic.irq, destination)); // written but never read
+@@ -2562,8 +2857,60 @@
+ 	std::fill(std::begin(m_mpc8240_regs), std::end(m_mpc8240_regs), 0);
+ }
+ 
++// KonamiStation: these games ask the operator to set the clock (and Silent Scope EX to shoot at two
++// corners of the screen) before they start for the first time. This is what their own test menus
++// save when that is done, for a rifle that reaches just across the screen.
++struct nvram_setup { u16 offset; u8 data; };
++
++static constexpr nvram_setup f_p911_setup[] =
++{
++	{ 0x028c, 0x01 }, { 0x0298, 0xb5 }, { 0x0299, 0x2b }, { 0x0944, 0x49 }, { 0x0945, 0xd5 }, { 0x1288, 0x01 }, { 0x1294, 0xb5 }, { 0x1295, 0x2b },
++	{ 0x1940, 0x49 }, { 0x1941, 0xd5 },
++};
++
++static constexpr nvram_setup f_sscopex_setup[] =
++{
++	{ 0x000a, 0x45 }, { 0x000e, 0xdf }, { 0x0040, 0xff }, { 0x0041, 0xff }, { 0x0042, 0xf4 }, { 0x0044, 0x08 }, { 0x004a, 0x0a }, { 0x004c, 0x08 },
++	{ 0x0066, 0x6c }, { 0x0067, 0xab }, { 0x0398, 0x01 }, { 0x039b, 0x01 }, { 0x039f, 0x33 }, { 0x03a3, 0x20 }, { 0x03a7, 0x04 }, { 0x03ab, 0x19 },
++	{ 0x03af, 0x0b }, { 0x03b3, 0x7e }, { 0x03b7, 0x05 }, { 0x03ba, 0x01 }, { 0x03bb, 0x66 }, { 0x0672, 0x77 }, { 0x0673, 0x47 }, { 0x06a6, 0x01 },
++	{ 0x06ac, 0x02 }, { 0x06b6, 0x26 }, { 0x0828, 0xff }, { 0x0829, 0xff }, { 0x082a, 0xf4 }, { 0x082c, 0x08 }, { 0x0832, 0x0a }, { 0x0834, 0x08 },
++	{ 0x084e, 0x6c }, { 0x084f, 0xab }, { 0x0b80, 0x01 }, { 0x0b83, 0x01 }, { 0x0b87, 0x33 }, { 0x0b8b, 0x20 }, { 0x0b8f, 0x04 }, { 0x0b93, 0x19 },
++	{ 0x0b97, 0x0b }, { 0x0b9b, 0x7e }, { 0x0b9f, 0x05 }, { 0x0ba2, 0x01 }, { 0x0ba3, 0x66 }, { 0x0e5a, 0x77 }, { 0x0e5b, 0x47 }, { 0x0e8e, 0x01 },
++	{ 0x0e94, 0x02 }, { 0x0e9e, 0x26 }, { 0x12db, 0x05 }, { 0x12dc, 0x32 }, { 0x12dd, 0xc0 }, { 0x12de, 0xa0 }, { 0x12df, 0x68 }, { 0x14ee, 0xa8 },
++	{ 0x14ef, 0x7e }, { 0x1f4a, 0x45 }, { 0x1f4e, 0xdf },
++};
++
++static constexpr nvram_setup f_sscopexu_setup[] =
++{
++	{ 0x0040, 0xff }, { 0x0041, 0xff }, { 0x0042, 0xf4 }, { 0x0044, 0x08 }, { 0x004a, 0x0a }, { 0x004c, 0x08 }, { 0x0066, 0x6c }, { 0x0067, 0xab },
++	{ 0x039b, 0x01 }, { 0x039f, 0x1c }, { 0x03a3, 0x24 }, { 0x03a7, 0x15 }, { 0x03ab, 0x18 }, { 0x03af, 0x0b }, { 0x03b3, 0x7e }, { 0x03b7, 0x04 },
++	{ 0x03ba, 0x01 }, { 0x03bb, 0x65 }, { 0x0672, 0x7e }, { 0x0673, 0x4b }, { 0x0828, 0xff }, { 0x0829, 0xff }, { 0x082a, 0xf4 }, { 0x082c, 0x08 },
++	{ 0x0832, 0x0a }, { 0x0834, 0x08 }, { 0x084e, 0x6c }, { 0x084f, 0xab }, { 0x0b83, 0x01 }, { 0x0b87, 0x1c }, { 0x0b8b, 0x24 }, { 0x0b8f, 0x15 },
++	{ 0x0b93, 0x18 }, { 0x0b97, 0x0b }, { 0x0b9b, 0x7e }, { 0x0b9f, 0x04 }, { 0x0ba2, 0x01 }, { 0x0ba3, 0x65 }, { 0x0e5a, 0x7e }, { 0x0e5b, 0x4b },
++	{ 0x12db, 0x04 }, { 0x12dc, 0x32 }, { 0x12dd, 0xc0 }, { 0x12de, 0xa1 }, { 0x12df, 0x40 }, { 0x14ee, 0xa7 }, { 0x14ef, 0xa7 },
++};
++
++void viper_state::first_time_setup()
++{
++	timekeeper_device &nvram(*subdevice<timekeeper_device>("m48t58"));
++	auto const set_up = [&nvram] (offs_t mark, auto const &setup)
++	{
++		if (nvram.read(mark) == 0x00)
++			for (nvram_setup const &item : setup)
++				nvram.write(item.offset, item.data);
++	};
++	std::string_view const name = machine().system().name;
++	if (name == "p911" || std::string_view(machine().system().parent) == "p911")
++		set_up(0x028c, f_p911_setup);
++	else if (name == "sscopex")
++		set_up(0x0040, f_sscopex_setup);
++	else if (name == "sscopexu")
++		set_up(0x0040, f_sscopexu_setup);
++}
++
+ void viper_state::machine_reset()
+ {
++	first_time_setup();
+ 	mpc8240_epic_reset();
+ 
+ 	m_i2c.state = I2C_STATE_ADDRESS_CYCLE;
+@@ -2614,7 +2961,9 @@
+ 	PC16552D(config, "duart_com");
+ 	// TODO: unverified clocks and channel types, likely connects to sensor motion based games
+ 	NS16550(config, "duart_com:chan0", XTAL(19'660'800));
+-	NS16550(config, "duart_com:chan1", XTAL(19'660'800)).out_int_callback().set(FUNC(viper_state::uart_int));
++	ns16550_device &uart1(NS16550(config, "duart_com:chan1", XTAL(19'660'800)));
++	uart1.out_int_callback().set(FUNC(viper_state::uart_int));
++	uart1.out_dtr_callback().set([this] (int state) { rifle_clock_w(!state); }); // KonamiStation: Silent Scope EX
+ 
+ 	K056230_VIPER(config, m_lanc);
+ 	m_lanc->irq_cb().set(FUNC(viper_state::lanc_int));
+@@ -2661,12 +3010,43 @@
+ void viper_state::viper_fullbody(machine_config &config)
+ {
+ 	viper(config);
++	subdevice<ns16550_device>("duart_com:chan1")->set_clock(XTAL(16'934'400)); // the games' own figure
++	subdevice<ns16550_device>("duart_com:chan1")->out_tx_callback().set("body_sensor", FUNC(viper_body_sensor_device::rxd_w));
++	viper_body_sensor_device &sensor(VIPER_BODY_SENSOR(config, "body_sensor", XTAL(16'934'400)));
++	sensor.txd_callback().set("duart_com:chan1", FUNC(ns16550_device::rx_w));
++	sensor.cts_callback().set("duart_com:chan1", FUNC(ns16550_device::cts_w));
++	sensor.set_position_callback(FUNC(viper_state::body_position));
+ 	config.device_remove("speaker");
+ 	SPEAKER(config, "speaker", 2).front_center(0).rear_center(1);
+ 	DMADAC(config.replace(), "dacl").add_route(ALL_OUTPUTS, "speaker", 1.0, 0);
+ 	DMADAC(config.replace(), "dacr").add_route(ALL_OUTPUTS, "speaker", 1.0, 1);
+ }
+ 
++void viper_state::body_position(double &across, double &back)
++{
++	const u32 body = m_body.read_safe(0);
++	across = (s32(m_lean.read_safe(0x80)) - 0x80) / 127.0 + (BIT(body, 2) - BIT(body, 1));
++	across = std::clamp(across, -1.0, 1.0);
++	back = BIT(body, 0) ? 1.2 : 0.6;
++}
++
++void viper_state::viper_sword(machine_config &config)
++{
++	viper(config);
++	subdevice<ns16550_device>("duart_com:chan1")->set_clock(XTAL(16'934'400)); // the games' own figure
++	subdevice<ns16550_device>("duart_com:chan1")->out_tx_callback().set("sword_sensor", FUNC(viper_sword_sensor_device::rxd_w));
++	viper_sword_sensor_device &sensor(VIPER_SWORD_SENSOR(config, "sword_sensor", XTAL(16'934'400)));
++	sensor.txd_callback().set("duart_com:chan1", FUNC(ns16550_device::rx_w));
++	sensor.cts_callback().set("duart_com:chan1", FUNC(ns16550_device::cts_w));
++	sensor.set_position_callback(FUNC(viper_state::sword_position));
++}
++
++void viper_state::sword_position(u8 *position)
++{
++	for (int axis = 0; axis < 3; axis++)
++		position[axis] = m_sword[axis].read_safe(0x80);
++}
++
+ void viper_state::viper_fbdongle(machine_config &config)
+ {
+ 	viper_fullbody(config);
+@@ -3332,8 +3712,8 @@
+ GAME(2001, thrild2j,  thrild2,   viper,     gticlub2,   viper_state, init_vipercf,  ROT0,  "Konami", "Thrill Drive 2 (ver JAA)", MACHINE_NOT_WORKING)
+ GAME(2001, thrild2a,  thrild2,   viper,     gticlub2,   viper_state, init_vipercf,  ROT0,  "Konami", "Thrill Drive 2 (ver AAA)", MACHINE_NOT_WORKING)
+ GAME(2001, thrild2c,  thrild2,   viper,     thrild2,    viper_state, init_vipercf,  ROT0,  "Konami", "Thrill Drive 2 (ver EAA)", MACHINE_NOT_WORKING)
+-GAME(2002, tsurugi,   kviper,    viper,     tsurugi,    viper_state, init_vipercf,  ROT0,  "Konami", "Tsurugi (ver EAB)", MACHINE_NOT_WORKING)
+-GAME(2002, tsurugij,  tsurugi,   viper,     tsurugi,    viper_state, init_vipercf,  ROT0,  "Konami", "Tsurugi (ver JAC)", MACHINE_NOT_WORKING)
++GAME(2002, tsurugi,   kviper,    viper_sword,     tsurugi,    viper_state, init_vipercf,  ROT0,  "Konami", "Tsurugi (ver EAB)", MACHINE_NOT_WORKING)
++GAME(2002, tsurugij,  tsurugi,   viper_sword,     tsurugi,    viper_state, init_vipercf,  ROT0,  "Konami", "Tsurugi (ver JAC)", MACHINE_NOT_WORKING)
+ GAME(2002, wcombat,   kviper,    viper,     wcombat4p,  viper_state, init_vipercf,  ROT0,  "Konami", "World Combat (ver AAD:B)", MACHINE_NOT_WORKING)
+ GAME(2002, wcombatk,  wcombat,   viper,     wcombat4p,  viper_state, init_vipercf,  ROT0,  "Konami", "World Combat (ver KBC:B)", MACHINE_NOT_WORKING)
+ GAME(2002, wcombatu,  wcombat,   viper,     wcombat2p,  viper_state, init_vipercf,  ROT0,  "Konami", "World Combat / Warzaid (ver UCD:B)", MACHINE_NOT_WORKING)
+--- a/src/devices/video/voodoo_render.cpp
++++ b/src/devices/video/voodoo_render.cpp
+@@ -836,6 +836,9 @@
+ 
+ 	// start with the base of LOD 0
+ 	u32 base = regs.texture_baseaddr();
++	// KonamiStation: Police 911's textures in the formats with 8 bits of alpha (ARGB-8332 and AI-88) all have a high byte of 0xff
++	// and their shape in the low one, so on the Banshee and Voodoo 3 (no address shift) that is the alpha
++	m_alpha_low = (addrshift == 0);
+ 	if (addrshift == 0 && BIT(base, 0) != 0)
+ 		fatalerror("Unsupported tiled texture in Voodoo device");
+ 
+@@ -899,6 +902,8 @@
+ 	else
+ 	{
+ 		u32 texel = *(u16 *)&m_ram[(texbase + 2*(t + s)) & m_mask];
++		if (m_alpha_low)
++			texel = swapendian_int16(texel);
+ 		return (m_lookup[texel & 0xff] & 0xffffff) | ((texel & 0xff00) << 16);
+ 	}
+ }
+@@ -2298,7 +2303,9 @@
+ 	if (fbzmode.enable_clipping())
+ 	{
+ 		// Y clipping buys us the whole scanline
+-		if (scry < poly.cliptop || scry >= poly.clipbottom)
++		// KonamiStation: in the game's own coordinates, before the picture is turned over, as the
++		// fast fill has it; sscopex draws its scope lower than it is tall
++		if (y < poly.cliptop || y >= poly.clipbottom)
+ 		{
+ 			threadstats.clip_fail += stopx - startx;
+ 			return;
+@@ -3184,6 +3191,89 @@
+ 	RASTERIZER( 0x05, 0x10482405, 0x00000009, 0x00000041, 0x0000173B, 0x00000007, 0xFFFFFFFF )
+ 	RASTERIZER( 0x05, 0x10484104, 0x00045110, 0x00000000, 0x0002132B, 0x00000006, 0xFFFFFFFF )
+ 
++	// KonamiStation: wcombat, from play
++	RASTERIZER( 0x05, 0x11022401, 0x00045110, 0x00000000, 0x0002127B, 0x00000AC7, 0xFFFFFFFF ) //     2802  137723000
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x0002127B, 0x000000C0, 0x000000C0 ) //    17561   65366000
++	RASTERIZER( 0x05, 0x10482405, 0x00045110, 0x00000000, 0x0002127B, 0x000000C6, 0xFFFFFFFF ) //   189377   26913000
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x0002127B, 0x000000C6, 0x000000C6 ) //    18562   26434000
++	RASTERIZER( 0x05, 0x11022401, 0x00000000, 0x00000041, 0x0002167B, 0x000000C7, 0xFFFFFFFF ) //   288408   16012000
++	RASTERIZER( 0x05, 0x11022401, 0x00045110, 0x00000000, 0x0002127B, 0x00000A06, 0xFFFFFFFF ) //     1343    8685000
++	RASTERIZER( 0x0B, 0x11022401, 0x00045110, 0x00000000, 0x0002127B, 0x00000AC6, 0x00000AC6 ) //     7182    7450000
++
++	// KonamiStation: p911, from play
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511F, 0x00000000, 0x0002166B, 0x000000C0, 0x000000C0 ) //    95632  574363000
++	RASTERIZER( 0x0B, 0x11022401, 0x00000000, 0x00000041, 0x0002177B, 0x000000C7, 0x000000C7 ) //  1671271  501029000
++	RASTERIZER( 0x05, 0x11022401, 0x00000000, 0x00000041, 0x0002177B, 0x00000007, 0xFFFFFFFF ) //    99401  410617000
++	RASTERIZER( 0x0B, 0x11022401, 0x00000000, 0x00000041, 0x0002177B, 0x00000A07, 0x00000A07 ) //    87397  302616000
++	RASTERIZER( 0x05, 0x11022401, 0x00000000, 0x00000041, 0x0002177B, 0x000000C7, 0xFFFFFFFF ) //  1761788  274269000
++	RASTERIZER( 0x05, 0x11022401, 0x00000000, 0x00000041, 0x0002177B, 0x00000A07, 0xFFFFFFFF ) //   198714  263352000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511F, 0x00000041, 0x0002127B, 0x000008C7, 0x000008C7 ) //    90612  220510000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511F, 0x00000041, 0x0002127B, 0x00000A07, 0x00000A07 ) //    61288   97195000
++	RASTERIZER( 0x05, 0x10482405, 0x0004411F, 0x00000000, 0x0002127B, 0x00000AC7, 0xFFFFFFFF ) //    10848   83113000
++	RASTERIZER( 0x0B, 0x11022401, 0x00000000, 0x00000041, 0x0002177B, 0x00000007, 0x00000007 ) //    57793   79608000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511F, 0x00000041, 0x0002127B, 0x00000AC7, 0xFFFFFFFF ) //   159211   76993000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511F, 0x00000000, 0x0002166B, 0x00000AC6, 0xFFFFFFFF ) //   581078   58507000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511F, 0x00000041, 0x0002127B, 0x000008C7, 0xFFFFFFFF ) //    31948   54340000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511F, 0x00000000, 0x0002166B, 0x00000AC6, 0x00000AC6 ) //    29422   42082000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511F, 0x00000000, 0x0002166B, 0x000000C6, 0x000000C6 ) //    11344   41796000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511F, 0x00000000, 0x0002137B, 0x000008C7, 0x000008C7 ) //    24754   37098000
++
++	// KonamiStation: sscopex, from play
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0002167F, 0x00000A07, 0x00000A07 ) //   114221  130048000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x0000167F, 0x00000007, 0xFFFFFFFF ) //     8438   98019000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x0002167F, 0x00000AC7, 0xFFFFFFFF ) //   113490   97587000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0002167F, 0x00000AC7, 0x00000AC7 ) //    10993   97503000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x000016FD, 0x00000A86, 0xFFFFFFFF ) //    13160   94330000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x000216FD, 0x00000AC6, 0xFFFFFFFF ) //    11544   82746000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000041, 0x0002167F, 0x00000007, 0x00000007 ) //    14869   72106000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x000216FF, 0x00000AC7, 0xFFFFFFFF ) //   185614   71223000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0000167F, 0x00000A07, 0x00000A07 ) //     4238   65868000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000216FF, 0x00000AC7, 0x00000AC7 ) //   153081   44088000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0000167F, 0x00000007, 0x00000007 ) //     6467   42352000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x000216FD, 0x00000A86, 0xFFFFFFFF ) //     3112   37345000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x0002126F, 0x000000C7, 0xFFFFFFFF ) //     7406   31653000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x00000007, 0xFFFFFFFF ) //     9229   29280000
++	RASTERIZER( 0x05, 0x11022401, 0x0004401D, 0x00000000, 0x0002167F, 0x000000C6, 0xFFFFFFFF ) //    12584   25487000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x0002167D, 0x00000AC6, 0xFFFFFFFF ) //    12584   25487000
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x00000007, 0x00000007 ) //    25992   23264000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0000167F, 0x00000AC7, 0x00000AC7 ) //     1167   23165000
++	RASTERIZER( 0x05, 0x10482405, 0x00045110, 0x00000000, 0x000212E9, 0x00000007, 0xFFFFFFFF ) //     1526   21430000
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x000212E9, 0x00000000, 0x00000000 ) //    11376   20062000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x0002167F, 0x00000A07, 0xFFFFFFFF ) //    58312   18808000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000216FF, 0x00000000, 0x00000000 ) //    10312   18146000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000216FF, 0x00000001, 0x00000001 ) //     4164   15958000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x000216FF, 0x000000C0, 0xFFFFFFFF ) //   247198   15819000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004061D, 0x00000000, 0x000216FF, 0x00000001, 0x00000001 ) //      928   14729000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x000216FF, 0x00000AC7, 0xFFFFFFFF ) //     3386   14483000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000212EF, 0x00000000, 0x00000000 ) //     2208   13565000
++	RASTERIZER( 0x0B, 0x10482405, 0x00045110, 0x00000000, 0x00021269, 0x00000000, 0x00000000 ) //     4968   13565000
++
++	// KonamiStation: tsurugi, from play
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x00021739, 0x00000807, 0xFFFFFFFF ) //   137977  590930000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000041, 0x00021739, 0x00000807, 0x00000807 ) //    50097  129396000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x0002173D, 0x00000807, 0xFFFFFFFF ) //    24562  112190000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x00021639, 0x00000007, 0xFFFFFFFF ) //    80990  112172000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x0002172B, 0x000000C0, 0xFFFFFFFF ) //    20204   87554000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000000, 0x00021739, 0x00000007, 0x00000007 ) //    48848   68299000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x00021739, 0x00000007, 0xFFFFFFFF ) //   304231   57133000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000000, 0x00021739, 0x00000A07, 0x00000A07 ) //    78681   47318000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x0002172B, 0x000008C0, 0xFFFFFFFF ) //     2884   43408000
++	RASTERIZER( 0x00, 0x11024100, 0x0004511D, 0x00000000, 0x0002172F, 0xFFFFFFFF, 0xFFFFFFFF ) //      384   37747000
++	RASTERIZER( 0x00, 0x11024100, 0x0004511D, 0x00000000, 0x00021729, 0xFFFFFFFF, 0xFFFFFFFF ) //     1694   34579000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x00021739, 0x00000A07, 0x00000A07 ) //     2255   31693000
++	RASTERIZER( 0x05, 0x10482405, 0x0004041D, 0x00000041, 0x00021739, 0x00000007, 0xFFFFFFFF ) //   707005   28983000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x0002172B, 0x00000AC0, 0xFFFFFFFF ) //     4832   23766000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000041, 0x0002173D, 0x00000807, 0x00000807 ) //     3020   21171000
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x0002172B, 0x000008C0, 0xFFFFFFFF ) //     1980   16219000
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x0002172B, 0x000000C0, 0xFFFFFFFF ) //     3718   15521000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000000, 0x0002173D, 0x00000007, 0x00000007 ) //    10467   15265000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x00021739, 0x00000AC3, 0x00000AC3 ) //    38707   13437000
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x0002132B, 0x000000C6, 0xFFFFFFFF ) //    45728   12572000
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x00021739, 0x00000807, 0x00000807 ) //    18551   12223000
++	RASTERIZER( 0x05, 0x10482405, 0x0004041D, 0x00000000, 0x00021739, 0x00000007, 0xFFFFFFFF ) //   132178   10021000
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x0002173D, 0x00000007, 0xFFFFFFFF ) //    45495    9482000
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x00021739, 0x00000007, 0xFFFFFFFF ) //      423    9047000
++
+ 	{ nullptr, rasterizer_params(0xffffffff) }
+ };
+ 
+--- a/src/devices/video/voodoo_render.h
++++ b/src/devices/video/voodoo_render.h
+@@ -377,6 +377,7 @@
+ 	s32 m_detailmax;            // detail clamp
+ 	s32 m_detailbias;           // detail bias
+ 	u32 m_lodoffset[9];         // offset of texture base for each LOD
++	bool m_alpha_low;           // KonamiStation: 8 + 8-bit formats have their alpha in the low byte
+ };
+ 
+ 
