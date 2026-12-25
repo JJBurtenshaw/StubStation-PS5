@@ -2224,13 +2224,13 @@ static void snes_prepare_firmware(void)
 static char naomi_set[64]; /* the game's set (its zip's name), for apply_naomi_options */
 
 /* Where an Atomiswave gun game reads the shot: the game counts the TV's beam to the gun, from a start of its own, and
- * Flycast gives them all the same one (core/hw/pvr/spg.cpp). Sega Clay Challenge reads it 108 of its 640 pixels too far
- * to the right (measured on the console). Settings' own shift is added to it. (tools/flycast-ps5.patch) */
+ * Flycast gives them all the same one (core/hw/pvr/spg.cpp). Sega Clay Challenge reads it 101 of its 640 pixels too far
+ * to the right (measured on the console, from the game's own cross on its name entry screen). Settings' own shift is added to it. (tools/flycast-ps5.patch) */
 void flycast_lightgun_shift(int pixels);
 static void apply_gun_shift(const Settings *s)
 {
     static int now;
-    const int shift = (strcasecmp(naomi_set, "claychal") ? 0 : -108) + s->gun_shift;
+    const int shift = (strcasecmp(naomi_set, "claychal") ? 0 : -101) + s->gun_shift;
     flycast_lightgun_shift(shift);
     if (shift != now)
         SwanStationPS5_log("host: light gun shots moved %+d px (%+d of them Settings')", shift, s->gun_shift);
