@@ -31,6 +31,8 @@ static const struct
     {"slrassltj1", "slrasslt", "Solar Assault", "Japan, JAA", 1997, "GTI Club", "Analog stick, %d buttons", 3, 1, NULL},
     {"hangpltu", "hangplt", "Hang Pilot", "USA, UAA", 1997, "GTI Club", "Control bar, two screens", 0, 1, NULL},
     {"hangplt", "", "Hang Pilot", "Japan, JAB", 1997, "GTI Club", "Control bar, two screens", 0, 1, NULL},
+    {"thunderhu", "thunderh", "Operation Thunder Hurricane", "USA, UAA", 1997, "GTI Club", "Light gun, %d buttons", 2, 2, NULL},
+    {"thunderh", "", "Operation Thunder Hurricane", "Europe, EAA", 1997, "GTI Club", "Light gun, %d buttons", 2, 2, NULL},
     {"midnrun", "", "Midnight Run: Road Fighter 2", "Europe, 1.11, EAA", 1995, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
     {"midnruna2", "midnrun", "Midnight Run: Road Fighter 2", "Asia, 1.10, AAA, newer sound", 1995, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
     {"midnruna", "midnrun", "Midnight Run: Road Fighter 2", "Asia, 1.10, AAA, older sound", 1995, "ZR107", "Steering wheel, pedals", 0, 1, NULL},
@@ -118,6 +120,12 @@ static const struct
     {"sscope2j", "sscope2", "Silent Scope 2", "Japan, Innocent Sweeper, 1.03, JAD", 2000, "Hornet", "Light gun, scope, %d button", 1, 1, NULL},
     {"sscope2jc", "sscope2", "Silent Scope 2", "Japan, Innocent Sweeper, 1.02, JAC", 2000, "Hornet", "Light gun, scope, %d button", 1, 1, NULL},
     {"sscope2jb", "sscope2", "Silent Scope 2", "Japan, Innocent Sweeper, 1.01, JAB", 2000, "Hornet", "Light gun, scope, %d button", 1, 1, NULL},
+    {"terabrst", "", "Teraburst", "USA, 1998/07/17, UEL", 1998, "Hornet", "Light gun, %d buttons", 2, 2, NULL},
+    {"terabrstua", "terabrst", "Teraburst", "USA, 1998/02/25, UAA", 1998, "Hornet", "Light gun, %d buttons", 2, 2, NULL},
+    {"terabrstj", "terabrst", "Teraburst", "Japan, 1998/07/17, JEL", 1998, "Hornet", "Light gun, %d buttons", 2, 2, NULL},
+    {"terabrstja", "terabrst", "Teraburst", "Japan, 1998/02/25, JAA", 1998, "Hornet", "Light gun, %d buttons", 2, 2, NULL},
+    {"terabrsta", "terabrst", "Teraburst", "Asia, 1998/07/17, HEL", 1998, "Hornet", "Light gun, %d buttons", 2, 2, NULL},
+    {"terabrstaa", "terabrst", "Teraburst", "Asia, 1998/02/25, HAA", 1998, "Hornet", "Light gun, %d buttons", 2, 2, NULL},
     {"thrild2", "", "Thrill Drive 2", "Europe, EBB", 2001, "Viper", "Steering wheel, pedals", 0, 1, "a41b02"},
     {"thrild2a", "thrild2", "Thrill Drive 2", "Asia, AAA", 2001, "Viper", "Steering wheel, pedals", 0, 1, "a41a02"},
     {"thrild2j", "thrild2", "Thrill Drive 2", "Japan, JAA", 2001, "Viper", "Steering wheel, pedals", 0, 1, "a41a02"},
@@ -139,10 +147,13 @@ static const struct
     {"sscopefh", "", "Silent Scope Fortune Hunter", "Europe, EAA", 2002, "Viper", "Light gun, scope, %d button", 1, 1, "ccca02"},
     {"mocapb", "", "Mocap Boxing", "Asia, AAB", 2001, "Viper", "Motion gloves, %d buttons", 6, 1, "a29b02"},
     {"mocapbj", "mocapb", "Mocap Boxing", "Japan, JAA", 2001, "Viper", "Motion gloves, %d buttons", 6, 1, "a29a02"},
+    {"boxingm", "", "Boxing Mania", "Japan, Ashita no Joe, JAA", 2001, "Viper", "Punch pads, body sensor, %d buttons", 9, 1, "a45a02"},
     {"totlvice", "", "Total Vice", "Europe, EBA", 1997, "M2", "Light gun, %d button", 1, 2, "639eba01"},
     {"evilngt", "", "Evil Night", "USA, UBA", 1998, "M2", "Light gun, %d button", 1, 3, "810uba02"},
     {"hellngt", "evilngt", "Evil Night", "Europe, Hell Night, EAA", 1998, "M2", "Light gun, %d button", 1, 3, "810eaa02"},
     {"polystar", "", "Tobe! Polystars", "Japan, JAA", 1997, "M2", "Joystick, %d buttons", 3, 2, "623jaa02"},
+    {"heatof11", "", "Heat of Eleven '98", "Europe, EAA", 1998, "M2", "Joystick, %d buttons", 3, 2, "703eaa02"},
+    {"btltryst", "", "Battle Tryst", "Japan, JAC", 1998, "M2", "Joystick, %d buttons", 3, 2, "636jac02"},
 };
 
 /* the set: a path's file name without its folder and extension (gradius4.zip, gradius4.7z, gradius4); -1 not listed */
@@ -235,7 +246,13 @@ bool konami_sword_game(const char *path)
 bool konami_own_sight_game(const char *path)
 {
     const int i = find(path);
-    return i >= 0 && !strncmp(GAMES[i].title, "Silent Scope", 12);
+    return i >= 0 && (!strncmp(GAMES[i].title, "Silent Scope", 12) || !strcmp(GAMES[i].title, "Teraburst"));
+}
+
+bool konami_bomb_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && (!strcmp(GAMES[i].title, "Teraburst") || !strcmp(GAMES[i].title, "Operation Thunder Hurricane"));
 }
 
 bool konami_wheel_game(const char *path)

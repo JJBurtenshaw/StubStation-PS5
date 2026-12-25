@@ -1,0 +1,1054 @@
+KonamiStation: Operation Thunder Hurricane, Teraburst, Heat of Eleven '98, Battle Tryst and Boxing Mania
+
+- gticlub.cpp: Operation Thunder Hurricane's guns.
+- hornet.cpp: Teraburst's guns reach the picture's edges, and Test is pressed for it on its first start.
+- 3dom2_te: compressed and plain textures are loaded as the chip does, bit by bit, and texels of any depth are read across
+  words; routines for the modes Heat of Eleven '98 and Battle Tryst use most.
+- konamim2.cpp: Battle Tryst's movies are skipped, as there is no MPEG decoder for it to wait for.
+- viper.cpp: Boxing Mania's punch pads (an ADC0838, their motors and lamps, the lit ones drawn on the screen), body
+  sensor and volume. Mocap Golf's sensors answer, but nothing swings its club yet.
+
+--- a/src/mame/konami/gticlub.cpp
++++ b/src/mame/konami/gticlub.cpp
+@@ -243,6 +243,7 @@
+ 
+ #include "emupal.h"
+ #include "layout/generic.h"
++#include "multibyte.h"
+ #include "speaker.h"
+ 
+ 
+@@ -357,6 +358,7 @@
+ 	thunderh_state(const machine_config &mconfig, device_type type, const char *tag)
+ 		: gticlub_state(mconfig, type, tag)
+ 		, m_gn680(*this, "gn680")
++		, m_gun(*this, "GUN%u", 0U)
+ 	{ }
+ 
+ 	void thunderh(machine_config &config) ATTR_COLD;
+@@ -365,8 +367,15 @@
+ 	void gn680_sysctrl_w(uint16_t data);
+ 
+ 	void gn680_memmap(address_map &map) ATTR_COLD;
++	void thunderh_map(address_map &map) ATTR_COLD;
++	uint32_t guns_r(offs_t offset, uint32_t mem_mask);
++	void network_irq(int state);
++	virtual void machine_reset() override ATTR_COLD;
+ 
+ 	required_device<cpu_device> m_gn680;
++	required_ioport_array<4> m_gun;
++	uint8_t m_gun_packet = 0;
++	bool m_network_on = false;
+ };
+ 
+ // with Voodoo based video board
+@@ -575,6 +584,54 @@
+ //  map(0x312000, 0x313fff).nopw(); //056230 ram?
+ }
+ 
++// KonamiStation: the GN680 board finds the guns in its cameras' pictures and sends where they point over the network, as node
++// 1: 32 bytes the main board finds in its copy of the network's RAM. The board's program stays out of it (there's no camera).
++uint32_t thunderh_state::guns_r(offs_t offset, uint32_t mem_mask)
++{
++	if (!m_network_on) // the main board tests its RAM first
++		return m_k056230->ram_r(0x100 / 4 + offset, mem_mask);
++
++	uint8_t packet[32] = { 0x27, 0x81, 0x03 }; // the node's mark, at both ends
++	packet[30] = 0x27;
++	packet[31] = 0x81;
++	for (int player = 0; player < 2; player++)
++	{
++		uint8_t *const gun = &packet[4 + player * 8];
++		// the game adds its cabinet's corrections, which its EEPROM holds
++		uint16_t const x = m_gun[player * 2]->read() - m_eeprom->internal_read(12 + player * 2);
++		uint16_t const y = m_gun[player * 2 + 1]->read() - m_eeprom->internal_read(13 + player * 2);
++		put_u16be(gun, x);
++		put_u16be(gun + 2, y);
++		put_u16be(gun + 4, 0x0100); // how far apart the gun's lights are, squared
++	}
++	packet[26] = 0x01;
++	packet[27] = 0x11;
++	packet[29] = m_gun_packet;
++	if (offset == 7 && !machine().side_effects_disabled())
++		m_gun_packet++;
++
++	return get_u32be(&packet[offset * 4]);
++}
++
++void thunderh_state::network_irq(int state)
++{
++	if (state)
++		m_network_on = true;
++	m_maincpu->set_input_line(INPUT_LINE_IRQ2, state);
++}
++
++void thunderh_state::machine_reset()
++{
++	gticlub_state::machine_reset();
++	m_network_on = false;
++}
++
++void thunderh_state::thunderh_map(address_map &map)
++{
++	gticlub_map(map);
++	map(0x7e00a100, 0x7e00a11f).r(FUNC(thunderh_state::guns_r));
++}
++
+ /*****************************************************************************/
+ 
+ void gticlub_state::sharc_map(address_map &map)
+@@ -718,7 +775,7 @@
+ 	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_SERVICE1 ) PORT_NAME("Service Button")
+ 	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_COIN1 )
+ 	PORT_BIT( 0x10, IP_ACTIVE_LOW, IPT_COIN2 )
+-	PORT_DIPNAME( 0x01, 0x00, "DIP1" ) PORT_DIPLOCATION("SW:1")
++	PORT_DIPNAME( 0x01, 0x01, "Joysticks for Guns" ) PORT_DIPLOCATION("SW:1")
+ 	PORT_DIPSETTING( 0x01, DEF_STR( Off ) )
+ 	PORT_DIPSETTING( 0x00, DEF_STR( On ) )
+ 	PORT_DIPNAME( 0x02, 0x02, "DIP2" ) PORT_DIPLOCATION("SW:2")
+@@ -730,6 +787,18 @@
+ 	PORT_DIPNAME( 0x08, 0x08, "DIP4" ) PORT_DIPLOCATION("SW:4")
+ 	PORT_DIPSETTING( 0x08, DEF_STR( Off ) )
+ 	PORT_DIPSETTING( 0x00, DEF_STR( On ) )
++
++	PORT_START("GUN0")
++	PORT_BIT( 0xffff, 256, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0, 511) PORT_SENSITIVITY(35) PORT_KEYDELTA(5) PORT_PLAYER(1)
++
++	PORT_START("GUN1")
++	PORT_BIT( 0xffff, 192, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0, 383) PORT_SENSITIVITY(35) PORT_KEYDELTA(5) PORT_PLAYER(1)
++
++	PORT_START("GUN2")
++	PORT_BIT( 0xffff, 256, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0, 511) PORT_SENSITIVITY(35) PORT_KEYDELTA(5) PORT_PLAYER(2)
++
++	PORT_START("GUN3")
++	PORT_BIT( 0xffff, 192, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0, 383) PORT_SENSITIVITY(35) PORT_KEYDELTA(5) PORT_PLAYER(2)
+ INPUT_PORTS_END
+ 
+ static INPUT_PORTS_START( hangplt )
+@@ -939,10 +1008,14 @@
+ 
+ 	m_adc1038->set_gti_club_hack(false);
+ 
++	m_maincpu->set_addrmap(AS_PROGRAM, &thunderh_state::thunderh_map);
++	m_k056230->irq_cb().set(FUNC(thunderh_state::network_irq));
++
+ 	// TODO: replace K056230 from main gticlub config with a LANC tied to gn680 I/O board
+ 
+ 	M68000(config, m_gn680, 32_MHz_XTAL / 2); // 16MHz
+ 	m_gn680->set_addrmap(AS_PROGRAM, &thunderh_state::gn680_memmap);
++	m_gn680->set_disable(); // see guns_r
+ }
+ 
+ void gticlub_state::slrasslt(machine_config &config)
+--- a/src/mame/konami/hornet.cpp
++++ b/src/mame/konami/hornet.cpp
+@@ -517,6 +517,7 @@
+ 
+ 	template <uint8_t Which> uint32_t screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
+ 	void first_time_setup();
++	bool test_pressed();
+ 	void fix_texture_tiles(screen_device &screen);
+ 	uint32_t screen_update_sscope(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect);
+ 	INTERRUPT_GEN_MEMBER(sound_irq);
+@@ -555,6 +556,7 @@
+ 	bitmap_rgb32 m_scope_bitmap;
+ 	uint32_t m_texture_tiles = 0; // where the game's table of them is in the work RAM, once known
+ 	uint32_t m_texture_tiles_frames = 0;
++	bool m_press_test = false; // Teraburst's first start
+ 
+ 	bool m_sound_irq_enabled = false;
+ 	bool m_sndres = false;
+@@ -732,6 +734,8 @@
+ 			break;
+ 		case 2: // I/O port 2
+ 			r = m_in[2]->read();
++			if (m_press_test && test_pressed())
++				r &= ~0x10;
+ 			break;
+ 
+ 		case 3: // I/O port 3
+@@ -1262,18 +1266,18 @@
+ 	PORT_DIPSETTING( 0x40, DEF_STR( Off ) )
+ 	PORT_DIPSETTING( 0x00, DEF_STR( On ) )
+ 
+-	// Ranges picked to allow the cursor to go just off screen because the acceptable range is too wide
++	// The edges of the picture
+ 	PORT_START("ANALOG1") // P1 Gun X
+-	PORT_BIT( 0x7ff, 280, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 560) PORT_SENSITIVITY(35) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0x7ff, 280, IPT_LIGHTGUN_X ) PORT_MINMAX(24, 536) PORT_SENSITIVITY(35) PORT_KEYDELTA(1) PORT_PLAYER(1)
+ 
+ 	PORT_START("ANALOG2") // P1 Gun Y
+-	PORT_BIT( 0x7ff, 220, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 440) PORT_SENSITIVITY(35) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0x7ff, 220, IPT_LIGHTGUN_Y ) PORT_MINMAX(28, 412) PORT_SENSITIVITY(35) PORT_KEYDELTA(1) PORT_PLAYER(1)
+ 
+ 	PORT_START("ANALOG3") // P2 Gun X
+-	PORT_BIT( 0x7ff, 280, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 560) PORT_SENSITIVITY(35) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0x7ff, 280, IPT_LIGHTGUN_X ) PORT_MINMAX(24, 536) PORT_SENSITIVITY(35) PORT_KEYDELTA(1) PORT_PLAYER(2)
+ 
+ 	PORT_START("ANALOG4") // P2 Gun Y
+-	PORT_BIT( 0x7ff, 220, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 440) PORT_SENSITIVITY(35) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0x7ff, 220, IPT_LIGHTGUN_Y ) PORT_MINMAX(28, 412) PORT_SENSITIVITY(35) PORT_KEYDELTA(1) PORT_PLAYER(2)
+ INPUT_PORTS_END
+ 
+ static INPUT_PORTS_START( sscope )
+@@ -1475,6 +1479,16 @@
+ 		std::for_each(&SETUP[0], &SETUP[7], write);
+ }
+ 
++// KonamiStation: Teraburst stops at "RTC DATA ERROR. PRESS TEST SWITCH TO INITIALIZE" on its first start: Test is pressed for
++// it, a second at a time, until the game has written its memory
++bool hornet_state::test_pressed()
++{
++	if (subdevice<timekeeper_device>("m48t58")->read(0x400) != 0xff)
++		m_press_test = false;
++	attotime const now = machine().time();
++	return m_press_test && now.seconds() >= 8 && !(now.seconds() & 1);
++}
++
+ void hornet_state::machine_reset()
+ {
+ 	if (m_scope.found())
+@@ -1499,6 +1513,7 @@
+ 	hornet_state::machine_reset();
+ 
+ 	m_gn680_check = 0x8000;
++	m_press_test = true;
+ }
+ 
+ void sscope2_state::machine_reset()
+--- a/src/mame/konami/konamim2.cpp
++++ b/src/mame/konami/konamim2.cpp
+@@ -304,6 +304,7 @@
+ 	void ppc2_int(int state);
+ 
+ 	void cde_sdbg_out(uint32_t data);
++	void btltryst_skip_movies(int state); // KonamiStation
+ 
+ 	void ldac_out(uint16_t data);
+ 	void rdac_out(uint16_t data);
+@@ -1281,11 +1282,37 @@
+ 	set_ntsc2(config);
+ }
+ 
++// KonamiStation: the M2's MPEG decoder isn't emulated, and Battle Tryst waits forever for its first picture.
++// Its movies are one task, mpeg(). Make its first step go on to its last, which clears the screen and ends the task.
++void konamim2_state::btltryst_skip_movies(int state)
++{
++	static constexpr offs_t LAST_STEP = 0x1d154 - 0x1d018;
++
++	if (!state)
++		return;
++
++	// The system picks where the program goes, near the start of memory, long before the first movie.
++	// Look through a sixteenth of the first megabyte each frame.
++	offs_t const start = m_bda->ram_start() + ((m_screen->frame_number() & 15) << 16);
++	for (offs_t step = start; step < start + 0x10000; step += 4)
++	{
++		if (m_bda->read_bus32(step + 0x04) == 0x387d517c        // addi r3,r29,0x517c
++				&& m_bda->read_bus32(step + 0x0c) == 0x38a00018 // li   r5,0x18
++				&& m_bda->read_bus32(step + 0x10) == 0x38c00280 // li   r6,0x280
++				&& m_bda->read_bus32(step + 0x14) == 0x38e000b0 // li   r7,0xb0
++				&& m_bda->read_bus32(step + LAST_STEP) == 0x817e0008) // lwz r11,8(r30)
++		{
++			m_bda->write_bus32(step, 0x48000000 | LAST_STEP); // b
++		}
++	}
++}
++
+ void konamim2_state::btltryst(machine_config &config)
+ {
+ 	konamim2(config);
+ 	add_mt48t58(config);
+ 	set_ntsc(config);
++	m_screen->screen_vblank().set(FUNC(konamim2_state::btltryst_skip_movies));
+ }
+ 
+ void konamim2_state::heatof11(machine_config &config)
+--- a/src/mame/konami/3dom2_te.cpp
++++ b/src/mame/konami/3dom2_te.cpp
+@@ -2314,7 +2314,7 @@
+ 	uint32_t bitdepth = 0;
+ 
+ 	if (tex_type & TXTEXPFORM_COLORON)
+-		bitdepth += (tex_type & TXTEXPFORM_CDEPTH_MASK) >> TXTEXPFORM_CDEPTH_SHIFT;
++		bitdepth += ((tex_type & TXTEXPFORM_CDEPTH_MASK) >> TXTEXPFORM_CDEPTH_SHIFT) * ((tex_type & TXTEXPFORM_LITERAL) ? 3 : 1);
+ 	if (tex_type & TXTEXPFORM_ALPHAON)
+ 		bitdepth += (tex_type & TXTEXPFORM_ADEPTH_MASK) >> TXTEXPFORM_ADEPTH_SHIFT;
+ 	if (tex_type & TXTEXPFORM_SSBON)
+@@ -2479,10 +2479,21 @@
+ 
+ 
+ 	// Align the texel
+-	uint32_t texel = tram_data >> (tex_bit & ~7);
++	uint32_t texel;
++	if (tdepth & (tdepth - 1) || tdepth > 8)
++	{
++		// Texels are packed from the highest bit of the first byte, and these can reach into the next word
++		const uint32_t next_data = m_tram[(tex_addr + 1) & (TEXTURE_RAM_WORDS - 1)];
++		const uint64_t data = (uint64_t(swapendian_int32(tram_data)) << 32) | swapendian_int32(next_data);
++		texel = data >> (64 - tdepth - tex_bit);
++	}
++	else
++	{
++		texel = tram_data >> (tex_bit & ~7);
+ 
+-	// Align within byte (TODO: Fix for 32-bits!)
+-	texel >>= (tex_bit ^ (8 - tdepth)) & 7;
++		// Align within byte
++		texel >>= (tex_bit ^ (8 - tdepth)) & 7;
++	}
+ 
+ 	uint32_t c_depth = (tex_type & TXTEXPFORM_CDEPTH_MASK) >> TXTEXPFORM_CDEPTH_SHIFT;
+ 	uint32_t a_depth = (tex_type & TXTEXPFORM_ADEPTH_MASK) >> TXTEXPFORM_ADEPTH_SHIFT;
+@@ -3923,6 +3934,83 @@
+ 		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x2aadb,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
+ 		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x3556d,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
+ 		TE_MODE(0x0,0x0,0x2180,0x408,0x9200,0x2ac59,0x7,0x68f,0xd,0x0,0x2,0x3,0x0,0x20,0x0,0x0,0x0,0x5),
++		// Heat of Eleven '98
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x202db,0x7,0x4f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x29a0,0x408,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x30c59,0x7,0x64f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x404,0x9200,0x20049,0x7,0x6f,0x9,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x29a0,0x408,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x408,0x9200,0x20049,0x7,0x6f,0x9,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x30c59,0x7,0x64f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x408,0x9200,0x20049,0x7,0x6f,0x9,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x2ac59,0x7,0x60f,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2920,0x1e78,0x4900,0x4cd,0x7,0x66f,0x9,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x408,0x9200,0x20049,0x7,0xf,0x9,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x202db,0x7,0x4f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x202db,0x7,0x64f,0xd,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x2ac59,0x7,0x60f,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x2aadb,0x7,0xf,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x408,0x9200,0x20441,0x7,0xf,0x9,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x9a0,0x408,0x9200,0x20049,0x7,0x66f,0x9,0x0,0x2,0x1,0x0,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x9a0,0x408,0x9200,0x20049,0x7,0x64f,0x9,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x29a0,0x408,0x9200,0x30adb,0x7,0x66f,0xd,0x0,0x2,0x1,0x0,0x20,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x9a0,0x404,0x9200,0x228db,0x7,0xf,0x0,0x0,0x0,0x3,0x0,0x0,0x0,0x0,0x0,0x5),
++		// Battle Tryst
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x208cb,0x7,0x9f,0x0,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x0,0x2000,0x404,0x9200,0x20419,0x7,0x6df,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0xef,0x0,0x0,0x2,0x3,0x20,0x20,0xd0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x238cb,0x7,0x9f,0x0,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x208cb,0x7,0x9f,0x0,0x0,0x2,0x3,0x20,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x238cb,0x7,0x9f,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x0,0x2000,0x406,0x9200,0x20419,0x7,0x6df,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x404,0x9200,0x20419,0x7,0xef,0x0,0x0,0x2,0x3,0x64,0x24,0xd0,0x0,0x0,0x1),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x20419,0x7,0x6df,0x0,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0x8f,0x0,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x2),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0x8f,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x238cb,0x7,0x9f,0x0,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x0,0x2000,0x406,0x9200,0x20419,0x7,0x6df,0x0,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0xef,0x0,0x0,0x2,0x3,0x20,0x20,0xd0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x408,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x408,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0x8f,0x0,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x402,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x401,0x9200,0x30ccb,0x7,0xef,0xd,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x2),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x208cb,0x7,0x9f,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x402,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x402,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0x9f,0x0,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x408,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x20049,0x7,0x8f,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x0,0x2820,0x408,0x9200,0x20419,0x7,0x6df,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x2),
++		TE_MODE(0x0,0x4,0x2000,0x404,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x404,0x9200,0x32459,0x7,0x4ef,0x4,0x0,0x2,0x3,0x20,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x401,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x238cb,0x7,0x9f,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x238cb,0x7,0x9f,0x0,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x401,0x9200,0x238cb,0x7,0x9f,0x0,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x402,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x20,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x0,0x2000,0x408,0x9200,0x20419,0x7,0x6df,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x402,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0x9f,0x0,0x0,0x2,0x3,0x20,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x408,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x10,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x402,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x20,0x2,0x0,0x0,0x0,0x5),
++		TE_MODE(0x0,0x4,0x2000,0x402,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x404,0x9200,0x33ccb,0x7,0x9f,0x4,0x0,0x2,0x3,0x0,0x42,0x0,0x0,0x0,0x0),
++		TE_MODE(0x0,0x4,0x2000,0x406,0x9200,0x30ccb,0x7,0x9f,0x4,0x0,0x2,0x0,0x0,0x2,0x0,0x0,0x0,0x2),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x238cb,0x7,0x9f,0x0,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x2),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x238cb,0x7,0x9f,0x0,0x0,0x2,0x0,0x0,0x2,0x0,0x0,0x0,0x2),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0x8f,0x0,0x0,0x2,0x3,0x0,0x2,0x0,0x0,0x0,0x2),
++		TE_MODE(0x0,0x4,0x0,0x402,0x9200,0x20049,0x7,0x8f,0x0,0x0,0x2,0x0,0x0,0x2,0x0,0x0,0x0,0x2),
+ #undef TE_MODE
+ 	};
+ 
+@@ -4271,242 +4359,160 @@
+ }
+ 
+ 
+-// For extracting bit fields from RAM
+-uint32_t m2_te_device::readbits_from_ram(uint32_t & src_addr, uint32_t & bit_offs, uint32_t bits)
++// Takes the next bits of a texture's data, highest first, and moves past them
++uint32_t m2_te_device::readbits_from_ram(uint32_t &src_addr, uint32_t &bit_offs, uint32_t bits)
+ {
+-	uint32_t src_val = m_bda->read_bus32(src_addr);
++	uint32_t value = 0;
+ 
+-	if (((bit_offs & 31) + bits) > 32)
++	while (bits > 0)
+ 	{
+-		uint32_t src_val2 = m_bda->read_bus32(src_addr + 4);
++		const uint32_t take = std::min(bits, 8 - bit_offs);
++		const uint32_t data = m_bda->read_bus8(src_addr) >> (8 - bit_offs - take);
+ 
+-		uint32_t r_bits = ((bit_offs & 31) + bits) - 32;
+-		uint32_t l_bits = bits - r_bits;
++		value = (value << take) | (data & ((1U << take) - 1));
++		bits -= take;
++		bit_offs += take;
+ 
+-		src_val &= (1 << l_bits) - 1;
+-		src_val <<= r_bits;
+-
+-		// Position the right hand side
+-		src_val2 >>= (32 - r_bits);
+-		src_val2 &= (1 << r_bits) - 1;
+-
+-		src_val |= src_val2;
+-	}
+-	else
+-	{
+-		src_val = src_val >> (32 - (bits + (bit_offs & 31)));
++		if (bit_offs == 8)
++		{
++			bit_offs = 0;
++			src_addr++;
++		}
+ 	}
+ 
+-	return src_val &= (1 << bits) - 1;
++	return value;
+ }
+ 
+-void m2_te_device::load_texture()
+-{
+-	// The texture could be something that has just been drawn
+-	flush_for_texture_load();
+-	m_raster_state_changed = true;
+ 
+-	switch (m_tm.texld_cntl & TXTLDCNTL_LDMODE_MASK)
++//-------------------------------------------------
++//  load_texels - copy or decompress texels
++//-------------------------------------------------
++
++void m2_te_device::load_texels()
++{
++	struct format
+ 	{
+-		case TXTLDCNTL_LDMODE_TEXLOAD:
++		format(uint32_t type)
++			: has_color(type & TXTEXPFORM_COLORON)
++			, has_alpha(type & TXTEXPFORM_ALPHAON)
++			, has_ssb(type & TXTEXPFORM_SSBON)
++			, is_literal(type & TXTEXPFORM_LITERAL)
++			, is_transparent(type & TXTEXPFORM_TRANSPARENT)
++			, component((type & TXTEXPFORM_CDEPTH_MASK) >> TXTEXPFORM_CDEPTH_SHIFT)
++			, color_bits(has_color ? (is_literal ? component * 3 : component) : 0)
++			, alpha_bits(has_alpha ? (type & TXTEXPFORM_ADEPTH_MASK) >> TXTEXPFORM_ADEPTH_SHIFT : 0)
++			, bits(color_bits + alpha_bits + (has_ssb ? 1 : 0))
+ 		{
+-			if (m_tm.texld_cntl & TXTLDCNTL_COMPRESSED)
+-			{
+-				// Source address is byte aligned
+-				uint32_t src_addr = m_tm.texld_srcbase;
+-				uint32_t bit_offs = m_tm.texld_cntl & TXTLDCNTL_SRCBITOFFS;
+-
+-				// Destination address is dword-aligned
+-				uint32_t dst_addr = m_tm.texld_dstbase << 3;
+-				int32_t texels = m_tm.tex_bytecnt;
+-
+-				uint32_t dst_type = m_tm.tex_exptype;
+-				uint32_t dst_cdepth = (dst_type & TXTEXPFORM_CDEPTH_MASK) >> TXTEXPFORM_CDEPTH_SHIFT;
+-				uint32_t dst_adepth = (dst_type & TXTEXPFORM_ADEPTH_MASK) >> TXTEXPFORM_ADEPTH_SHIFT;
+-				uint32_t dst_bits = 0;
++		}
++
++		const bool has_color, has_alpha, has_ssb, is_literal, is_transparent;
++		const uint32_t component, color_bits, alpha_bits, bits;
++	};
+ 
+-				if (dst_type & TXTEXPFORM_COLORON)
++	const format dst(m_tm.tex_exptype);
++	uint32_t src_addr = m_tm.texld_srcbase;
++	uint32_t bit_offs = m_tm.texld_cntl & TXTLDCNTL_SRCBITOFFS;
++	uint32_t dst_addr = m_tm.texld_dstbase;
++	int32_t texels = m_tm.tex_bytecnt;
++
++	if (dst.bits == 0)
++		return;
++
++	// Texels are packed from the highest bit of each byte
++	uint64_t pending = 0;
++	uint32_t pending_bits = 0;
++
++	auto const write_texel =
++			[&] (uint32_t texel)
++			{
++				pending = (pending << dst.bits) | (texel & ((1ULL << dst.bits) - 1));
++				pending_bits += dst.bits;
++				while (pending_bits >= 8)
+ 				{
+-					if (dst_type & TXTEXPFORM_LITERAL)
+-						dst_bits += dst_cdepth * 3;
+-					else
+-						dst_bits += dst_cdepth;
++					pending_bits -= 8;
++					write_tram8(dst_addr++, pending >> pending_bits);
+ 				}
++			};
+ 
+-				if (dst_type & TXTEXPFORM_SSBON)
+-					++dst_bits;
++	if (!(m_tm.texld_cntl & TXTLDCNTL_COMPRESSED))
++	{
++		while (texels-- > 0)
++			write_texel(readbits_from_ram(src_addr, bit_offs, dst.bits));
++	}
++	else
++	{
++		const uint32_t constants[4] = { m_tm.tex_srcconst0, m_tm.tex_srcconst1, m_tm.tex_srcconst2, m_tm.tex_srcconst3 };
++		const format formats[4] = { m_tm.tex_srctype01, m_tm.tex_srctype01 >> 16, m_tm.tex_srctype23, m_tm.tex_srctype23 >> 16 };
+ 
+-				if (dst_bits & TXTEXPFORM_ALPHAON)
+-					dst_bits += dst_adepth;
++		while (texels > 0)
++		{
++			// Each run starts with its format, whether its texels are all the same, and its length
++			const uint32_t cntl = readbits_from_ram(src_addr, bit_offs, 8);
++			const format &src = formats[cntl >> 6];
++			const uint32_t constant = constants[cntl >> 6];
++			const bool is_string = !src.is_transparent && (cntl & 0x20);
++			const uint32_t count = (cntl & (src.is_transparent ? 0x3f : 0x1f)) + 1;
+ 
+-				while (texels > 0)
++			uint32_t texel = 0;
++			for (uint32_t i = 0; i < count && texels > 0; i++, texels--)
++			{
++				if (i == 0 || is_string)
+ 				{
+-					uint8_t cntl = readbits_from_ram(src_addr, bit_offs, 8);
++					uint32_t color, alpha, ssb;
+ 
+-					uint32_t type = (cntl >> 6) & 3;
+-					uint32_t cnst;
++					// Whatever isn't in the data comes from the constant
++					ssb = (src.has_ssb && !src.is_transparent) ? readbits_from_ram(src_addr, bit_offs, 1) : (constant >> 31);
+ 
+-					// Select constant register
+-					if (type == 0)
+-						cnst = m_tm.tex_srcconst0;
+-					else if (type == 1)
+-						cnst = m_tm.tex_srcconst1;
+-					else if (type == 2)
+-						cnst = m_tm.tex_srcconst2;
++					if (src.has_alpha && !src.is_transparent)
++						alpha = readbits_from_ram(src_addr, bit_offs, src.alpha_bits);
+ 					else
+-						cnst = m_tm.tex_srcconst3;
+-
+-					// Select pixel type register
+-					uint32_t src_type = type & 2 ? m_tm.tex_srctype23 : m_tm.tex_srctype01;
+-
+-					if (type & 1)
+-						src_type = src_type >> 16;
++						alpha = ((constant >> 24) & 0x7f) >> (7 - std::min(dst.alpha_bits, 7U));
+ 
+-					const bool has_color = src_type & TXTEXPFORM_COLORON;
+-					const bool has_alpha = src_type & TXTEXPFORM_ALPHAON;
+-					const bool has_ssb = src_type & TXTEXPFORM_SSBON;
+-					const bool is_transparent = src_type & TXTEXPFORM_TRANSPARENT;
+-					const bool is_literal = src_type & TXTEXPFORM_LITERAL;
+-
+-					uint32_t cnt = (cntl & (is_transparent ? 0x3f : 0x1f)) + 1;
+-
+-					uint32_t src_cdepth = (src_type & TXTEXPFORM_CDEPTH_MASK) >> TXTEXPFORM_CDEPTH_SHIFT;
+-					uint32_t src_adepth = (src_type & TXTEXPFORM_ADEPTH_MASK) >> TXTEXPFORM_ADEPTH_SHIFT;
+-					uint32_t src_bits = 0;
+-
+-					if (is_literal)
+-						src_cdepth *= 3;
+-
+-					uint32_t src_val = 0;
+-
+-					if (is_transparent)
++					if (src.has_color && !src.is_transparent)
+ 					{
+-						src_val = cnst;
++						color = readbits_from_ram(src_addr, bit_offs, src.color_bits);
++						if (!src.is_literal)
++							color += constant & 0xff;
+ 					}
+-					else
++					else if (dst.is_literal)
+ 					{
+-						src_bits += src_cdepth;
+-
+-						if (has_ssb)
+-							++src_bits;
+-
+-						if (has_alpha)
+-							src_bits += src_adepth;
+-					}
+-
+-					// String
+-					if (!is_transparent && (cntl & 0x20))
+-					{
+-						for (uint32_t i = 0; i < cnt; ++i)
+-						{
+-							uint32_t dst_val = 0;
+-							uint32_t src_ssb = 0;
+-							uint32_t src_color = 0;
+-							uint32_t src_alpha = 0;
+-							uint32_t src_val = readbits_from_ram(src_addr, bit_offs, src_bits);
+-
+-#if TEST_TIMING // FIXME
+-							g_statistics[STAT_TEXEL_BYTES] += 4;
+-#endif
+-
+-							if (has_color)
+-							{
+-								src_color = src_val & ((1 << src_cdepth) - 1);
+-								src_val >>= src_cdepth;
+-
+-								// Indexed format - add an offset
+-								if (!(src_type & TXTEXPFORM_INDEXON))
+-									src_color += cnst & 0xff;
+-							}
+-
+-							if (has_alpha)
+-							{
+-								if (is_transparent)
+-								{
+-									src_alpha = (cnst >> 24) & ((1 << src_adepth) - 1);
+-								}
+-								else
+-								{
+-									src_alpha = src_val & ((1 << src_adepth) - 1);
+-									src_val >>= src_adepth;
+-								}
+-							}
+-
+-							if (has_ssb)
+-							{
+-								if (is_transparent)
+-									src_ssb = (cnst >> 31) & 1;
+-								else
+-									src_ssb = src_val & 1;
+-							}
+-
+-							// Now create the destination value
+-							dst_val = src_color
+-									| (src_alpha << src_cdepth)
+-									| (src_ssb << (src_cdepth + src_adepth));
+-
+-							uint32_t oldval = m_tram[(dst_addr >> 3) >> 2];
+-
+-							// Clear out the old value
+-							uint32_t shift = (32 - (dst_bits + (dst_addr & 31)));
+-							oldval &= ~(((1 << dst_bits) - 1) << shift);
+-							oldval |= dst_val << shift;
+-
+-							m_tram[(dst_addr >> 3) >> 2] = oldval;
+-
+-							//src_addr += src_bits;
+-							dst_addr += dst_bits;
+-						}
++						const uint32_t shift = 8 - std::min(dst.component, 8U);
++						color = (((constant >> 16) & 0xff) >> shift) << (dst.component * 2);
++						color |= (((constant >> 8) & 0xff) >> shift) << dst.component;
++						color |= (constant & 0xff) >> shift;
+ 					}
+ 					else
+ 					{
+-						uint32_t dst_val;
+-
+-						if (!is_transparent)
+-						{
+-							// Read one texel
+-							src_val = readbits_from_ram(src_addr, bit_offs, src_bits);
+-
+-#if TEST_TIMING // FIXME
+-							g_statistics[STAT_TEXEL_BYTES] += 4;
+-#endif
+-
+-							// Indexed format - add an offset
+-							if (!is_literal)
+-								src_val += cnst & 0xff;
+-						}
+-
+-						// HACK: Bits don't match?
+-						dst_val = src_val;
+-
+-						for (uint32_t i = 0; i < cnt; ++i)
+-						{
+-							uint32_t oldval = m_tram[(dst_addr >> 3) & ~3];
+-
+-							// Clear out the old value
+-							uint32_t shift = (32 - (dst_bits + (dst_addr & 31)));
+-							oldval &= ~(((1 << dst_bits) - 1) << shift);
+-							oldval |= dst_val << shift;
+-
+-							m_tram[(dst_addr >> 3) >> 2] = oldval;
+-
+-							dst_addr += dst_bits;
+-						}
+-
+-						// Copy
+-						//src_addr += src_bits;
++						color = constant & 0xff;
+ 					}
+ 
+-					texels -= cnt;
+-					// assert if negative?
++					texel = dst.has_color ? (color & ((1U << dst.color_bits) - 1)) : 0;
++					if (dst.has_alpha)
++						texel |= alpha << dst.color_bits;
++					if (dst.has_ssb)
++						texel |= ssb << (dst.color_bits + dst.alpha_bits);
+ 				}
++
++				write_texel(texel);
+ 			}
+-			else
+-			{
+-				// Regular
+-				fatalerror("REGULAR TEXTURE NOT SUPPORTED\n");
+-			}
++		}
++	}
+ 
++	if (pending_bits > 0)
++		write_tram8(dst_addr, pending << (8 - pending_bits));
++}
++
++void m2_te_device::load_texture()
++{
++	// The texture could be something that has just been drawn
++	flush_for_texture_load();
++	m_raster_state_changed = true;
++
++	switch (m_tm.texld_cntl & TXTLDCNTL_LDMODE_MASK)
++	{
++		case TXTLDCNTL_LDMODE_TEXLOAD:
++		{
++			load_texels();
+ 			break;
+ 		}
+ 
+--- a/src/mame/konami/3dom2_te.h
++++ b/src/mame/konami/3dom2_te.h
+@@ -156,7 +156,8 @@
+ 	uint32_t read_pipram32(offs_t address) const;
+ 	void write_pipram32(offs_t address, uint32_t data);
+ 
+-	uint32_t readbits_from_ram(uint32_t & src_addr, uint32_t & bit_offs, uint32_t bits);
++	uint32_t readbits_from_ram(uint32_t &src_addr, uint32_t &bit_offs, uint32_t bits);
++	void load_texels();
+ 	void load_texture();
+ 	void flush_for_texture_load();
+ 
+--- a/src/mame/konami/viper.cpp
++++ b/src/mame/konami/viper.cpp
+@@ -601,6 +601,7 @@
+ 		m_body(*this, "BODY"),
+ 		m_back(*this, "BACK"),
+ 		m_punch(*this, "PUNCH"),
++		m_pads(*this, "PADS"),
+ 		m_rifle(*this, "RIFLE.%u", 0U),
+ 		m_sword(*this, "SWORD.%u", 0U),
+ 		m_io_ppp_sensors(*this, "SENSOR%u", 1U),
+@@ -814,6 +815,17 @@
+ 	s32 glove_r(int channel);
+ 	u8 m_glove_select = 0, m_punches = 0;
+ 	attotime m_punch_time[6];
++	optional_ioport m_pads; // KonamiStation: Boxing Mania
++	void pad_adc_w(offs_t offset, u8 data);
++	u8 pad_adc_r(offs_t offset);
++	void pads_move();
++	void draw_pad_lamps(bitmap_rgb32 &bitmap, const rectangle &cliprect);
++	double m_pad_out[4] = { }; // 0 out, 1 back
++	double m_head_out[3] = { }; // the head pad: back, left and right
++	attotime m_pad_punch_time[7];
++	u8 m_pad_motor = 0, m_pad_punches = 0, m_pad_lamps = 0;
++	u8 m_pad_adc_pins = 0x40, m_pad_adc_command = 0, m_pad_adc_value = 0, m_pad_adc_clocks = 0;
++	attotime m_pad_time;
+ 	u8 rifle_r();
+ 	u8 m_rifle_data = 0, m_rifle_command = 0;
+ 	int m_rifle_clock = 0, m_rifle_bits = 0;
+@@ -851,7 +863,60 @@
+ 
+ uint32_t viper_state::screen_update(screen_device &screen, bitmap_rgb32 &bitmap, const rectangle &cliprect)
+ {
+-	return m_voodoo->update(bitmap, cliprect) ? 0 : UPDATE_HAS_NOT_CHANGED;
++	if (!m_voodoo->update(bitmap, cliprect))
++		return UPDATE_HAS_NOT_CHANGED;
++	if (m_pads.found())
++		draw_pad_lamps(bitmap, cliprect);
++	return 0;
++}
++
++// KonamiStation: Boxing Mania lights the pad to punch, so show the lit ones where they are on the cabinet, with their button
++void viper_state::draw_pad_lamps(bitmap_rgb32 &bitmap, const rectangle &cliprect)
++{
++	static constexpr struct { u8 lamp, x, y; const char *label; } PADS[6] =
++	{
++		{ 6, 10, 36, "L1" }, { 7, 10, 66, "L2" }, { 4, 90, 36, "R1" }, { 5, 90, 66, "R2" }, { 0, 30, 84, "[" }, { 1, 70, 84, "O" }
++	};
++	auto const glyph = [] (char c) -> u64
++	{
++		switch (c) // 5 by 7, from the top left
++		{
++		case 'L': return 0b10000'10000'10000'10000'10000'10000'11111;
++		case 'R': return 0b11110'10001'10001'11110'10100'10010'10001;
++		case '1': return 0b00100'01100'00100'00100'00100'00100'01110;
++		case '2': return 0b01110'10001'00001'00110'01000'10000'11111;
++		case '[': return 0b00000'11111'10001'10001'10001'11111'00000; // the square button
++		default:  return 0b00000'01110'10001'10001'10001'01110'00000; // the circle button
++		}
++	};
++
++	int const width = cliprect.width(), height = cliprect.height();
++	int const radius = height / 11, dot = std::max(height / 120, 1);
++	if ((m_pad_lamps & 0x03) && (m_pad_lamps & 0xf0))
++		return; // only for show, while nobody plays
++
++	for (auto const &pad : PADS)
++	{
++		if (!BIT(m_pad_lamps, pad.lamp))
++			continue;
++
++		int const cx = cliprect.left() + width * pad.x / 100, cy = cliprect.top() + height * pad.y / 100;
++		for (int y = -radius; y <= radius; y++)
++			for (int x = -radius; x <= radius; x++)
++			{
++				int const far = x * x + y * y;
++				if (far <= radius * radius && cliprect.contains(cx + x, cy + y))
++					bitmap.pix(cy + y, cx + x) = far > radius * radius * 3 / 4 ? 0xffffffff : 0xffe02010;
++			}
++
++		int const length = strlen(pad.label);
++		int const left = cx - (length * 6 - 1) * dot / 2, top = cy - 7 * dot / 2;
++		for (int i = 0; i < length; i++)
++			for (int y = 0; y < 7 * dot; y++)
++				for (int x = 0; x < 5 * dot; x++)
++					if (BIT(glyph(pad.label[i]), 34 - (y / dot * 5 + x / dot)) && cliprect.contains(left + i * 6 * dot + x, top + y))
++						bitmap.pix(top + y, left + i * 6 * dot + x) = 0xffffffff;
++	}
+ }
+ 
+ void viper_subscreen_state::video_start()
+@@ -2032,6 +2097,78 @@
+ 	return glove ? -hook : hook; // a hook comes from its own side
+ }
+ 
++// KonamiStation: Boxing Mania's punch pads. Four of them have a motor that brings them out to be punched and takes them back,
++// and a sensor for how far back they are, which a punch moves too. The one for the head springs back by itself and has two
++// sensors. All are on an ADC0838. (The two on the body are only switches.)
++void viper_state::pads_move()
++{
++	if (!m_pads.found())
++		return;
++
++	static constexpr double TRAVEL = 0.35, PUNCH_TIME = 0.07; // seconds from one end to the other
++	attotime const now = machine().time();
++	double const passed = (now - m_pad_time).as_double();
++	m_pad_time = now;
++
++	u8 const punches = m_pads->read();
++	auto const pushed = [&] (int punch)
++	{
++		if (BIT(punches & ~m_pad_punches, punch))
++			m_pad_punch_time[punch] = now;
++		return !m_pad_punch_time[punch].is_zero() && (now - m_pad_punch_time[punch]).as_double() < PUNCH_TIME;
++	};
++
++	for (int i = 0; i < 4; i++)
++	{
++		// Two bits for each motor, to run it and which way. The pads on the right are mounted the other way round.
++		if (pushed(i))
++			m_pad_out[i] += passed / PUNCH_TIME;
++		else if (BIT(m_pad_motor, i * 2))
++			m_pad_out[i] += ((BIT(m_pad_motor, i * 2 + 1) != 0) == (i < 2)) ? -passed / TRAVEL : passed / TRAVEL;
++		m_pad_out[i] = std::clamp(m_pad_out[i], 0.0, 1.0);
++	}
++	for (int i = 0; i < 3; i++)
++		m_head_out[i] = std::clamp(m_head_out[i] + (pushed(i + 4) ? passed : -passed) / PUNCH_TIME, 0.0, 1.0);
++	m_pad_punches = punches;
++}
++
++void viper_state::pad_adc_w(offs_t offset, u8 data)
++{
++	if (offset != 0x08 || !m_pads.found())
++		return;
++
++	// Bit 7 is the clock, bit 6 deselects the ADC and bit 5 is the data to it
++	if (BIT(data, 6))
++	{
++		m_pad_adc_clocks = m_pad_adc_command = 0;
++	}
++	else if (BIT(data, 7) && !BIT(m_pad_adc_pins, 7))
++	{
++		if (m_pad_adc_clocks < 5)
++			m_pad_adc_command = (m_pad_adc_command << 1) | BIT(data, 5); // start, single, odd, select 1, select 0
++		if (++m_pad_adc_clocks == 5)
++		{
++			u8 const channel = ((m_pad_adc_command & 3) << 1) | BIT(m_pad_adc_command, 2);
++			pads_move();
++			if (channel >= 4)
++				m_pad_adc_value = 0x18 + int(m_pad_out[channel ^ 1 ^ 4] * 0xd0);
++			else if (channel == 2)
++				m_pad_adc_value = 0x80 + int((m_head_out[2] - m_head_out[1]) * 0x50); // the head pad, to the side
++			else if (channel == 3)
++				m_pad_adc_value = 0x80 - int(m_head_out[0] * 0x50); // and back
++			else
++				m_pad_adc_value = 0;
++		}
++	}
++	m_pad_adc_pins = data;
++}
++
++u8 viper_state::pad_adc_r(offs_t offset)
++{
++	int const bit = 14 - m_pad_adc_clocks;
++	return (offset == 0x10 && bit >= 0 && bit < 8) ? BIT(m_pad_adc_value, bit) << 7 : 0;
++}
++
+ void viper_state::motor_w(u8 data)
+ {
+ 	if (!m_wheel_test)
+@@ -2129,12 +2266,10 @@
+ 	map(0xffe00000, 0xffe0000f).rw(m_duart_com, FUNC(pc16552_device::read), FUNC(pc16552_device::write));
+ 	map(0xffe08000, 0xffe08007).nopw(); // timestamp? watchdog?
+ 	map(0xffe10000, 0xffe10007).rw(FUNC(viper_state::input_r), FUNC(viper_state::output_w));
+-	map(0xffe20000, 0xffe20007).lw8(NAME([this] (offs_t offset, u8 data) { if (offset == 0) { motor_w(data); rifle_data_w(data); m_glove_select = data; } })); // motor k-type for deluxe force feedback (xtrial, gticlub2, jpark3)
+-	map(0xffe28000, 0xffe28007).nopw(); // ppp2nd/boxingm extended leds
++	map(0xffe20000, 0xffe20007).lw8(NAME([this] (offs_t offset, u8 data) { if (offset == 0) { motor_w(data); rifle_data_w(data); m_glove_select = data; pads_move(); m_pad_motor = data; } })); // motor k-type for deluxe force feedback (xtrial, gticlub2, jpark3)
++	map(0xffe28000, 0xffe28007).lw8(NAME([this] (offs_t offset, u8 data) { if (offset == 0) m_pad_lamps = ~data; })); // ppp2nd/boxingm extended leds
+ 	map(0xffe28000, 0xffe28007).lr8(NAME([this] (offs_t offset) { return offset ? u8(0) : rifle_r(); })); // KonamiStation: sscopex's rifle
+-	// boxingm reads and writes here to read the pad sensor values, 2nd adc?
+-	// $10 bit 7 (w) clk_write, $18 bit 7 (r) do_read
+-//  map(0xffe28008, 0xffe2801f).noprw();
++	map(0xffe28008, 0xffe2801f).rw(FUNC(viper_state::pad_adc_r), FUNC(viper_state::pad_adc_w)); // KonamiStation: boxingm's ADC0838
+ 	map(0xffe30000, 0xffe31fff).rw("m48t58", FUNC(timekeeper_device::read), FUNC(timekeeper_device::write));
+ 	map(0xffe40000, 0xffe40007).noprw(); // JTAG? 0x00 on normal operation, other values on POST,
+ 	map(0xffe50000, 0xffe50007).w(FUNC(viper_state::unk2_w));
+@@ -2401,16 +2536,30 @@
+ 	PORT_DIPSETTING( 0x00, DEF_STR( No ) )
+ 
+ 	PORT_MODIFY("IN4")
+-	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Select L")
+-	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Select R")
++	PORT_BIT( 0x08, IP_ACTIVE_LOW, IPT_JOYSTICK_LEFT ) PORT_NAME("Select L")
++	PORT_BIT( 0x20, IP_ACTIVE_LOW, IPT_JOYSTICK_RIGHT ) PORT_NAME("Select R")
+ 	// as attract claims, following two are for standing up on KO count
+-	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("BodyPad L")
++	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_BUTTON3 ) PORT_NAME("BodyPad L")
+ 
+ 	PORT_MODIFY("IN5")
+-	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_OTHER ) PORT_NAME("BodyPad R")
++	PORT_BIT( 0x40, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("BodyPad R")
+ 	PORT_BIT( 0x80, IP_ACTIVE_LOW, IPT_UNKNOWN ) // memory card check for boxingm (actually comms enable?)
+ 
+-	// TODO: non-i2c analog ports
++	// KonamiStation: the punch pads (pads_move), and where the player stands
++	PORT_START("PADS")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON5 ) PORT_NAME("Punch left top")
++	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_BUTTON7 ) PORT_NAME("Punch left bottom")
++	PORT_BIT( 0x04, IP_ACTIVE_HIGH, IPT_BUTTON6 ) PORT_NAME("Punch right top")
++	PORT_BIT( 0x08, IP_ACTIVE_HIGH, IPT_BUTTON8 ) PORT_NAME("Punch right bottom")
++	PORT_BIT( 0x10, IP_ACTIVE_HIGH, IPT_BUTTON4 ) PORT_NAME("Punch the head")
++	PORT_BIT( 0x20, IP_ACTIVE_HIGH, IPT_BUTTON9 ) PORT_NAME("Hook the head to the left")
++	PORT_BIT( 0x40, IP_ACTIVE_HIGH, IPT_BUTTON10 ) PORT_NAME("Hook the head to the right")
++
++	PORT_START("LEAN")
++	PORT_BIT( 0xff, 0x80, IPT_AD_STICK_X ) PORT_MINMAX(0x01, 0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(20) PORT_NAME("Lean")
++
++	PORT_START("BACK")
++	PORT_BIT( 0xff, 0x80, IPT_AD_STICK_Y ) PORT_MINMAX(0x01, 0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(20) PORT_NAME("Step in or back")
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( jpark3 )
+@@ -2547,19 +2696,23 @@
+ 	PORT_DIPSETTING( 0x00, DEF_STR( Yes ) )
+ 	PORT_DIPSETTING( 0x40, DEF_STR( No ) )
+ 
+-	// TODO: placeholder, can be tested thru I/O check -> G-Sensor check
+-	// (is there missing GFXs for pitch/roll angle displays?)
++	// KonamiStation: the club's accelerometer gives a pulse for each axis. The game wants how long a cycle takes and how long
++	// the pulse is high (half the time at rest, 1/25 more for each m/s2), with the top two bits set for a new measurement
+ 	PORT_MODIFY("GUN0")
+-	PORT_BIT( 0xffff, 0x8000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(Y, -1.0, 0.0, 0) PORT_MINMAX( 0x0000, 0xffff ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_NAME("Pitch Angle X")
+-
++	PORT_BIT( 0xffff, 2000, IPT_CUSTOM )
+ 	PORT_MODIFY("GUN1")
+-	PORT_BIT( 0xffff, 0x8000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0x0000, 0xffff) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_NAME("Pitch Angle Y")
+-
++	PORT_BIT( 0xffff, 0xc000 | 1000, IPT_CUSTOM )
+ 	PORT_MODIFY("GUN2")
+-	PORT_BIT( 0xffff, 0x8000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(Y, -1.0, 0.0, 0) PORT_MINMAX( 0x0000, 0xffff ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_NAME("Roll Angle X")
+-
++	PORT_BIT( 0xffff, 2000, IPT_CUSTOM )
+ 	PORT_MODIFY("GUN3")
+-	PORT_BIT( 0xffff, 0x8000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX( 0x0000, 0xffff ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_NAME("Roll Angle Y")
++	PORT_BIT( 0xffff, 0xc000 | 1000, IPT_CUSTOM )
++
++	// and where the club is
++	PORT_START("SWORD.0")
++	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0x01,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
++
++	PORT_START("SWORD.1")
++	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0x01,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( mocapb )
+@@ -3032,6 +3185,12 @@
+ 				nvram.write(copy + 0x164, nvram.read(copy + 0x164) - (20 - 5) * 2);
+ 			}
+ 	}
++	else if (name == "boxingm" && nvram.read(0x7a) == 1)
++	{
++		// the same, from the 1 of 30 it comes with
++		nvram.write(0x7a, 14);
++		nvram.write(0x90, nvram.read(0x90) - (14 - 1));
++	}
+ }
+ 
+ void viper_state::machine_reset()
+@@ -3156,7 +3315,7 @@
+ 	across = std::clamp(across, -1.0, 1.0);
+ 	back = BIT(body, 0) ? 1.2 : 0.6;
+ 	if (m_back.found())
+-		back = 0.6 + (s32(m_back->read()) - 0x80) / 127.0 * 0.6;
++		back = 0.6 + (s32(m_back->read()) - 0x80) / 127.0 * 0.6; // down is back, and Boxing Mania's crouch
+ }
+ 
+ void viper_state::viper_sword(machine_config &config)
+@@ -3815,14 +3974,14 @@
+ GAME(2001, ppp2nd,    kviper,    viper_ppp, ppp2nd,     viper_state, init_viperhd,  ROT0,  "Konami", "ParaParaParadise 2nd Mix (JAA)", MACHINE_NOT_WORKING)
+ GAME(2001, ppp2nda,   ppp2nd,    viper_ppp, ppp2nd,     viper_state, init_viperhd,  ROT0,  "Konami", "ParaParaParadise 2nd Mix (AAA)", MACHINE_NOT_WORKING)
+ 
+-GAME(2001, boxingm,   kviper,    viper,     boxingm,    viper_state, init_vipercf,  ROT0,  "Konami", "Boxing Mania: Ashita no Joe (ver JAA)", MACHINE_NOT_WORKING)
++GAME(2001, boxingm,   kviper,    viper_fullbody, boxingm,    viper_state, init_vipercf,  ROT0,  "Konami", "Boxing Mania: Ashita no Joe (ver JAA)", MACHINE_NOT_WORKING)
+ GAME(2000, code1d,    kviper,    viper,     code1d,     viper_state, init_vipercf,  ROT0,  "Konami", "Code One Dispatch Ver 1.21 (ver UAD)", MACHINE_NOT_WORKING)
+ GAME(2000, code1db,   code1d,    viper,     code1d,     viper_state, init_vipercf,  ROT0,  "Konami", "Code One Dispatch Ver 1.16 (ver UAB)", MACHINE_NOT_WORKING)
+ GAME(2000, gticlub2,  kviper,    viper,     gticlub2,   viper_state, init_vipercf,  ROT0,  "Konami", "GTI Club: Corso Italiano (ver JAB)", MACHINE_NOT_WORKING)
+ GAME(2000, gticlub2ea,gticlub2,  viper,     gticlub2ea, viper_state, init_vipercf,  ROT0,  "Konami", "Driving Party: Racing in Italy (ver EAA)", MACHINE_NOT_WORKING)
+ GAME(2001, jpark3,    kviper,    viper,     jpark3,     viper_state, init_vipercf,  ROT0,  "Konami", "Jurassic Park III (ver EBC)", MACHINE_NOT_WORKING)
+ GAME(2001, jpark3u,   jpark3,    viper,     jpark3,     viper_state, init_vipercf,  ROT0,  "Konami", "Jurassic Park III (ver UBC)", MACHINE_NOT_WORKING)
+-GAME(2001, mocapglf,  kviper,    viper_omz, mocapglf,   viper_subscreen_state, init_vipercf,  ROT90, "Konami", "Mocap Golf (ver EAA:B)", MACHINE_NOT_WORKING)
++GAME(2001, mocapglf,  kviper,    viper_sword, mocapglf,   viper_subscreen_state, init_vipercf,  ROT90, "Konami", "Mocap Golf (ver EAA:B)", MACHINE_NOT_WORKING)
+ GAME(2001, mocapb,    kviper,    viper_fullbody, mocapb,     viper_state, init_vipercf,  ROT90, "Konami", "Mocap Boxing (ver AAB)", MACHINE_NOT_WORKING)
+ GAME(2001, mocapbj,   mocapb,    viper_fullbody, mocapb,     viper_state, init_vipercf,  ROT90, "Konami", "Mocap Boxing (ver JAA)", MACHINE_NOT_WORKING)
+ GAME(2000, p911,      kviper,    viper_fullbody,     p911,       viper_state, init_vipercf,  ROT90, "Konami", "The Keisatsukan: Shinjuku 24-ji (ver AAE)", MACHINE_NOT_WORKING)

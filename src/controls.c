@@ -399,6 +399,7 @@ static struct
     bool stick_aim;        /* the left stick aims, not the motion sensor */
     bool sword;            /* what's aimed is Tsurugi's sword: where the stick is, there it is */
     bool own_sight;        /* the game draws its own crosshair (Silent Scope EX) */
+    bool bombs;            /* the gun's second button is a bomb */
     float wheel[SwanStationPS5_MAX_PADS]; /* where the wheel is, -1..1 (steer) */
 #endif
 } C;
@@ -427,6 +428,7 @@ void controls_start(const Game *g, const Settings *s)
     C.tippy = g && konami_tippy_game(g->path);
     C.sword = g && konami_sword_game(g->path);
     C.own_sight = g && konami_own_sight_game(g->path);
+    C.bombs = g && konami_bomb_game(g->path);
     C.stick_aim = s->lightgun == 1 || (C.sword && s->lightgun != 2);
 #endif
     C.special = controls_special_for(g, s);
@@ -475,6 +477,9 @@ const char *controls_gun_help(void)
     if (C.sword)
         return C.stick_aim ? "Left stick swings the sword, {L1} guards, {L2} steps in, {R2} special technique"
                            : "The controller is the sword: {L1} guards, {L2} steps in, {R2} special technique, {L3} re-centres";
+    if (C.bombs)
+        return C.stick_aim ? "Light gun: the left stick aims, {R2} fires, {L2} throws a bomb, {L3} re-centres"
+                           : "Light gun: point the controller at the screen, {R2} fires, {L2} throws a bomb, {L3} re-centres";
     return C.stick_aim ? "Light gun: the left stick aims, {R2} fires, {L2} reloads, {L3} re-centres"
                        : "Light gun: point the controller at the screen, {R2} fires, {L2} reloads, {L3} re-centres";
 }
