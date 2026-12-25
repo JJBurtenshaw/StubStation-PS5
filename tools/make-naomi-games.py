@@ -20,15 +20,30 @@ def c_string(token):
     return m.group(1) if m else None
 
 
+def without_comments(text):
+    """C++ source without its comments: some games have one between their size and their BIOS ("// not populated")"""
+    return re.sub(r'"(?:[^"\\\n]|\\.)*"|//[^\n]*|/\*.*?\*/',
+                  lambda m: m.group(0) if m.group(0)[0] == '"' else " ", text, flags=re.S)
+
+
 def flycast_games(path):
     text = open(path, encoding="utf-8", errors="replace").read()
-    text = text[text.index("const Game Games[]"):]
+    text = without_comments(text[text.index("const Game Games[]"):])
     # each game opens with: { "name", parent, "description", size, key, bios, CARTTYPE, ROT...
     entry = re.compile(r'\{\s*("[^"]*")\s*,\s*("[^"]*"|nullptr|NULL)\s*,\s*("(?:[^"\\]|\\.)*")\s*,\s*[^,]+,\s*[^,]+,'
                        r'\s*("[^"]*"|nullptr|NULL)\s*,\s*(\w+)\s*,\s*(ROT\d+)')
-    games = []
+    games, seen = [], set()
     for m in entry.finditer(text):
-        games.append({"name": c_string(m.group(1)), "parent": c_string(m.group(2)), "desc": c_string(m.group(3)),
+        name = c_string(m.group(1))
+        if name in seen:
+            continue
+        seen.add(name)
+        # a System SP game's own disc (its CompactFlash card's .chd), named after its ROMs
+        body = text[m.end():]
+        body = body[:n.start()] if (n := entry.search(body)) else body
+        chd = re.search(r'\}\s*,?\s*\}\s*,\s*"([^"]+)"', body)
+        games.append({"name": name, "chd": chd.group(1) if chd else "",
+                      "parent": c_string(m.group(2)), "desc": c_string(m.group(3)),
                       "bios": c_string(m.group(4)) or "naomi", "cart": m.group(5)})
     return games
 
@@ -81,7 +96,7 @@ def main():
             parent = ""
         system = "Atomiswave" if g["cart"] == "AW" or g["bios"] == "awbios" else \
                  "Naomi 2" if g["bios"].startswith("naomi2") or info.get("machine", "").startswith("naomi2") else "Naomi"
-        media = "GD-ROM" if g["cart"] == "GD" else "Cartridge"
+        media = "GD-ROM" if g["cart"] == "GD" else "CompactFlash" if g["chd"] else "Cartridge"
         out.append((g["name"], parent, title, version, info.get("maker", ""), info.get("year", 0), system, media))
         files[g["name"]] = (g["parent"], g["bios"])
     # a clone's title is its parent's, so the shelf shows one game
