@@ -7,8 +7,8 @@ SwanStationPS5's licence: LICENSE-SwanStationPS5.txt (GPL v3 or later).
 
 KonamiStation contains, built into eboot.bin:
 
-MAME (the arcade emulator, by the MAME team, with libretro's core: just the drivers of Konami's Hornet, GTI Club and
-  ZR107 boards, and what they use), with changes in cores/mame/patches-konami and cores/mame/patches/0003: building for
+MAME (the arcade emulator, by the MAME team, with libretro's core: just the drivers of Konami's Hornet, GTI Club,
+  ZR107, NWK-TR, Viper, M2 and System GX boards, and what they use), with changes in cores/mame/patches-konami and cores/mame/patches/0003: building for
   the PS5, its executable memory for the PowerPC and SHARC recompilers, and its drawing threads
   MAME as a whole: GNU GPL v2 or later; most of its files BSD-3-Clause - LICENSE-MAME.txt -
   https://github.com/mamedev/mame (https://github.com/libretro/mame)

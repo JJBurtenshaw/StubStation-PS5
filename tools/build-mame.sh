@@ -11,13 +11,14 @@
 #   tools/build-mame.sh   -> build/mame-ps5/libmame.a
 #
 # KonamiStation's subset, MAME_SUBSET=konami (cores/mame/patches-konami: the PowerPC and SHARC recompilers' code in the
-# PS5's executable memory, and the drawing threads), Konami's 3D boards of 1995 to 2002:
+# PS5's executable memory, and the drawing threads), Konami's boards of 1994 to 2002:
 #   Hornet (Gradius IV)               src/mame/konami/hornet.cpp
 #   GTI Club (Solar Assault)          src/mame/konami/gticlub.cpp
 #   ZR107 (Midnight Run, Jet Wave)    src/mame/konami/zr107.cpp
 #   NWK-TR (Thrill Drive, Racing Jam) src/mame/konami/nwk-tr.cpp
 #   Viper (Thrill Drive 2)            src/mame/konami/viper.cpp
 #   M2 (Total Vice, Evil Night)       src/mame/konami/konamim2.cpp
+#   System GX (Salamander 2)          src/mame/konami/konamigx.cpp
 #
 #   MAME_SUBSET=konami tools/build-mame.sh   -> build/mame-konami-ps5/libmame.a
 #
@@ -48,7 +49,7 @@ stereo)
     ;;
 konami)
     out="$root/build/mame-konami-ps5"
-    games=src/mame/konami/hornet.cpp,src/mame/konami/gticlub.cpp,src/mame/konami/zr107.cpp,src/mame/konami/nwk-tr.cpp,src/mame/konami/viper.cpp,src/mame/konami/konamim2.cpp
+    games=src/mame/konami/hornet.cpp,src/mame/konami/gticlub.cpp,src/mame/konami/zr107.cpp,src/mame/konami/nwk-tr.cpp,src/mame/konami/viper.cpp,src/mame/konami/konamim2.cpp,src/mame/konami/konamigx.cpp
     patches=("$root"/cores/mame/patches/0003-ps5-no-ptys.patch "$root"/cores/mame/patches-konami/*.patch)
     ;;
 *) echo "MAME_SUBSET must be stereo or konami" >&2; exit 2 ;;

@@ -154,6 +154,41 @@ static const struct
     {"polystar", "", "Tobe! Polystars", "Japan, JAA", 1997, "M2", "Joystick, %d buttons", 3, 2, "623jaa02"},
     {"heatof11", "", "Heat of Eleven '98", "Europe, EAA", 1998, "M2", "Joystick, %d buttons", 3, 2, "703eaa02"},
     {"btltryst", "", "Battle Tryst", "Japan, JAC", 1998, "M2", "Joystick, %d buttons", 3, 2, "636jac02"},
+    {"le2u", "le2", "Lethal Enforcers II", "USA, Gun Fighters, UAA", 1994, "System GX", "Light gun, %d button", 1, 2, NULL},
+    {"le2", "", "Lethal Enforcers II", "Europe, Gun Fighters, EAA", 1994, "System GX", "Light gun, %d button", 1, 2, NULL},
+    {"le2j", "le2", "Lethal Enforcers II", "Japan, The Western, JAA", 1994, "System GX", "Light gun, %d button", 1, 2, NULL},
+    {"fantjour", "", "Fantastic Journey", "Europe, EAA", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"fantjoura", "fantjour", "Fantastic Journey", "Asia, AAA", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"gokuparo", "fantjour", "Fantastic Journey", "Japan, Gokujou Parodius, JAD", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"crzcross", "", "Crazy Cross", "Europe, EAA", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"puzldama", "crzcross", "Crazy Cross", "Japan, Taisen Puzzle-dama, JAA", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"soccerssu", "soccerss", "Soccer Superstars", "USA, UAC", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"soccerss", "", "Soccer Superstars", "Europe, EAC", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"soccerssj", "soccerss", "Soccer Superstars", "Japan, JAC", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"soccerssja", "soccerss", "Soccer Superstars", "Japan, JAA", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"soccerssa", "soccerss", "Soccer Superstars", "Asia, AAA", 1994, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"mtwinbee", "tbyahhoo", "Twin Bee Yahhoo!", "Europe, Magical Twin Bee, EAA", 1995, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"tbyahhoo", "", "Twin Bee Yahhoo!", "Japan, JAA", 1995, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"dragoona", "", "Dragoon Might", "Asia, AAB", 1995, "System GX", "Joystick, %d buttons", 6, 2, NULL},
+    {"dragoonj", "dragoona", "Dragoon Might", "Japan, JAA", 1995, "System GX", "Joystick, %d buttons", 6, 2, NULL},
+    {"tkmmpzdm", "", "Tokimeki Memorial Taisen Puzzle-dama", "Japan, JAB", 1995, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"salmndr2", "", "Salamander 2", "Japan, JAA", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"salmndr2a", "salmndr2", "Salamander 2", "Asia, AAB", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"sexyparo", "", "Sexy Parodius", "Japan, JAA", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"sexyparoa", "sexyparo", "Sexy Parodius", "Asia, AAA", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"rungun2", "", "Run and Gun 2", "USA, UAA", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"slamdnk2", "rungun2", "Run and Gun 2", "Japan, Slam Dunk 2, JAA", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"rushhero", "", "Rushing Heroes", "USA, UAB", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"vsnetscru", "vsnetscr", "Versus Net Soccer", "USA, UAB", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"vsnetscr", "", "Versus Net Soccer", "Europe, EAD", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"vsnetscreb", "vsnetscr", "Versus Net Soccer", "Europe, EAB", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"vsnetscra", "vsnetscr", "Versus Net Soccer", "Asia, AAA", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"vsnetscrj", "vsnetscr", "Versus Net Soccer", "Japan, JAB", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"daiskiss", "", "Daisu-Kiss", "Japan, JAA", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"tokkae", "", "Taisen Tokkae-dama", "Japan, JAA", 1996, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"winspike", "", "Winning Spike", "Europe, EAA", 1997, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"winspikea", "winspike", "Winning Spike", "Asia, AAA", 1997, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"winspikej", "winspike", "Winning Spike", "Japan, JAA", 1997, "System GX", "Joystick, %d buttons", 3, 2, NULL},
 };
 
 /* the set: a path's file name without its folder and extension (gradius4.zip, gradius4.7z, gradius4); -1 not listed */
@@ -172,14 +207,15 @@ static int find(const char *path)
 }
 
 /* The sets a game on an NFS share is copied with before it starts (src/main.c, nfs_copy_begin): its own and its parent's,
- * and a Viper game's board's (kviper), one a line; -1 for a set not on the list */
+ * and a Viper or System GX game's board's (kviper, konamigx), one a line; -1 for a set not on the list */
 int arcade_sets_of(const char *name, char *out, size_t size)
 {
     const int i = find(name);
     if (i < 0)
         return -1;
     return snprintf(out, size, "%s\n%s%s%s", GAMES[i].name, GAMES[i].parent, GAMES[i].parent[0] ? "\n" : "",
-                    !strcmp(GAMES[i].board, "Viper") ? "kviper\n" : "");
+                    !strcmp(GAMES[i].board, "Viper") ? "kviper\n"
+                    : !strcmp(GAMES[i].board, "System GX") ? "konamigx\n" : "");
 }
 
 /* A game's disk image, for `where` 0, 1, 2...: each place it may be in, from the folder `dir` with its zip (MAME's own

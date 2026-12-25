@@ -2,10 +2,10 @@
 
 # KonamiStation-PS5
 
-Konami's 3D arcade boards of 1995 to 2002 on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
+Konami's arcade boards of 1994 to 2002 on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
 on the Station interface ([SwanStationPS5](https://github.com/darkxex/SwanStationPS5)'s, by AngelXex).
 
-**A test build**: the games of six boards, with their speed on screen. MAME's PowerPC recompiler runs on the
+**A test build**: the games of seven boards, with their speed on screen. MAME's PowerPC recompiler runs on the
 console.
 
 | Game | Board | Sets (MAME 0.289), in the version menu's order |
@@ -43,8 +43,23 @@ console.
 | Tobe! Polystars | M2 | `polystar` |
 | Heat of Eleven '98 | M2 | `heatof11` |
 | Battle Tryst (without its movies) | M2 | `btltryst` |
+| Lethal Enforcers II | System GX | `le2u`, `le2`, `le2j` |
+| Fantastic Journey | System GX | `fantjour`, `fantjoura`, `gokuparo` |
+| Crazy Cross | System GX | `crzcross`, `puzldama` |
+| Soccer Superstars | System GX | `soccerssu`, `soccerss`, `soccerssj`, `soccerssja`, `soccerssa` |
+| Twin Bee Yahhoo! | System GX | `mtwinbee`, `tbyahhoo` |
+| Dragoon Might | System GX | `dragoona`, `dragoonj` |
+| Tokimeki Memorial Taisen Puzzle-dama | System GX | `tkmmpzdm` |
+| Salamander 2 | System GX | `salmndr2`, `salmndr2a` |
+| Sexy Parodius | System GX | `sexyparo`, `sexyparoa` |
+| Run and Gun 2 | System GX | `rungun2`, `slamdnk2` |
+| Rushing Heroes | System GX | `rushhero` |
+| Versus Net Soccer | System GX | `vsnetscru`, `vsnetscr`, `vsnetscreb`, `vsnetscra`, `vsnetscrj` |
+| Daisu-Kiss | System GX | `daiskiss` |
+| Taisen Tokkae-dama | System GX | `tokkae` |
+| Winning Spike | System GX | `winspike`, `winspikea`, `winspikej` |
 
-MAME marks the first three boards' games as running with imperfect graphics or sound, the first three M2 games as
+MAME marks the first three boards' and the System GX games as running with imperfect graphics or sound, the first three M2 games as
 running with imperfect timing, and Operation Thunder Hurricane, Silent Scope 1 and 2, Teraburst, Heat of Eleven '98,
 Battle Tryst and every NWK-TR and Viper game as not working:
 how far one gets varies.
@@ -89,7 +104,11 @@ The M2 games need their CD the same way, and no BIOS:
 | `heatof11` | `heatof11/703eaa02.chd` |
 | `btltryst` | `btltryst/636jac02.chd` |
 
-The other boards need no BIOS.
+The System GX games need `konamigx.zip`, the board's BIOS, beside the zips. The other boards need no BIOS.
+
+The System GX games for two linked cabinets (Run and Gun 2, Rushing Heroes, Soccer Superstars, Versus Net Soccer) run as
+one cabinet, for two players. Of the board's games, Lethal Enforcers II, Salamander 2, Sexy Parodius and Run and Gun 2 have
+been played; the others are as MAME has them.
 
 ## The startup
 
@@ -108,7 +127,7 @@ The touchpad is the coin and Options is Start in every game.
 
 | Game | DualSense |
 |---|---|
-| Gradius IV, NBA Play By Play, Tobe! Polystars, Heat of Eleven '98, Battle Tryst | D-pad or left stick; Cross, Circle, Square: the three buttons |
+| Gradius IV, NBA Play By Play, Tobe! Polystars, Heat of Eleven '98, Battle Tryst, the System GX games but Lethal Enforcers II | D-pad or left stick; Cross, Circle, Square: the three buttons |
 | Solar Assault | left stick; Cross trigger, Circle missile, Square power up |
 | GTI Club | left stick steers, R2 gas, L2 brake, Square handbrake, R1 and L1 shift, Triangle automatic or manual |
 | Midnight Run, Winding Heat | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Triangle automatic or manual |
@@ -121,6 +140,7 @@ The touchpad is the coin and Options is Start in every game.
 | Total Vice, Evil Night | the same as Jurassic Park III, without the escapes |
 | Jurassic Park III | point the controller to aim, R2 or Cross fires, L2, Square or a shot off the screen reloads, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: the left stick aims, in every gun game; Trigger effects: R2's click on or off) |
 | Operation Thunder Hurricane, Teraburst | the same as Jurassic Park III, without the escapes; L2 or Square throws a bomb |
+| Lethal Enforcers II | the same, without the escapes |
 | Warzaid | the same as Jurassic Park III; reloading holds up the shield |
 | Police 911 1 and 2 | point the controller to aim, R2 or Cross fires; the left or right stick leans, L1 and R1 lean all the way, and L2 or Square, held, ducks; being behind cover reloads (Gyro aiming off: the right stick leans) |
 | Silent Scope 1, 2, EX and Fortune Hunter | point the controller to aim, R2 or Cross fires; L2 or Square, held, looks through the scope (Fortune Hunter's Prize Mode shows its scope all the time) |
