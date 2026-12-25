@@ -1,0 +1,41 @@
+Total Vice: a normal volume.
+
+The game's factory settings have its Volume and Gun Volume at 4 of 31, which is all but silent
+without the cabinet's amplifier. While its EEPROM holds those levels they are raised to 20, about
+as loud as the other M2 games and short of distortion. Any other level is the player's and stays.
+
+--- a/src/mame/konami/konamim2.cpp
++++ b/src/mame/konami/konamim2.cpp
+@@ -295,6 +295,7 @@
+ 
+ protected:
+ 	virtual void machine_start() override ATTR_COLD;
++	virtual void machine_reset() override ATTR_COLD;
+ 
+ private:
+ 	void m2_map(address_map &map) ATTR_COLD;
+@@ -721,6 +722,24 @@
+ 	}
+ }
+ 
++void konamim2_state::machine_reset()
++{
++	// KonamiStation: Total Vice's factory settings have both volumes at 4 of 31, for a cabinet's own amplifier.
++	// Raise them to about the other games' level, unless the player has set them in the test menu.
++	static constexpr offs_t CHECKSUM = 8, VOLUME = 13, GUN_VOLUME = 14;
++	static constexpr uint32_t FACTORY_LEVEL = 4, LEVEL = 20;
++
++	bool const total_vice = (m_eeprom->internal_read(0) == 0x4751) && (m_eeprom->internal_read(1) == 0x3633) && (m_eeprom->internal_read(2) == 0x3900);
++	if (total_vice && (m_eeprom->internal_read(VOLUME) == FACTORY_LEVEL) && (m_eeprom->internal_read(GUN_VOLUME) == FACTORY_LEVEL))
++	{
++		uint32_t const checksum = m_eeprom->internal_read(CHECKSUM) + 2 * (LEVEL - FACTORY_LEVEL);
++		m_eeprom->internal_write(VOLUME, LEVEL);
++		m_eeprom->internal_write(GUN_VOLUME, LEVEL);
++		m_eeprom->internal_write(CHECKSUM, checksum & 0xffff);
++		m_eeprom->internal_write(CHECKSUM + 1, ~checksum & 0xffff);
++	}
++}
++
+ /*************************************
+  *
+  *  Address map
