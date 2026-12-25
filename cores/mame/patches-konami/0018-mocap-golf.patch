@@ -1,0 +1,305 @@
+KonamiStation: Mocap Golf
+
+The game wants to see a real club: still behind the ball, back, and through it, with an accelerometer to say how hard. The
+left stick now makes that swing. Back is the backswing, as far as the shot should be hard, and forward hits; the power goes to
+the accelerometer, and to the club's speed as the putter goes by that. The d-pad's directions no longer come from the stick.
+The game's waiting loop, half its processor time, gives up its turn, and its drawing has routines of its own.
+
+--- a/src/mame/konami/viper.cpp
++++ b/src/mame/konami/viper.cpp
+@@ -604,6 +604,7 @@
+ 		m_pads(*this, "PADS"),
+ 		m_rifle(*this, "RIFLE.%u", 0U),
+ 		m_sword(*this, "SWORD.%u", 0U),
++		m_club(*this, "CLUB.%u", 0U),
+ 		m_io_ppp_sensors(*this, "SENSOR%u", 1U),
+ 		m_dmadac(*this, { "dacr", "dacl" })
+ 	{
+@@ -613,6 +614,7 @@
+ 	void viper_ppp(machine_config &config) ATTR_COLD;
+ 	void viper_omz(machine_config &config) ATTR_COLD;
+ 	void viper_sword(machine_config &config) ATTR_COLD;
++	template <int Axis> ioport_value club_acceleration_r(); // KonamiStation: Mocap Golf
+ 	void viper_fullbody(machine_config &config) ATTR_COLD;
+ 	void viper_fbdongle(machine_config &config) ATTR_COLD;
+ 
+@@ -802,6 +804,18 @@
+ 	optional_ioport m_back, m_punch; // KonamiStation: Mocap Boxing
+ 	optional_ioport_array<2> m_rifle; // KonamiStation: Silent Scope EX
+ 	optional_ioport_array<3> m_sword; // KonamiStation: Tsurugi
++	optional_ioport_array<2> m_club; // KonamiStation: Mocap Golf
++	struct
++	{
++		u64 frame;       // the last one worked out
++		int state;       // 0 at the ball, 1 swinging back, 2 hitting, 3 following through
++		int frames;      // spent in the state
++		double x;        // the club along the swing, 0 at the ball, up when back
++		bool pushed;     // forward, for the hit
++		double power, side;
++		u8 pull[12];     // how far back the stick was
++	} m_swing = {};
++	void club_update();
+ 	u8 m_adc_low[16] = {}, m_adc_high[16] = {}; bool m_adc_read[16] = {}; // KonamiStation: what the game read from each ADC channel, for the log
+ 	int m_adc_frames = 0;
+ 	// KonamiStation: code1d's wheel, turned by its motor as the game starts
+@@ -2685,34 +2699,39 @@
+ INPUT_PORTS_START( mocapglf )
+ 	PORT_INCLUDE( viper )
+ 
++	// KonamiStation: on the d-pad alone, as the stick is the club
++	#define DPAD_CODE(way) input_code(DEVICE_CLASS_JOYSTICK, 0, ITEM_CLASS_SWITCH, ITEM_MODIFIER_NONE, ITEM_ID_HAT1##way)
++
+ 	PORT_MODIFY("IN3")
+-	PORT_BIT(0x40, IP_ACTIVE_LOW, IPT_BUTTON3 ) PORT_NAME("Select Up")
++	PORT_BIT(0x40, IP_ACTIVE_LOW, IPT_JOYSTICK_UP ) PORT_CODE(DPAD_CODE(UP)) PORT_NAME("Select Up")
+ 
+ 	PORT_MODIFY("IN4")
+-	PORT_BIT(0x01, IP_ACTIVE_LOW, IPT_BUTTON4 ) PORT_NAME("Select Down")
+-	PORT_BIT(0x04, IP_ACTIVE_LOW, IPT_BUTTON1 ) PORT_NAME("Select Left")
+-	PORT_BIT(0x10, IP_ACTIVE_LOW, IPT_BUTTON2 ) PORT_NAME("Select Right")
++	PORT_BIT(0x01, IP_ACTIVE_LOW, IPT_JOYSTICK_DOWN ) PORT_CODE(DPAD_CODE(DOWN)) PORT_NAME("Select Down")
++	PORT_BIT(0x04, IP_ACTIVE_LOW, IPT_JOYSTICK_LEFT ) PORT_CODE(DPAD_CODE(LEFT)) PORT_NAME("Select Left")
++	PORT_BIT(0x10, IP_ACTIVE_LOW, IPT_JOYSTICK_RIGHT ) PORT_CODE(DPAD_CODE(RIGHT)) PORT_NAME("Select Right")
+ 	PORT_DIPNAME( 0x40, 0x40, "Show Diagnostics On Boot" ) // Shows UART status, lamp status, and accelerometer values
+ 	PORT_DIPSETTING( 0x00, DEF_STR( Yes ) )
+ 	PORT_DIPSETTING( 0x40, DEF_STR( No ) )
+ 
++	#undef DPAD_CODE
++
+ 	// KonamiStation: the club's accelerometer gives a pulse for each axis. The game wants how long a cycle takes and how long
+ 	// the pulse is high (half the time at rest, 1/25 more for each m/s2), with the top two bits set for a new measurement
+ 	PORT_MODIFY("GUN0")
+ 	PORT_BIT( 0xffff, 2000, IPT_CUSTOM )
+ 	PORT_MODIFY("GUN1")
+-	PORT_BIT( 0xffff, 0xc000 | 1000, IPT_CUSTOM )
++	PORT_BIT( 0xffff, IP_ACTIVE_HIGH, IPT_CUSTOM ) PORT_CUSTOM_MEMBER(FUNC(viper_state::club_acceleration_r<0>))
+ 	PORT_MODIFY("GUN2")
+ 	PORT_BIT( 0xffff, 2000, IPT_CUSTOM )
+ 	PORT_MODIFY("GUN3")
+-	PORT_BIT( 0xffff, 0xc000 | 1000, IPT_CUSTOM )
++	PORT_BIT( 0xffff, IP_ACTIVE_HIGH, IPT_CUSTOM ) PORT_CUSTOM_MEMBER(FUNC(viper_state::club_acceleration_r<1>))
+ 
+-	// and where the club is
+-	PORT_START("SWORD.0")
+-	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0x01,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
++	// and the stick swings the club (club_update)
++	PORT_START("CLUB.0")
++	PORT_BIT( 0xff, 0x80, IPT_AD_STICK_X ) PORT_MINMAX(0x01, 0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(20) PORT_NAME("Hook or slice")
+ 
+-	PORT_START("SWORD.1")
+-	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0x01,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
++	PORT_START("CLUB.1")
++	PORT_BIT( 0xff, 0x80, IPT_AD_STICK_Y ) PORT_MINMAX(0x01, 0xff) PORT_SENSITIVITY(100) PORT_KEYDELTA(20) PORT_NAME("Swing")
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( mocapb )
+@@ -3042,9 +3061,12 @@
+ 
+ 	// gticlub2 and thrild2 poll a list of tasks when they have nothing to do: give up
+ 	// 10 us (of 200 MHz cycles) after each pass through it
+-	// Silent Scope Fortune Hunter asks whether the next picture is due, over and over, a third of its demo's time
++	// Silent Scope Fortune Hunter asks whether the next picture is due, over and over, a third of its demo's time,
++	// and so does Mocap Golf, half the time
+ 	if (!strcmp(machine().system().name, "sscopefh"))
+ 		m_maincpu->ppcdrc_set_idle_loop({ 0x40820010, 0x4805b959, 0x2c030000, 0x4182fff8 }, 2000);
++	else if (!strcmp(machine().system().name, "mocapglf"))
++		m_maincpu->ppcdrc_set_idle_loop({ 0x40820010, 0x4802ece1, 0x2c030000, 0x4182fff8 }, 2000);
+ 	else
+ 		m_maincpu->ppcdrc_set_idle_loop({ 0x3b5d0000, 0x3b000000, 0x32fafffd, 0x4bffff44 }, 2000);
+ 
+@@ -3329,8 +3351,108 @@
+ 	sensor.set_position_callback(FUNC(viper_state::sword_position));
+ }
+ 
++// KonamiStation: Mocap Golf's club on a stick. Pulling the stick swings the club back, and pushing it past the middle hits,
++// as hard as the stick was pulled just before. Letting go of it instead takes the club back to the ball.
++//
++// The game wants the club still behind the ball for half a second, then away from it for a moment, then through the ball at
++// more than 1 m/s. How hard the hit is comes from the accelerometer alone, but for the putter, where it's the club's speed.
++// The way the club takes makes a hook or a slice.
++void viper_state::club_update()
++{
++	u64 const frame = m_screen->frame_number();
++	if (frame == m_swing.frame)
++		return;
++	m_swing.frame = frame;
++	m_swing.frames++;
++
++	static constexpr double REST = 16.0, BACK = 80.0, THROUGH = -70.0; // 160 to a metre
++	static constexpr int SWING = 12; // frames, as many as the game adds up the acceleration of
++	int const across = int(m_club[0]->read()) - 0x80;
++	int const pull = int(m_club[1]->read()) - 0x80; // down is back
++	int most = std::max(pull, 0);
++	for (int i = std::size(m_swing.pull) - 1; i > 0; i--)
++		most = std::max<int>(most, m_swing.pull[i] = m_swing.pull[i - 1]);
++	m_swing.pull[0] = std::max(pull, 0);
++
++	auto const enter = [this] (int state) { m_swing.state = state; m_swing.frames = 0; };
++	auto const move = [this] (double to, double step) { m_swing.x += std::clamp(to - m_swing.x, -step, step); };
++
++	switch (m_swing.state)
++	{
++	case 0:
++		move(REST, 4.0);
++		if (pull > 20 && m_swing.x == REST)
++		{
++			m_swing.pushed = false;
++			enter(1);
++		}
++		break;
++
++	case 1:
++		move(BACK, 4.0);
++		if (pull > 20 && !m_swing.pushed)
++			m_swing.power = std::min((most - 20) / 100.0, 1.0);
++		else if (pull < -40 && !m_swing.pushed)
++		{
++			m_swing.pushed = true;
++			m_swing.side = (abs(across) > 40) ? (across - (across > 0 ? 40 : -40)) / 87.0 : 0.0;
++		}
++		else if (most <= 20 && !m_swing.pushed)
++			enter(0);
++		if (m_swing.pushed && m_swing.frames > 24)
++			enter(2);
++		break;
++
++	case 2:
++		{
++			// down to the ball in the same time however hard, the last of it at the speed of the hit
++			double const speed = 3.0 + 21.0 * m_swing.power;
++			int const left = SWING - m_swing.frames;
++			double const ease = std::max(BACK - speed * SWING, 0.0) * pow(std::max(left, 0) / double(SWING), 3.0);
++			m_swing.x = std::clamp(speed * left + ease, THROUGH, BACK);
++			if (m_swing.x == THROUGH)
++				enter(3);
++		}
++		break;
++
++	case 3:
++		if (m_swing.frames > 60 && pull > -20)
++			enter(0);
++		break;
++	}
++}
++
++// the club's acceleration, the same on both axes: 1000 is none
++template <int Axis>
++ioport_value viper_state::club_acceleration_r()
++{
++	club_update();
++	// what the game's gauge shows (0 to 110%, the most it takes) for a deflection of 0, 75 and so on
++	static constexpr double GAUGE[] = { 0, 8, 16, 23, 30, 37, 44, 56, 68, 82, 97, 110, 123 };
++	double deflection = 0.0;
++	if (m_swing.state == 2)
++	{
++		double const wanted = 2.0 + 113.0 * m_swing.power;
++		int i = 1;
++		while (GAUGE[i] < wanted)
++			i++;
++		deflection = 75.0 * (i - 1 + (wanted - GAUGE[i - 1]) / (GAUGE[i] - GAUGE[i - 1]));
++	}
++	return 0xc000 | int(1000.0 - deflection);
++}
++
+ void viper_state::sword_position(u8 *position)
+ {
++	if (m_club[0].found())
++	{
++		// the ball is at 101, 93 and the sensors stand a little askew
++		club_update();
++		position[0] = u8(lround(101.0 + m_swing.x));
++		position[1] = u8(lround(93.0 - m_swing.x * (0.069 - ((m_swing.state == 2) ? m_swing.side * 0.15 : 0.0))));
++		position[2] = 0x80;
++		return;
++	}
++
+ 	for (int axis = 0; axis < 3; axis++)
+ 		position[axis] = m_sword[axis].read_safe(0x80);
+ }
+--- a/src/devices/video/voodoo_render.cpp
++++ b/src/devices/video/voodoo_render.cpp
+@@ -3525,6 +3525,84 @@
+ 
+ 	// KonamiStation: racingj, from play
+ 
++	// KonamiStation: mocapglf, from play
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x56C76007, 0x40000007 ) // 368441 136595
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0002127F, 0x56C76007, 0x40000007 ) // 21600 117964
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000041, 0x0002127F, 0x56C76007, 0x40000007 ) // 21588 104595
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000041, 0x0002127F, 0x00000007, 0xFFFFFFFF ) // 104363 94304
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x000000C7, 0xFFFFFFFF ) // 148210 67709
++	RASTERIZER( 0x0B, 0x10484104, 0x0004511D, 0x00000041, 0x000212FF, 0x000000C7, 0x000000C7 ) // 1252 61538
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x0002167F, 0x000000C7, 0xFFFFFFFF ) // 538321 55566
++	RASTERIZER( 0x0B, 0x10484104, 0x0004511D, 0x00000041, 0x0002127F, 0x000000C7, 0x000000C7 ) // 138864 51032
++	RASTERIZER( 0x0B, 0x11022401, 0x0004401F, 0x00000041, 0x0002167F, 0x56C76007, 0x40000007 ) // 8784 35979
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x0002167F, 0x00000AC7, 0x00000AC7 ) // 13584 30942
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0002127F, 0x00000AC7, 0x00000AC7 ) // 73703 30825
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000000, 0x0002167F, 0x000000C7, 0x000000C7 ) // 158226 24202
++	RASTERIZER( 0x0B, 0x11022401, 0x0004001D, 0x00000000, 0x0002127F, 0x000000C7, 0x000000C7 ) // 130011 23878
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x000212FF, 0x00000AC7, 0xFFFFFFFF ) // 3600 21004
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000212FD, 0x00000001, 0x00000001 ) // 4263 18659
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000041, 0x0002167F, 0x00000A87, 0x00000A87 ) // 6000 15725
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x0002167F, 0x00000007, 0xFFFFFFFF ) // 456330 15646
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000041, 0x0002167F, 0x00000A07, 0x00000A07 ) // 18247 14728
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x00000AC1, 0x00000AC1 ) // 54000 13919
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x000216FF, 0x000000C1, 0xFFFFFFFF ) // 498 11653
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x0002167F, 0x000000C7, 0xFFFFFFFF ) // 164574 11145
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x000212FF, 0x000000C7, 0xFFFFFFFF ) // 176400 10915
++	RASTERIZER( 0x0B, 0x11022401, 0x00042210, 0x00000000, 0x00001269, 0x00000A06, 0x00000A06 ) // 1200 9830
++	RASTERIZER( 0x0B, 0x11022401, 0x00040410, 0x00000000, 0x00001269, 0x00000A06, 0x00000A06 ) // 1200 9830
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x0002127B, 0x00000001, 0x00000001 ) // 722568 8479
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x00000A07, 0xFFFFFFFF ) // 19220 7264
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x000212FF, 0x000000C7, 0xFFFFFFFF ) // 3600 7142
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x000212FF, 0x000000C1, 0xFFFFFFFF ) // 21600 6930
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000212FF, 0x00000001, 0x00000001 ) // 2400 6682
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000000, 0x0002127F, 0x000000C7, 0x000000C7 ) // 27599 6652
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000000, 0x0002167F, 0x00000007, 0x00000007 ) // 185871 5762
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x00000A07, 0x00000A07 ) // 71617 5723
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000041, 0x0002167F, 0x000000C7, 0x000000C7 ) // 189792 5679
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x0002167F, 0x00000AC7, 0xFFFFFFFF ) // 2804 5628
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x000212FF, 0x00000007, 0xFFFFFFFF ) // 1513 5529
++	RASTERIZER( 0x05, 0x10482405, 0x0004041D, 0x00000041, 0x0002167F, 0x00000A87, 0xFFFFFFFF ) // 4264 4885
++	RASTERIZER( 0x05, 0x11022401, 0x0004001D, 0x00000000, 0x0002127F, 0x000000C7, 0xFFFFFFFF ) // 47257 4640
++	RASTERIZER( 0x05, 0x11022401, 0x00045110, 0x00000000, 0x00001269, 0x00000AC6, 0xFFFFFFFF ) // 2088 4516
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0002127F, 0x00000A47, 0x00000A47 ) // 75000 3945
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x000212FD, 0x000000C7, 0xFFFFFFFF ) // 72430 3535
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000000, 0x0002167F, 0x000000C7, 0xFFFFFFFF ) // 628 2721
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000212FD, 0x00000AC7, 0x00000AC7 ) // 1200 2673
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000000, 0x0000167F, 0x000000C7, 0x000000C7 ) // 98768 2548
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x000212FD, 0x000000C1, 0xFFFFFFFF ) // 1200 1977
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0002127F, 0x56C76A47, 0x40000A47 ) // 105775 1584
++	RASTERIZER( 0x05, 0x10482405, 0x0004041D, 0x00000000, 0x0002167F, 0x000000C7, 0xFFFFFFFF ) // 356 1569
++	RASTERIZER( 0x05, 0x11022401, 0x0004421D, 0x00000041, 0x0002167D, 0x00000AC7, 0xFFFFFFFF ) // 55935 1492
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000041, 0x000216FF, 0x00000AC7, 0x00000AC7 ) // 55935 1492
++	RASTERIZER( 0x0B, 0x10482405, 0x0004411D, 0x00000000, 0x000212FD, 0x00000AC7, 0x00000AC7 ) // 298 1193
++	RASTERIZER( 0x0B, 0x10484104, 0x0004411D, 0x00000000, 0x0002167F, 0x000000C7, 0x000000C7 ) // 1968 1117
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0002127F, 0x000000C7, 0x000000C7 ) // 2400 1076
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0002163D, 0x00000001, 0x00000001 ) // 42822 1073
++	RASTERIZER( 0x0B, 0x11022401, 0x0004001D, 0x00000000, 0x0002127F, 0x00000AC7, 0x00000AC7 ) // 7060 908
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000041, 0x0002163D, 0x00000AC7, 0x00000AC7 ) // 70200 882
++	RASTERIZER( 0x05, 0x10484104, 0x0004411D, 0x00000000, 0x000212FF, 0x00000007, 0xFFFFFFFF ) // 168 870
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000212FF, 0x00000AC7, 0x00000AC7 ) // 10200 777
++	RASTERIZER( 0x05, 0x11022401, 0x0004041D, 0x00000000, 0x000212FF, 0x000000C1, 0xFFFFFFFF ) // 2400 691
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000041, 0x0002123D, 0x00000001, 0x00000001 ) // 79200 655
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x0002127F, 0x00000AC7, 0xFFFFFFFF ) // 3771 648
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000212F9, 0x00000001, 0x00000001 ) // 4824 632
++	RASTERIZER( 0x0B, 0x11022401, 0x0004041D, 0x00000000, 0x0002167F, 0x00000AC7, 0x00000AC7 ) // 5975 622
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x000216FF, 0x000000C1, 0xFFFFFFFF ) // 24 564
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000041, 0x0002167F, 0x00000A47, 0x00000A47 ) // 144000 500
++	RASTERIZER( 0x05, 0x10482405, 0x0004511D, 0x00000041, 0x0002127F, 0x00000A07, 0xFFFFFFFF ) // 14056 480
++	RASTERIZER( 0x05, 0x11022401, 0x0004411D, 0x00000000, 0x000212FF, 0x000000C1, 0xFFFFFFFF ) // 191 458
++	RASTERIZER( 0x05, 0x10484104, 0x0004421D, 0x00000000, 0x0002127F, 0x000000C7, 0xFFFFFFFF ) // 9668 409
++	RASTERIZER( 0x0B, 0x11022401, 0x0004411D, 0x00000000, 0x000212FF, 0x00000AC7, 0x00000AC7 ) // 671 381
++	RASTERIZER( 0x05, 0x11022401, 0x0004511D, 0x00000000, 0x000212F9, 0x00000A07, 0xFFFFFFFF ) // 3840 348
++	RASTERIZER( 0x0B, 0x10482405, 0x0004511D, 0x00000000, 0x000212FB, 0x00000001, 0x00000001 ) // 4800 288
++	RASTERIZER( 0x05, 0x11022401, 0x0004001D, 0x00000000, 0x0002127F, 0x00000AC7, 0xFFFFFFFF ) // 2507 281
++	RASTERIZER( 0x05, 0x10482405, 0x0004411D, 0x00000000, 0x000216FF, 0x00000AC7, 0xFFFFFFFF ) // 966 233
++	RASTERIZER( 0x05, 0x10482405, 0x0004411D, 0x00000000, 0x0002167F, 0x00000AC7, 0xFFFFFFFF ) // 436 187
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x0002127F, 0x000000C7, 0xFFFFFFFF ) // 10028 180
++	RASTERIZER( 0x0B, 0x11022401, 0x0004511D, 0x00000000, 0x0002167F, 0x00000AC7, 0x00000AC7 ) // 868 164
++	RASTERIZER( 0x0B, 0x10482405, 0x0004041D, 0x00000000, 0x000216FB, 0x00000001, 0x00000001 ) // 2208 150
++	RASTERIZER( 0x05, 0x10484104, 0x0004511D, 0x00000000, 0x000212FB, 0x00000007, 0xFFFFFFFF ) // 336 72
++
+ 	{ nullptr, rasterizer_params(0xffffffff) }
+ };
+ 

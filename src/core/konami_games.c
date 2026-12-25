@@ -148,6 +148,7 @@ static const struct
     {"mocapb", "", "Mocap Boxing", "Asia, AAB", 2001, "Viper", "Motion gloves, %d buttons", 6, 1, "a29b02"},
     {"mocapbj", "mocapb", "Mocap Boxing", "Japan, JAA", 2001, "Viper", "Motion gloves, %d buttons", 6, 1, "a29a02"},
     {"boxingm", "", "Boxing Mania", "Japan, Ashita no Joe, JAA", 2001, "Viper", "Punch pads, body sensor, %d buttons", 9, 1, "a45a02"},
+    {"mocapglf", "", "Mocap Golf", "Europe, EAA:B", 2001, "Viper", "Golf club on the left stick", 0, 4, "b33a02"},
     {"totlvice", "", "Total Vice", "Europe, EBA", 1997, "M2", "Light gun, %d button", 1, 2, "639eba01"},
     {"evilngt", "", "Evil Night", "USA, UBA", 1998, "M2", "Light gun, %d button", 1, 3, "810uba02"},
     {"hellngt", "evilngt", "Evil Night", "Europe, Hell Night, EAA", 1998, "M2", "Light gun, %d button", 1, 3, "810eaa02"},

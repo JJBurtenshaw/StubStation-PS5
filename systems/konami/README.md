@@ -38,6 +38,7 @@ console.
 | Silent Scope Fortune Hunter | Viper | `sscopefh` |
 | Mocap Boxing | Viper | `mocapb`, `mocapbj` |
 | Boxing Mania: Ashita no Joe | Viper | `boxingm` |
+| Mocap Golf | Viper | `mocapglf` |
 | Total Vice | M2 | `totlvice` |
 | Evil Night / Hell Night | M2 | `evilngt`, `hellngt` |
 | Tobe! Polystars | M2 | `polystar` |
@@ -93,6 +94,7 @@ named after the set (or its parent), beside the zips too:
 | `sscopefh` | `sscopefh/ccca02.chd` |
 | `mocapb`, `mocapbj` | `mocapb/a29b02.chd`, `mocapbj/a29a02.chd` |
 | `boxingm` | `boxingm/a45a02.chd` |
+| `mocapglf` | `mocapglf/b33a02.chd` |
 
 The M2 games need their CD the same way, and no BIOS:
 
@@ -146,6 +148,7 @@ The touchpad is the coin and Options is Start in every game.
 | Silent Scope 1, 2, EX and Fortune Hunter | point the controller to aim, R2 or Cross fires; L2 or Square, held, looks through the scope (Fortune Hunter's Prize Mode shows its scope all the time) |
 | Mocap Boxing | Square, L1, Triangle: left straight, hook, uppercut; Cross, R1, Circle: right straight, hook, uppercut; the left stick leans and steps in or back; D-pad left and right choose |
 | Boxing Mania | the pad to punch lights up on the screen with its button: L1 and L2 the left ones, R1 and R2 the right ones, Square and Circle the body; Triangle punches the head, L3 and R3 hook it; the left stick dodges left and right and crouches (down); D-pad left and right choose |
+| Mocap Golf | pull the left stick back to swing back, as far as the shot should be hard, then push it forward to hit (to the left or right for a hook or slice); letting go takes the club back to the ball; D-pad up changes the club, left and right turn the view, down puts it back; Options starts, and skips the ball's flight |
 | Tsurugi | the left stick is the sword: flick it across to cut (Gyro aiming on: the controller is the sword); L1, held, keeps it upright to guard; L2 or Square is the foot pedal (step in); R2 or Cross the special technique |
 
 **Settings > Controls > Steering**: how the left stick turns a cabinet's wheel. Gradual takes a quarter of a second to full
