@@ -30,9 +30,9 @@ void config_defaults(Settings *s)
     s->upscale_filter = UPSCALE_SHARP;
     s->region = REGION_AUTO;
     s->dithering = true;
-#if defined(STATION_ODIN) || defined(STATION_CHIHIRO)
-    s->lightgun = 0; /* Automatic: OdinStation's Brave Firefighters and ChihiroStation's gun games aim with the motion
-                      * sensor */
+#if defined(STATION_ODIN) || defined(STATION_CHIHIRO) || defined(STATION_NAOMI)
+    s->lightgun = 0; /* Automatic: OdinStation's Brave Firefighters, ChihiroStation's and NaomiStation's gun games aim
+                      * with the motion sensor */
 #else
     s->lightgun = 1; /* Off */
 #endif
@@ -141,6 +141,9 @@ static bool config_apply(Settings *s, const char *path)
         return false;
     char line[1024]; /* long enough for nfs_shares */
     bool seen_vibration = false;
+#if defined(STATION_NAOMI)
+    bool seen_gun_shift = false;
+#endif
     int old_rumble = -1, old_strength = -1;
     while (fgets(line, sizeof(line), f))
     {
@@ -511,6 +514,13 @@ static bool config_apply(Settings *s, const char *path)
             s->negcon = as_bool(value);
         else if (strcmp(key, "touch_mouse") == 0)
             s->touch_mouse = as_bool(value);
+#if defined(STATION_NAOMI)
+        else if (strcmp(key, "gun_shift") == 0)
+        {
+            s->gun_shift = clamp_int(atoi(value), -GUN_SHIFT_MAX, GUN_SHIFT_MAX);
+            seen_gun_shift = true;
+        }
+#endif
         else if (strcmp(key, "touchpad_aim") == 0)
             s->touchpad_aim = as_bool(value);
         else if (strcmp(key, "run_ahead") == 0)
@@ -607,6 +617,11 @@ static bool config_apply(Settings *s, const char *path)
         }
     }
     fclose(f);
+#if defined(STATION_NAOMI)
+    /* a file from before 0.2.0-rc3: its light gun Off was only the default then (its row was hidden) */
+    if (!seen_gun_shift && s->lightgun == 1)
+        s->lightgun = 0;
+#endif
     if (!seen_vibration && (old_rumble >= 0 || old_strength >= 0))
     {
         bool on = old_rumble >= 0 ? old_rumble == 1 : s->vibration > 0;
@@ -827,6 +842,9 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_unlicensed=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
 #endif
     fprintf(f, "touchpad_aim=%d\n", s->touchpad_aim);
+#if defined(STATION_NAOMI)
+    fprintf(f, "gun_shift=%d\n", s->gun_shift);
+#endif
     fprintf(f, "touch_mouse=%d\nrun_ahead=%d\nfast_effects=%d\nframegen=%d\nvideo_mode=%d\nfsr=%d\nframe_pacing=%d\nnostalgia=%d\n", s->touch_mouse, s->run_ahead,
             s->fast_effects, s->framegen, s->video_out, s->fsr, s->frame_pacing, s->nostalgia);
     for (int i = 0; i < SS_OPT_COUNT; ++i)

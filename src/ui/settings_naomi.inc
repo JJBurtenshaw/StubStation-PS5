@@ -25,10 +25,21 @@ static const Row NAOMI_RES[] = {
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(flycast_res), NAOMI_RES_NAMES, 5, 0, NULL},
 };
 
+/* The adaptive triggers: Off, or On (trigger_effects' Automatic) */
+static const char *const NAOMI_TRIGGER_FEELS[] = {"Off", "On"};
+static const Row NAOMI_TRIGGERS[] = {
+    {NULL, "Adaptive triggers", "The DualSense's adaptive triggers. On: with a light gun, {R2} resists, then gives way, like a gun's trigger, and in the driving games {L2} and {R2} firm up like a brake and a gas pedal. Off: the triggers always move freely.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(trigger_effects), NAOMI_TRIGGER_FEELS, 2, 0, NULL},
+};
+
+static const char *const NAOMI_GUN_SHIFT[] = {"%+d px"}; /* the slider's label: pixels */
+
 /* the light gun and touchscreen games (controls_gun_for), with the crosshair the app draws where each player aims */
 static const Row NAOMI_AIM[] = {
     {NULL, "Light gun", "Light gun and touchscreen games (Confidential Mission, The House of the Dead 2, Manic Panic Ghosts...): point the controller at the screen to aim (motion sensor), {R2} fires or touches, {L2} or {Square} shoots off the screen to reload, {L3} re-centres. Player 2 aims with the second controller. Automatic turns it on in those games.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(lightgun), LIGHTGUNS, 3, 0, NULL},
+    {NULL, "Move shots left or right", "Atomiswave light gun games (Sega Clay Challenge, Sports Shooting USA, Ranger Mission, Extreme Hunting): when shots land beside the crosshair, move them left (-) or right (+), a pixel of the game at a time. Set it in the game: choose This game first, so each game keeps its own.",
+     K_SLIDER, APPLY_NOW, SP_NONE, false, INT_FIELD(gun_shift), NAOMI_GUN_SHIFT, 2 * GUN_SHIFT_MAX + 1, -GUN_SHIFT_MAX, NULL},
     {NULL, "Touchpad for touchscreen games", "Manic Panic Ghosts, Touch de Zunou, Touch de Uno...: touch the {Touchpad} where you want to touch the screen, instead of aiming with the motion sensor. Pressing the {Touchpad} down still puts in a coin.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(touchpad_aim), OFF_ON, 2, 0, NULL},
     STATION_CROSSHAIR_ROWS,
@@ -72,7 +83,7 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(CONTROLS, "Light bar", STATION_LIGHTBAR),
     DROP(CONTROLS, "Players"), /* no multitap: players 3 and 4 are on the cabinets made for four (Flycast reads all four pads) */
     DROP(CONTROLS, "Rumble feel"),
-    DROP(CONTROLS, "Trigger effects"),
+    SWAP(CONTROLS, "Trigger effects", NAOMI_TRIGGERS), /* On / Off, as MegaStation's and CycleStation's */
     DROP(CONTROLS, "Swap {R2} / {L2} with {Cross} / {Square}"),
     DROP(CONTROLS, "NeGcon in compatible games"),
     DROP(CONTROLS, "Touchpad as a mouse"),

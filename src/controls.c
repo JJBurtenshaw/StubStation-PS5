@@ -421,6 +421,15 @@ void controls_start(const Game *g, const Settings *s)
         C.racing = C.pedal;
     }
 #endif
+#if defined(STATION_NAOMI)
+    {
+        /* NaomiStation: the driving cabinets, whose pedals are on R2 and L2 (from the game list's controls) */
+        ArcadeGame game;
+        C.pedal = g && arcade_game_info(g->path, &game) &&
+                  (!strcmp(game.controls, "Steering wheel") || !strcmp(game.controls, "Handlebars"));
+        C.racing = C.pedal;
+    }
+#endif
     C.special = controls_special_for(g, s);
 #if defined(STATION_NAOMI)
     C.touchpad_aim = C.gun && s->touchpad_aim && g && naomi_game_touchscreen(g->path);
@@ -687,7 +696,7 @@ static void update_triggers(int port, const Settings *s)
         PlatTrigger click = {TRIGGER_WEAPON, {3, 6, 6}}; /* a gun's trigger: resists, then gives */
         l2 = r2 = click;
     }
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_NAOMI)
     else if (s->trigger_effects == 1 && C.pedal)
 #else
     else if (s->trigger_effects == 1 && C.pedal && (C.special == 1 || s->racing_triggers))
