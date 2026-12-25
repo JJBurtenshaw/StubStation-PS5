@@ -357,8 +357,10 @@ int controls_gun_for(const Game *g, const Settings *s)
         return game && !strcmp(game->controls, "Light guns") ? 1 : 0;
     }
 #elif defined(STATION_KONAMI)
-    /* KonamiStation: Jurassic Park III's gun aimed by tilting player 1's controller (Settings > Controls > Gyro aiming) */
-    return s->lightgun != 1 && g && konami_gun_game(g->path) ? 1 : 0;
+    /* KonamiStation: the light gun games' gun, aimed by player 1's controller: by tilting it, or with its left stick
+     * (Settings > Controls > Gyro aiming: update_gun) */
+    (void)s;
+    return g && konami_gun_game(g->path) ? 1 : 0;
 #elif defined(SwanStationPS5_STATION)
     (void)g, (void)s;
     return 0; /* no light gun on this system */
@@ -394,6 +396,9 @@ static struct
     } aim[2];          /* each gun's, player 1's and player 2's */
 #if defined(STATION_KONAMI)
     bool has_wheel, tippy; /* the cabinet has a wheel; its cars tip over (konami_tippy_game) */
+    bool stick_aim;        /* the left stick aims, not the motion sensor */
+    bool sword;            /* what's aimed is Tsurugi's sword: where the stick is, there it is */
+    bool own_sight;        /* the game draws its own crosshair (Silent Scope EX) */
     float wheel[SwanStationPS5_MAX_PADS]; /* where the wheel is, -1..1 (steer) */
 #endif
 } C;
@@ -420,9 +425,16 @@ void controls_start(const Game *g, const Settings *s)
 #if defined(STATION_KONAMI)
     C.has_wheel = g && konami_wheel_game(g->path);
     C.tippy = g && konami_tippy_game(g->path);
+    C.sword = g && konami_sword_game(g->path);
+    C.own_sight = g && konami_own_sight_game(g->path);
+    C.stick_aim = s->lightgun == 1 || (C.sword && s->lightgun != 2);
 #endif
     C.special = controls_special_for(g, s);
+#if defined(STATION_KONAMI)
+    plat_pad_motion(C.gun != 0 && !C.stick_aim);
+#else
     plat_pad_motion(C.gun != 0);
+#endif
     plat_pad_touch(C.special == 2);
     if (C.gun || C.pedal)
         SwanStationPS5_log("controls: %s%s%s", C.gun ? (C.gun == 1 ? STATION_GUN_NAME " " : STATION_GUN2_NAME " ") : "",
@@ -456,6 +468,17 @@ bool controls_gun_active(void)
 {
     return C.gun != 0;
 }
+
+#if defined(STATION_KONAMI)
+const char *controls_gun_help(void)
+{
+    if (C.sword)
+        return C.stick_aim ? "Left stick swings the sword, {L1} guards, {L2} steps in, {R2} special technique"
+                           : "The controller is the sword: {L1} guards, {L2} steps in, {R2} special technique, {L3} re-centres";
+    return C.stick_aim ? "Light gun: the left stick aims, {R2} fires, {L2} reloads, {L3} re-centres"
+                       : "Light gun: point the controller at the screen, {R2} fires, {L2} reloads, {L3} re-centres";
+}
+#endif
 
 void controls_recenter_player(int player)
 {
@@ -539,6 +562,29 @@ static void update_gun(PadState *p, float dt, int player)
 {
 #define A C.aim[player]
     float tx, ty;
+#if defined(STATION_KONAMI)
+    if (C.stick_aim)
+    {
+        const float sx = p->lx / 32767.0f, sy = p->ly / 32767.0f, m = sqrtf(sx * sx + sy * sy);
+        if (C.sword)
+        {
+            /* the stick's whole circle is a little more than the picture: a flick across it is a cut across it */
+            A.x = sx * 1.2f;
+            A.y = sy * 1.2f;
+        }
+        else if (m > 0.12f)
+        {
+            /* the sight moves as far as the stick is pushed, finely near its centre, and stays where it's left */
+            const float speed = 2.6f * m * dt;
+            A.x += sx * speed;
+            A.y += sy * speed;
+        }
+        A.x = fmaxf(-1.0f, fminf(1.0f, A.x));
+        A.y = fmaxf(-1.0f, fminf(1.0f, A.y));
+        p->lx = p->ly = 0; /* (Police 911's player leans with the left stick when it doesn't aim) */
+    }
+    else
+#endif
     if (p->motion)
     {
         if (!A.centred)
@@ -640,6 +686,10 @@ void controls_draw_crosshair(const Settings *s, int x, int y, int w, int h)
 {
     if (!C.gun || s->crosshair <= 0 || w <= 0 || h <= 0)
         return;
+#if defined(STATION_KONAMI)
+    if (C.own_sight)
+        return;
+#endif
     for (int i = 0; i < C.guns; ++i)
         draw_one_crosshair(s, i, x, y, w, h);
 }

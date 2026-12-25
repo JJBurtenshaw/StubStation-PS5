@@ -159,6 +159,18 @@ bool konami_gun_game(const char *path)
     return i >= 0 && !strncmp(GAMES[i].controls, "Light gun", 9);
 }
 
+bool konami_sword_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && !strcmp(GAMES[i].title, "Tsurugi");
+}
+
+bool konami_own_sight_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && !strncmp(GAMES[i].title, "Silent Scope", 12);
+}
+
 bool konami_wheel_game(const char *path)
 {
     const int i = find(path);

@@ -98,11 +98,11 @@ The touchpad is the coin and Options is Start in every game.
 | GTI Club 2, Xtrial Racing | the same, Square handbrake |
 | Code One Dispatch | left stick steers, R2 gas, L2 brake, Square action |
 | Total Vice, Evil Night | the same as Jurassic Park III, without the escapes |
-| Jurassic Park III | point the controller to aim, R2 or Cross fires, L2, Square or a shot off the screen reloads, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: left stick aims, Cross fires, Circle reloads; Trigger effects: R2's click on or off) |
+| Jurassic Park III | point the controller to aim, R2 or Cross fires, L2, Square or a shot off the screen reloads, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: the left stick aims, in every gun game; Trigger effects: R2's click on or off) |
 | Warzaid | the same as Jurassic Park III; reloading holds up the shield |
 | Police 911 | point the controller to aim, R2 or Cross fires; the left or right stick leans, L1 and R1 lean all the way, and L2 or Square, held, ducks; being behind cover reloads (Gyro aiming off: the right stick leans) |
 | Silent Scope EX | point the controller to aim, R2 or Cross fires; L2 or Square, held, looks through the scope |
-| Tsurugi | point the controller to move the sword and sweep it to cut; L1, held, keeps it upright to guard; L2 or Square is the foot pedal (step in); R2 or Cross the special technique |
+| Tsurugi | the left stick is the sword: flick it across to cut (Gyro aiming on: the controller is the sword); L1, held, keeps it upright to guard; L2 or Square is the foot pedal (step in); R2 or Cross the special technique |
 
 **Settings > Controls > Steering**: how the left stick turns a cabinet's wheel. Gradual takes a quarter of a second to full
 lock, Direct follows the stick at once. Automatic is Gradual in GTI Club 2 and Direct in the other games.

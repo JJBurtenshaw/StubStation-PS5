@@ -21,7 +21,7 @@ static const Row KONAMI_PADS[] = {
 static const char *const KONAMI_TRIGGER_FEELS[] = {"Off", "On"};
 
 static const Row KONAMI_TRIGGERS[] = {
-    {NULL, "Trigger effects", "The adaptive triggers in the light gun games (Jurassic Park III): {R2} resists, then clicks like a gun's trigger, when Gyro aiming is on. Off: no effect.",
+    {NULL, "Trigger effects", "The adaptive triggers in the light gun games: {R2} resists, then clicks like a gun's trigger. Off: no effect.",
      K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(trigger_effects), KONAMI_TRIGGER_FEELS, 2, 0, NULL},
 };
 
@@ -35,7 +35,7 @@ static const Row KONAMI_STEER[] = {
 static const char *const KONAMI_GYRO[] = {"Automatic", "Off", "On"};
 
 static const Row KONAMI_AIM[] = {
-    {NULL, "Gyro aiming", "Jurassic Park III aimed by tilting the controller (its motion sensor) instead of the left stick: {R2} fires, {L2} or a shot off the screen reloads, and {L3} centres the sight where you point. Automatic and On: that game only.",
+    {NULL, "Gyro aiming", "The light gun games aimed by tilting the controller (its motion sensor); {L3} centres the sight where you point. Off: the left stick aims. Automatic: tilting in every gun game, and the left stick for Tsurugi's sword.",
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(lightgun), KONAMI_GYRO, 3, 0, NULL},
     STATION_CROSSHAIR_ROWS,
 };

@@ -4175,7 +4175,7 @@ void app_start_game(int index, bool resume)
     plat_prepare_game(&app.settings);
     if (controls_gun_active())
 #if defined(STATION_KONAMI)
-        app_toast("Light gun: point the controller at the screen, {R2} fires, {L2} reloads, {L3} re-centres");
+        app_toast(controls_gun_help());
 #else
         app_toast("Light gun: point the controller at the screen, {R2} fires, {L3} re-centres");
 #endif

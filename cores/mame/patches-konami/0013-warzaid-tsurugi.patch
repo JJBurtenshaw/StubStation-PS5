@@ -1,0 +1,66 @@
+Warzaid: shots land where the gun points, and a normal volume; Tsurugi: the sword's range is the picture's
+
+Warzaid adds 20 pixels across and takes 10 off down to where its guns say they point. Its factory volume is 5 of 30, all but
+silent without the cabinet's amplifier: 20 instead, any other level being the player's. Tsurugi's sensor reaches far beyond
+the picture, so a cut across the middle of it went over everyone's head.
+
+--- a/src/mame/konami/viper.cpp
++++ b/src/mame/konami/viper.cpp
+@@ -2595,12 +2595,12 @@
+ 												// if off tries to check UART & "lampo"/bleeder at POST
+ 	PORT_BIT(0x80, IP_ACTIVE_LOW, IPT_BUTTON5 ) PORT_NAME("Hold the Sword Upright")
+ 
+-	// KonamiStation: where the sword is
++	// KonamiStation: where the sword is, across the picture and a little more (its sensor reaches much further)
+ 	PORT_START("SWORD.0")
+-	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
++	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_X ) PORT_CODE(GUNCODE_X) PORT_MINMAX(0x44,0xbc) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
+ 
+ 	PORT_START("SWORD.1")
+-	PORT_BIT( 0xff, 0x80, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0x00,0xff) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
++	PORT_BIT( 0xff, 0x91, IPT_LIGHTGUN_Y ) PORT_CODE(GUNCODE_Y) PORT_MINMAX(0x66,0xbc) PORT_SENSITIVITY(50) PORT_KEYDELTA(5) PORT_PLAYER(1)
+ INPUT_PORTS_END
+ 
+ INPUT_PORTS_START( wcombat_common )
+@@ -2644,19 +2644,19 @@
+ 
+ 	PORT_MODIFY("GUN0")
+ 	PORT_BIT( 0xf800, IP_ACTIVE_HIGH, IPT_UNUSED )
+-	PORT_BIT( 0x07ff, 0x302, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x00f3, 0x0512 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0x07ff, 0x2d8, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x00c9, 0x04e8 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
+ 
+ 	PORT_MODIFY("GUN1")
+ 	PORT_BIT( 0xfe00, IP_ACTIVE_HIGH, IPT_UNUSED )
+-	PORT_BIT( 0x01ff, 0x0da, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x001b, 0x019a) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
++	PORT_BIT( 0x01ff, 0x0e4, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x0025, 0x01a4) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(1)
+ 
+ 	PORT_MODIFY("GUN2")
+ 	PORT_BIT( 0xf800, IP_ACTIVE_HIGH, IPT_UNUSED )
+-	PORT_BIT( 0x07ff, 0x302, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x00f3, 0x0512 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0x07ff, 0x2d8, IPT_LIGHTGUN_X ) PORT_MINMAX( 0x00c9, 0x04e8 ) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
+ 
+ 	PORT_MODIFY("GUN3")
+ 	PORT_BIT( 0xfe00, IP_ACTIVE_HIGH, IPT_UNUSED )
+-	PORT_BIT( 0x01ff, 0x0da, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x001b, 0x019a) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
++	PORT_BIT( 0x01ff, 0x0e4, IPT_LIGHTGUN_Y ) PORT_MINMAX(0x0025, 0x01a4) PORT_SENSITIVITY(15) PORT_KEYDELTA(1) PORT_PLAYER(2)
+ INPUT_PORTS_END
+ 
+ // 4 player verion running on two viper pcbs networked using IR guns
+@@ -2906,6 +2906,17 @@
+ 		set_up(0x0040, f_sscopex_setup);
+ 	else if (name == "sscopexu")
+ 		set_up(0x0040, f_sscopexu_setup);
++	else if (name == "wcombatu")
++	{
++		// its factory volume, 5 of 30, is all but silent without the cabinet's amplifier: 20 is as loud as it
++		// gets without distortion. Any other level is the player's and stays. (Kept twice, each with its sum.)
++		for (offs_t const copy : { 0x0000, 0x0ffc })
++			if (nvram.read(copy + 0xc8) == 0x40 + 5 * 2)
++			{
++				nvram.write(copy + 0xc8, 0x40 + 20 * 2);
++				nvram.write(copy + 0x164, nvram.read(copy + 0x164) - (20 - 5) * 2);
++			}
++	}
+ }
+ 
+ void viper_state::machine_reset()
