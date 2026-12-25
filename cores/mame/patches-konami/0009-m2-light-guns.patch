@@ -1,0 +1,156 @@
+M2: a Reload button for the light gun games, and no crosshair of MAME's own (the app draws the sight).
+
+--- a/src/mame/konami/konamim2.cpp
++++ b/src/mame/konami/konamim2.cpp
+@@ -267,7 +267,8 @@
+ 		m_ymz280b(*this, "ymz"),
+ 		m_inputs(*this, "P%u", 1),
+ 		m_gunx(*this, "GUNX%u", 1),
+-		m_guny(*this, "GUNY%u", 1)
++		m_guny(*this, "GUNY%u", 1),
++		m_reload(*this, "RELOAD") // KonamiStation: a shot off the screen
+ 	{
+ 	}
+ 
+@@ -346,6 +347,7 @@
+ 	optional_ioport_array<6> m_inputs;
+ 	optional_ioport_array<3> m_gunx;
+ 	optional_ioport_array<3> m_guny;
++	optional_ioport m_reload; // KonamiStation
+ 
+ 	uint16_t m_sio_data = 0; // Konami SIO
+ 	uint32_t m_ata_int = 0; // TEST
+@@ -431,7 +433,7 @@
+ ioport_value konamim2_state::evilngt_aim_up()
+ {
+ 	// when P1/P3 gun is aimed up, it triggers a mercury switch inside the gun
+-	return (m_guny[N]->read() > 0) ? 0 : 1;
++	return (m_guny[N]->read() > 0 && !BIT(m_reload.read_safe(0), N)) ? 0 : 1;
+ }
+ 
+ uint16_t konamim2_state::konami_io0_r(offs_t offset)
+@@ -483,7 +485,7 @@
+ 
+ 			// off-screen is 0, let's use left/right edges as off-screen
+ 			// (the data == 0 check is there in case GUNX port does not exist)
+-			if (data == 0 || data == m_gunx[offset]->field(0xffff)->maxval())
++			if (data == 0 || data == m_gunx[offset]->field(0xffff)->maxval() || BIT(m_reload.read_safe(0), offset))
+ 				data = 0;
+ 
+ 			return swapendian_int16(data);
+@@ -495,13 +497,13 @@
+ 
+ 			// off-screen is 0, let's use left/right edges as off-screen
+ 			uint16_t x = m_gunx[offset - 4].read_safe(0);
+-			if (x == 0 || x == m_gunx[offset - 4]->field(0xffff)->maxval())
++			if (x == 0 || x == m_gunx[offset - 4]->field(0xffff)->maxval() || BIT(m_reload.read_safe(0), offset - 4))
+ 				data = 0;
+ 
+ 			return swapendian_int16(data);
+ 		}
+ 		case 7: return 0; //??
+-		case 8: return m_inputs[4].read_safe(0xffff);
++		case 8: return m_inputs[4].read_safe(0xffff) & ~((m_reload.read_safe(0) & 3) << 8); // KonamiStation: Reload pulls the trigger too
+ 	}
+ 
+ 	//return machine().rand();
+@@ -925,16 +927,16 @@
+ 	PORT_BIT( 0x8000, IP_ACTIVE_LOW, IPT_START2 )
+ 
+ 	PORT_START("GUNX1")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(1)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(1)
+ 
+ 	PORT_START("GUNY1")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(1)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(1)
+ 
+ 	PORT_START("GUNX2")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(2)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(2)
+ 
+ 	PORT_START("GUNY2")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(2)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(2)
+ 
+ 	PORT_START("P5") // Gun switches
+ 	PORT_BIT( 0x00ff, IP_ACTIVE_LOW, IPT_UNUSED )
+@@ -950,6 +952,10 @@
+ 	PORT_START("P6")
+ 	PORT_SERVICE_NO_TOGGLE( 0x0004, IP_ACTIVE_LOW )
+ 	PORT_BIT( 0xfffb, IP_ACTIVE_LOW, IPT_UNUSED )
++
++	PORT_START("RELOAD")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("P1 Reload") PORT_PLAYER(1)
++	PORT_BIT( 0x02, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("P2 Reload") PORT_PLAYER(2)
+ INPUT_PORTS_END
+ 
+ static INPUT_PORTS_START( heatof11 )
+@@ -1060,22 +1066,22 @@
+ 	PORT_BIT( 0x8000, IP_ACTIVE_LOW, IPT_START2 )
+ 
+ 	PORT_START("GUNX1")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(1)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(1)
+ 
+ 	PORT_START("GUNY1")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(1)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(1)
+ 
+ 	PORT_START("GUNX2")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(2)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(2)
+ 
+ 	PORT_START("GUNY2")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(2)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(2)
+ 
+ 	PORT_START("GUNX3")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(3)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 639) PORT_SENSITIVITY(50) PORT_KEYDELTA(20) PORT_PLAYER(3)
+ 
+ 	PORT_START("GUNY3")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(3)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 239) PORT_SENSITIVITY(50) PORT_KEYDELTA(10) PORT_PLAYER(3)
+ 
+ 	PORT_START("P5") // Gun switches
+ 	PORT_BIT( 0x00ff, IP_ACTIVE_LOW, IPT_UNUSED )
+@@ -1091,6 +1097,9 @@
+ 	PORT_START("P6")
+ 	PORT_SERVICE_NO_TOGGLE( 0x0004, IP_ACTIVE_LOW )
+ 	PORT_BIT( 0xfffb, IP_ACTIVE_LOW, IPT_UNUSED )
++
++	PORT_START("RELOAD")
++	PORT_BIT( 0x01, IP_ACTIVE_HIGH, IPT_BUTTON2 ) PORT_NAME("P1 Reload") PORT_PLAYER(1)
+ INPUT_PORTS_END
+ 
+ static INPUT_PORTS_START( hellngt )
+@@ -1098,22 +1107,22 @@
+ 
+ 	// Different screen resolution
+ 	PORT_MODIFY("GUNX1")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 511) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(1)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 511) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(1)
+ 
+ 	PORT_MODIFY("GUNY1")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 383) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(1)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 383) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(1)
+ 
+ 	PORT_MODIFY("GUNX2")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 511) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(2)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 511) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(2)
+ 
+ 	PORT_MODIFY("GUNY2")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 383) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(2)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 383) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(2)
+ 
+ 	PORT_MODIFY("GUNX3")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_CROSSHAIR(X, 1.0, 0.0, 0) PORT_MINMAX(0, 511) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(3)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_X ) PORT_MINMAX(0, 511) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(3)
+ 
+ 	PORT_MODIFY("GUNY3")
+-	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_CROSSHAIR(Y, 1.0, 0.0, 0) PORT_MINMAX(0, 383) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(3)
++	PORT_BIT( 0xffff, 0x0000, IPT_LIGHTGUN_Y ) PORT_MINMAX(0, 383) PORT_SENSITIVITY(50) PORT_KEYDELTA(16) PORT_PLAYER(3)
+ INPUT_PORTS_END
+ 
+ 

@@ -5,7 +5,7 @@
 Konami's 3D arcade boards of 1995 to 2002 on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
 on the Station interface ([SwanStationPS5](https://github.com/darkxex/SwanStationPS5)'s, by AngelXex).
 
-**A test build**: the games of four boards, with their speed on screen. MAME's PowerPC recompiler runs on the
+**A test build**: the games of five boards, with their speed on screen. MAME's PowerPC recompiler runs on the
 console.
 
 | Game | Board | Sets (MAME 0.289), in the version menu's order |
@@ -23,8 +23,12 @@ console.
 | Xtrial Racing | Viper | `xtrial` |
 | Code One Dispatch | Viper | `code1d`, `code1db` |
 | Jurassic Park III | Viper | `jpark3u`, `jpark3` |
+| Total Vice | M2 | `totlvice` |
+| Evil Night / Hell Night | M2 | `evilngt`, `hellngt` |
+| Tobe! Polystars | M2 | `polystar` |
 
-MAME marks the first three boards' games as running with imperfect graphics or sound, and every Viper game as not working:
+MAME marks the first three boards' games as running with imperfect graphics or sound, the M2 games as running with
+imperfect timing, and every Viper game as not working:
 how far one gets varies.
 
 ## Getting started
@@ -48,6 +52,14 @@ named after the set (or its parent), beside the zips too:
 | `code1d`, `code1db` | `code1d/922d02.chd`, `code1db/922b02.chd` |
 | `jpark3u`, `jpark3` | `jpark3/b41c02.chd` |
 
+The M2 games need their CD the same way, and no BIOS:
+
+| Set | Disk image |
+|---|---|
+| `totlvice` | `totlvice/639eba01.chd` |
+| `evilngt`, `hellngt` | `evilngt/810uba02.chd`, `hellngt/810eaa02.chd` |
+| `polystar` | `polystar/623jaa02.chd` |
+
 The other boards need no BIOS.
 
 ## The startup
@@ -67,15 +79,16 @@ The touchpad is the coin and Options is Start in every game.
 
 | Game | DualSense |
 |---|---|
-| Gradius IV, NBA Play By Play | D-pad or left stick; Cross, Circle, Square: the three buttons |
+| Gradius IV, NBA Play By Play, Tobe! Polystars | D-pad or left stick; Cross, Circle, Square: the three buttons |
 | Solar Assault | left stick; Cross trigger, Circle missile, Square power up |
 | GTI Club | left stick steers, R2 gas, L2 brake, Square handbrake, R1 and L1 shift, Triangle automatic or manual |
 | Midnight Run, Winding Heat | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Triangle automatic or manual |
 | Jet Wave | left stick steers, R2 throttle, L1 and R1 lean, Circle angle |
 | Hang Pilot | left stick, L1 and R1 select |
-| Thrill Drive 2 | left stick steers, R2 gas, L2 brake, R1 and L1 shift |
+| Thrill Drive 2 | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Options changes the view |
 | GTI Club 2, Xtrial Racing | the same, Square handbrake |
 | Code One Dispatch | left stick steers, R2 gas, L2 brake, Square action |
+| Total Vice, Evil Night | the same as Jurassic Park III, without the escapes |
 | Jurassic Park III | point the controller to aim, R2 or Cross fires, L2, Square or a shot off the screen reloads, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: left stick aims, Cross fires, Circle reloads; Trigger effects: R2's click on or off) |
 
 **Settings > Controls > Steering**: how the left stick turns a cabinet's wheel. Gradual takes a quarter of a second to full

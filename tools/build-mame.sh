@@ -16,6 +16,7 @@
 #   GTI Club (Solar Assault)          src/mame/konami/gticlub.cpp
 #   ZR107 (Midnight Run, Jet Wave)    src/mame/konami/zr107.cpp
 #   Viper (Thrill Drive 2)            src/mame/konami/viper.cpp
+#   M2 (Total Vice, Evil Night)       src/mame/konami/konamim2.cpp
 #
 #   MAME_SUBSET=konami tools/build-mame.sh   -> build/mame-konami-ps5/libmame.a
 #
@@ -46,7 +47,7 @@ stereo)
     ;;
 konami)
     out="$root/build/mame-konami-ps5"
-    games=src/mame/konami/hornet.cpp,src/mame/konami/gticlub.cpp,src/mame/konami/zr107.cpp,src/mame/konami/viper.cpp
+    games=src/mame/konami/hornet.cpp,src/mame/konami/gticlub.cpp,src/mame/konami/zr107.cpp,src/mame/konami/viper.cpp,src/mame/konami/konamim2.cpp
     patches=("$root"/cores/mame/patches/0003-ps5-no-ptys.patch "$root"/cores/mame/patches-konami/*.patch)
     ;;
 *) echo "MAME_SUBSET must be stereo or konami" >&2; exit 2 ;;

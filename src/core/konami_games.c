@@ -1,6 +1,6 @@
 /*
  * KonamiStation's game list: the sets of the games MAME runs on Konami's GTI Club (gticlub.cpp), ZR107 (zr107.cpp),
- * Hornet (hornet.cpp) and Viper (viper.cpp) boards, by their names in MAME (the zip's name).
+ * Hornet (hornet.cpp), Viper (viper.cpp) and M2 (konamim2.cpp) boards, by their names in MAME (the zip's name).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "../SwanStationPS5.h"
@@ -19,7 +19,7 @@ static const struct
     int year;
     const char *board, *controls;
     int buttons, players;
-    const char *disk; /* a Viper game's memory card, a disk image beside the zips: <set>/<disk>.chd */
+    const char *disk; /* a Viper game's memory card or an M2 game's CD, a disk image beside the zips: <set>/<disk>.chd */
 } GAMES[] = {
     {"gticlubu", "gticlub", "GTI Club", "USA, UAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1, NULL},
     {"gticlub", "", "GTI Club", "Europe, EAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1, NULL},
@@ -65,6 +65,10 @@ static const struct
     {"code1db", "code1d", "Code One Dispatch", "USA, 1.16, UAB", 2000, "Viper", "Steering wheel, pedals, %d button", 1, 1, "922b02"},
     {"jpark3u", "jpark3", "Jurassic Park III", "USA, UBC", 2001, "Viper", "Light gun, %d button", 1, 2, "b41c02"},
     {"jpark3", "", "Jurassic Park III", "Europe, EBC", 2001, "Viper", "Light gun, %d button", 1, 2, "b41c02"},
+    {"totlvice", "", "Total Vice", "Europe, EBA", 1997, "M2", "Light gun, %d button", 1, 2, "639eba01"},
+    {"evilngt", "", "Evil Night", "USA, UBA", 1998, "M2", "Light gun, %d button", 1, 3, "810uba02"},
+    {"hellngt", "evilngt", "Evil Night", "Europe, Hell Night, EAA", 1998, "M2", "Light gun, %d button", 1, 3, "810eaa02"},
+    {"polystar", "", "Tobe! Polystars", "Japan, JAA", 1997, "M2", "Joystick, %d buttons", 3, 2, "623jaa02"},
 };
 
 /* the set: a path's file name without its folder and extension (gradius4.zip, gradius4.7z, gradius4); -1 not listed */
@@ -90,7 +94,7 @@ int arcade_sets_of(const char *name, char *out, size_t size)
     if (i < 0)
         return -1;
     return snprintf(out, size, "%s\n%s%s%s", GAMES[i].name, GAMES[i].parent, GAMES[i].parent[0] ? "\n" : "",
-                    GAMES[i].disk ? "kviper\n" : "");
+                    !strcmp(GAMES[i].board, "Viper") ? "kviper\n" : "");
 }
 
 /* A game's disk image, for `where` 0, 1, 2...: each place it may be in, from the folder `dir` with its zip (MAME's own
