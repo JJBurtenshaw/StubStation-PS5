@@ -48,6 +48,8 @@ Put them, still zipped, in `/data/NaomiStation/bios/`:
 | `naomi.zip` | Naomi cartridge and GD-ROM games |
 | `naomi2.zip` | Naomi 2 games |
 | `awbios.zip` | Atomiswave games |
+| `hod2bios.zip` | The House of the Dead 2 |
+| `segasp.zip` | System SP games (Love and Berry, Dinosaur King, Tetris Giant...) |
 
 They can also be on an NFS share with the games: in the games' folder, in a `bios` folder inside it, or in a `bios`
 folder beside it (`/naomi/games` and `/naomi/bios`, say). The shelf leaves BIOS zips out.
@@ -64,6 +66,11 @@ after the zip:
 └── ikaruga/
     └── gdl-0010.chd       ...and its disc
 ```
+
+Some System SP games (Love and Berry's collections, Dinosaur King) come with a `.chd` of their CompactFlash card, kept
+the same way.
+
+The Typing of the Dead, Lupin the Typing and La Keyboard are played with a USB keyboard, plugged into the PS5.
 
 ## Names and pictures
 
@@ -120,7 +127,7 @@ sets (and finds the BIOS sets among them), and a GD-ROM game's disc is looked fo
 /data/homebrew/PPSA98661/     the app
 /data/NaomiStation/
 ├── games/                    the games: MAME zips (and GD-ROM folders)
-├── bios/                     naomi.zip, naomi2.zip, awbios.zip
+├── bios/                     naomi.zip, naomi2.zip, awbios.zip...
 ├── saves/                    each game's settings and high scores (Flycast's NVRAM and EEPROM)
 ├── states/                   save states
 ├── covers/                   your own cover images, and the downloaded title screens
