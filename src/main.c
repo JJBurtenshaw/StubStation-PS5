@@ -3604,8 +3604,13 @@ static void game_help_draw(void)
         snprintf(menu, sizeof(menu), "%s %s", combo, tr("(hold)"));
     else
         str_copy(menu, sizeof(menu), combo);
-    const char *lines[5][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
+    const char *lines[6][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
     int n = 3;
+#if defined(STATION_WHEEL)
+    int steer, gas, brake;
+    if (plat_wheel_read(&steer, &gas, &brake))
+        lines[n][0] = "{L3}", lines[n++][1] = tr("Insert coin (steering wheel)");
+#endif
 #if defined(STATION_TEST_MENU)
     /* Enable Test Menu on for the game (the game menu): the D-pad's up is Test, its down Service */
     if (app_test_menu_on())
@@ -4199,6 +4204,9 @@ static void restart_for_clean_memory(void)
     }
     SwanStationPS5_log("restart: the title starts again to give the game's memory back");
     extern int sceSystemServiceLoadExec(const char *path, const char **arguments);
+#if defined(STATION_WHEEL)
+    plat_wheel_stop(); /* a wheel keeps its last force: none left on it */
+#endif
     SwanStationPS5_log_flush();
     int rc = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
     SwanStationPS5_log("restart: refused (0x%x), staying in this process", (unsigned)rc);
@@ -4680,9 +4688,30 @@ static void game_screen(PadState *pads)
     static const uint64_t MENU_HOLD_US[3] = {0, 500000, 1000000};
     const uint32_t first_pad = pads[0].buttons;
     const int menu_combo = app.global.menu_combo;
-    const bool menu_held = menu_combo == 1 ? (first_pad & BIT(BTN_L3)) && (first_pad & BIT(BTN_R3)) && !(first_pad & shoulders)
+    bool menu_held = menu_combo == 1 ? (first_pad & BIT(BTN_L3)) && (first_pad & BIT(BTN_R3)) && !(first_pad & shoulders)
                            : menu_combo == 2 ? touch_of[0] && !chord_of[0] && (first_pad & BIT(BTN_START))
                                              : touch_of[0] && !chord_of[0] && (first_pad & BIT(BTN_R3));
+#if defined(STATION_WHEEL)
+    {
+        /* a steering wheel has no touchpad: its own L3, pressed and let go without R3, is a coin (never a controller's
+         * stick), and its L3 + R3 open the menu whatever the combination */
+        static bool coin_ready;
+        const uint32_t wheel = plat_wheel_buttons(), both = BIT(BTN_L3) | BIT(BTN_R3);
+        static uint32_t wheel_before;
+        if ((wheel & both) == both)
+            menu_held = true;
+        if ((wheel & BIT(BTN_L3)) && !(wheel_before & BIT(BTN_L3)))
+            coin_ready = true;
+        if (wheel & BIT(BTN_R3))
+            coin_ready = false;
+        if (!(wheel & BIT(BTN_L3)) && coin_ready)
+        {
+            coin_ready = false;
+            select_frames[0] = 6;
+        }
+        wheel_before = wheel;
+    }
+#endif
     if (!menu_held)
         menu_since = 0;
     else if (!menu_since)
@@ -6609,6 +6638,9 @@ resume:;
     /* extern int sceSystemServiceGetAppIdOfRunningBigApp(void);
      * extern int sceSystemServiceKillApp(int app_id, int how, int reason, int core_dump); */
     SwanStationPS5_log("shutdown: closing the title");
+#if defined(STATION_WHEEL)
+    plat_wheel_stop();
+#endif
     {
         static SDL_atomic_t services_done;
         SDL_Thread *stopper = SDL_CreateThread(stop_services, "stop-services", &services_done);

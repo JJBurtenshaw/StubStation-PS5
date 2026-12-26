@@ -1,3 +1,10 @@
+## 1.1.0
+
+- A Logitech G29 steering wheel (its switch on PS4) plays the driving games: steering, pedals, paddles and buttons, with
+  L3 on the wheel for a coin and L3 + R3 for the game menu
+- Force feedback on the wheel in OutRun 2 and Wangan Midnight Maximum Tune, from the games' own motor commands
+- Settings > Controls > Steering wheel: on or off, rotation, force feedback strength and direction
+
 ## 0.1.0
 
 - The first version: the app, before its emulator. Starting a game runs the built-in test core while xbased's Chihiro

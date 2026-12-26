@@ -419,6 +419,14 @@ void controls_start(const Game *g, const Settings *s)
         const ChihiroGame *game = g ? chihiro_game(g->path) : NULL;
         C.pedal = game && strstr(game->controls, "pedals");
         C.racing = C.pedal;
+#if defined(STATION_WHEEL)
+        static const int DEGREES[] = {180, 270, 360, 540, 900};
+        if (s->wheel && game && strstr(game->controls, "Steering wheel"))
+            plat_wheel_start(DEGREES[s->wheel_range >= 0 && s->wheel_range < 5 ? s->wheel_range : 1], s->wheel_force * 25,
+                             s->wheel_force_invert);
+        else
+            plat_wheel_stop();
+#endif
     }
 #endif
 #if defined(STATION_NAOMI)
@@ -441,7 +449,7 @@ void controls_start(const Game *g, const Settings *s)
                   C.guns == 2 ? "(two: players 1 and 2) " : "", C.racing ? "racing" : C.pedal ? "pedal" : "");
 }
 
-void controls_stop(void)
+static void pads_stop(void)
 {
     PlatTrigger off = {0};
     for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
@@ -451,10 +459,18 @@ void controls_stop(void)
     memset(&C, 0, sizeof(C));
 }
 
+void controls_stop(void)
+{
+#if defined(STATION_WHEEL)
+    plat_wheel_stop();
+#endif
+    pads_stop();
+}
+
 void controls_reconfigure(const Game *g, const Settings *s)
 {
     int gun = controls_gun_for(g, s), special = controls_special_for(g, s);
-    controls_stop();
+    pads_stop(); /* (a steering wheel is kept: controls_start gives it the new settings) */
     controls_start(g, s);
     host_set_gun(gun);
     host_set_special(special);
