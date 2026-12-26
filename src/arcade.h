@@ -34,6 +34,8 @@ bool arcade_game_info(const char *path, ArcadeGame *out);
 /* NaomiStation (src/core/naomi_games.c): a game aimed at the screen, with a light gun or a touchscreen; a touchscreen's */
 bool naomi_game_aimed(const char *path);
 bool naomi_game_touchscreen(const char *path);
+/* a typing game: played with a USB keyboard */
+bool naomi_game_keyboard(const char *path);
 #endif
 
 #if defined(STATION_ARCADE_ART)

@@ -1082,6 +1082,11 @@ void plat_poll(PadState pads[SwanStationPS5_MAX_PADS], bool *quit)
     for (size_t k = 0; k < sizeof(key_map) / sizeof(key_map[0]); ++k)
         if (keys[key_map[k].key])
         {
+#if defined(STATION_KEYBOARD)
+            /* (a typing game has the keyboard: only Escape stays, for the menu) */
+            if (plat_keyboard_wanted() && key_map[k].key != SDL_SCANCODE_ESCAPE)
+                continue;
+#endif
             pads[0].buttons |= BIT(key_map[k].bit);
             pads[0].connected = true;
         }

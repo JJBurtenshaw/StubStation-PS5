@@ -775,9 +775,72 @@ static void stereo_game_frame(void)
 static void mb_run(void); /* a multiboard game's slave board's frame (below host_load) */
 #endif
 
+#if defined(STATION_KEYBOARD)
+/* The typing games' USB keyboard: the keys pressed and let go since the last frame, told to the core */
+static retro_keyboard_event_t keyboard_event; /* the core's (RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK) */
+static bool keyboard_game;
+static uint8_t keyboard_held[256]; /* by USB HID usage */
+
+static unsigned keyboard_retrok(int usage)
+{
+    static const uint16_t FROM_1E[] = {/* 1E to 38 */
+        RETROK_1, RETROK_2, RETROK_3, RETROK_4, RETROK_5, RETROK_6, RETROK_7, RETROK_8, RETROK_9, RETROK_0,
+        RETROK_RETURN, RETROK_ESCAPE, RETROK_BACKSPACE, RETROK_TAB, RETROK_SPACE, RETROK_MINUS, RETROK_EQUALS,
+        RETROK_LEFTBRACKET, RETROK_RIGHTBRACKET, RETROK_BACKSLASH, RETROK_BACKSLASH /* 32: the non-US one */,
+        RETROK_SEMICOLON, RETROK_QUOTE, RETROK_BACKQUOTE, RETROK_COMMA, RETROK_PERIOD, RETROK_SLASH, RETROK_CAPSLOCK};
+    static const uint16_t FROM_46[] = {/* 46 to 63 */
+        RETROK_PRINT, RETROK_SCROLLOCK, RETROK_PAUSE, RETROK_INSERT, RETROK_HOME, RETROK_PAGEUP, RETROK_DELETE,
+        RETROK_END, RETROK_PAGEDOWN, RETROK_RIGHT, RETROK_LEFT, RETROK_DOWN, RETROK_UP, RETROK_NUMLOCK,
+        RETROK_KP_DIVIDE, RETROK_KP_MULTIPLY, RETROK_KP_MINUS, RETROK_KP_PLUS, RETROK_KP_ENTER, RETROK_KP1, RETROK_KP2,
+        RETROK_KP3, RETROK_KP4, RETROK_KP5, RETROK_KP6, RETROK_KP7, RETROK_KP8, RETROK_KP9, RETROK_KP0,
+        RETROK_KP_PERIOD};
+    static const uint16_t FROM_E0[] = {RETROK_LCTRL, RETROK_LSHIFT, RETROK_LALT, RETROK_LSUPER,
+                                       RETROK_RCTRL, RETROK_RSHIFT, RETROK_RALT, RETROK_RSUPER};
+    if (usage >= 0x04 && usage <= 0x1D)
+        return RETROK_a + (unsigned)(usage - 0x04);
+    if (usage >= 0x1E && usage < 0x1E + (int)(sizeof(FROM_1E) / sizeof(FROM_1E[0])))
+        return FROM_1E[usage - 0x1E];
+    if (usage >= 0x3A && usage <= 0x45)
+        return RETROK_F1 + (unsigned)(usage - 0x3A);
+    if (usage >= 0x46 && usage < 0x46 + (int)(sizeof(FROM_46) / sizeof(FROM_46[0])))
+        return FROM_46[usage - 0x46];
+    if (usage >= 0xE0 && usage <= 0xE7)
+        return FROM_E0[usage - 0xE0];
+    return RETROK_UNKNOWN;
+}
+
+static void keyboard_frame(void)
+{
+    if (!keyboard_game || !keyboard_event)
+        return;
+    uint8_t held[256];
+    plat_keyboard_read(held); /* (none held with no keyboard: the keys of one pulled out are let go) */
+    uint16_t modifiers = RETROKMOD_NONE;
+    if (held[0xE1] || held[0xE5])
+        modifiers |= RETROKMOD_SHIFT;
+    if (held[0xE0] || held[0xE4])
+        modifiers |= RETROKMOD_CTRL;
+    if (held[0xE2] || held[0xE6])
+        modifiers |= RETROKMOD_ALT;
+    /* the keys let go first: Flycast keeps the six held of a Dreamcast keyboard */
+    for (int down = 0; down < 2; ++down)
+        for (int i = 0; i < 256; ++i)
+            if (held[i] != keyboard_held[i] && held[i] == down)
+            {
+                const unsigned key = keyboard_retrok(i);
+                if (key != RETROK_UNKNOWN)
+                    keyboard_event(down != 0, key, 0, modifiers);
+            }
+    memcpy(keyboard_held, held, sizeof(keyboard_held));
+}
+#endif
+
 /* a frame of the game (StereoStation: its 3D kept on first) */
 static void run_core(void)
 {
+#if defined(STATION_KEYBOARD)
+    keyboard_frame();
+#endif
 #if defined(STATION_STEREO)
     stereo_game_frame();
 #endif
@@ -2822,6 +2885,11 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         memory_map.descriptors = memory_descriptors;
         return true;
     }
+#if defined(STATION_KEYBOARD)
+    case RETRO_ENVIRONMENT_SET_KEYBOARD_CALLBACK:
+        keyboard_event = ((const struct retro_keyboard_callback *)data)->callback;
+        return true;
+#endif
     case RETRO_ENVIRONMENT_SET_PERFORMANCE_LEVEL:
     case RETRO_ENVIRONMENT_SET_INPUT_DESCRIPTORS:
     case RETRO_ENVIRONMENT_SET_CONTROLLER_INFO:
@@ -4422,6 +4490,12 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
     core->get_system_av_info(&av_info);
     apply_devices(settings); /* again, in case loading changed them */
     loaded = true;
+#if defined(STATION_KEYBOARD)
+    keyboard_game = naomi_game_keyboard(loading_path);
+    memset(keyboard_held, 0, sizeof(keyboard_held));
+    if (keyboard_game && !plat_keyboard_open())
+        plat_notify(tr("The PS5 didn't let NaomiStation use a USB keyboard. The log says why."));
+#endif
     state_size = 0;
 #if defined(STATION_EMU_THREAD)
     slow_logged = 0;
@@ -4730,6 +4804,12 @@ void host_unload(void)
     hw_stop();
 #endif
     core->deinit();
+#if defined(STATION_KEYBOARD)
+    if (keyboard_game)
+        plat_keyboard_close();
+    keyboard_game = false;
+    keyboard_event = NULL; /* (the core gives it again as it is set up) */
+#endif
     loaded = false;
     state_size = 0;
     frame_data = NULL;

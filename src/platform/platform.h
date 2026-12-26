@@ -36,6 +36,15 @@ void plat_set_lightbar(int port, uint32_t rgb);
  * (plat_poll, rumble, light bar, triggers) are players. */
 void plat_set_player_order(const int order[SwanStationPS5_MAX_PADS]);
 void plat_player_order(int order[SwanStationPS5_MAX_PADS]);
+#if defined(STATION_KEYBOARD)
+/* A USB keyboard, for a game that is typed (src/platform/ps5_keyboard.c): opened as the game starts (false when the
+ * console doesn't let it), read each frame (held[usage] 1 for each key down, by its USB HID usage; false with none
+ * plugged in), closed as the game ends. */
+bool plat_keyboard_open(void);
+bool plat_keyboard_read(uint8_t held[256]);
+void plat_keyboard_close(void);
+bool plat_keyboard_wanted(void); /* open: its keys aren't the controller's (PC) */
+#endif
 const char *plat_pad_name(int port); /* the PS5 user holding it, or the controller's name */
 /* DualSense extras; nothing happens where they aren't supported */
 void plat_pad_motion(bool on); /* PadState.quat while on */
