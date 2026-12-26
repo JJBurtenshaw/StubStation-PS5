@@ -824,7 +824,10 @@ void plat_poll(PadState pads[SwanStationPS5_MAX_PADS], bool *quit)
     if (wheel)
     {
         pads[0].connected = true;
-        pads[0].buttons |= wheel;
+#if defined(STATION_NAOMI)
+        pads[0].wheel_paddles = wheel & (BIT(BTN_L1) | BIT(BTN_R1)); /* the game's gears (src/main.c) */
+#endif
+        pads[0].buttons |= wheel & ~pads[0].wheel_paddles;
         if (wheel & BIT(BTN_L2))
             pads[0].l2 = 255;
         if (wheel & BIT(BTN_R2))

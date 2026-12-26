@@ -60,6 +60,8 @@ uint32_t plat_wheel_buttons(void);
  * 32767), a damper (0..32767), a push (-32768 left to 32767 right), a shake (0..32767) and its period in ms. With none
  * sent for a quarter of a second (a menu over the game) the wheel rests. */
 void plat_wheel_force(bool on, int spring, int center, int damper, int push, int shake, int shake_period);
+/* The most the spring and the damper may pull, however far or fast the wheel turns, 0 to 255 (all of it, until set) */
+void plat_wheel_force_most(int spring, int damper);
 #endif
 const char *plat_pad_name(int port); /* the PS5 user holding it, or the controller's name */
 /* DualSense extras; nothing happens where they aren't supported */

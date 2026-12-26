@@ -14,6 +14,9 @@
 #include "ntfs/ntfsfs.h"
 #include "drives.h"
 #include "app.h"
+#if defined(STATION_WHEEL) && defined(STATION_NAOMI)
+#include "arcade.h"
+#endif
 
 #include "config.h"
 #include "core/host.h"
@@ -3606,7 +3609,7 @@ static void game_help_draw(void)
         str_copy(menu, sizeof(menu), combo);
     const char *lines[6][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
     int n = 3;
-#if defined(STATION_WHEEL)
+#if defined(STATION_WHEEL) && !defined(STATION_NAOMI)
     int steer, gas, brake;
     if (plat_wheel_read(&steer, &gas, &brake))
         lines[n][0] = "{L3}", lines[n++][1] = tr("Insert coin (steering wheel)");
@@ -4446,6 +4449,46 @@ void app_open_remap(enum Screen back_to)
 
 /* The player's button mapping: each controller button presses its mapped PS1
  * button (Settings > Controls > Button mapping). */
+#if defined(STATION_WHEEL) && defined(STATION_NAOMI)
+/* the wheel shown as found, and its paddles player 1's L1 and R1 outside a game (in one: wheel_paddle_buttons) */
+static void wheel_input(PadState *pads)
+{
+    static bool was_connected;
+    int steer, gas, brake;
+    const bool connected = plat_wheel_read(&steer, &gas, &brake);
+    if (connected && !was_connected)
+        app_toast("Steering wheel connected");
+    was_connected = connected;
+    if (app.screen != SCREEN_GAME)
+    {
+        pads[0].buttons |= pads[0].wheel_paddles;
+        pads[0].wheel_paddles = 0;
+    }
+}
+
+/* the paddles are the game's gears (naomi_game_paddles), or what L1 and R1 were moved to for it (Buttons) */
+static uint32_t wheel_paddle_buttons(uint32_t paddles)
+{
+#if defined(STATION_GAME_BUTTONS)
+    const int8_t *map = button_map_now();
+#else
+    const int8_t *map = app.settings.button_map;
+#endif
+    int gear[2];
+    naomi_game_paddles(app.game ? app.game->path : NULL, &gear[0], &gear[1]);
+    static const int own[2] = {BTN_L1, BTN_R1};
+    uint32_t out = 0;
+    for (int i = 0; i < 2; ++i)
+        if (paddles & BIT(own[i]))
+        {
+            const int to = map[own[i]] == own[i] ? gear[i] : map[own[i]];
+            if (to >= 0)
+                out |= BIT(to);
+        }
+    return out;
+}
+#endif
+
 static uint32_t map_buttons(uint32_t buttons)
 {
 #if defined(STATION_GAME_BUTTONS)
@@ -4695,11 +4738,12 @@ static void game_screen(PadState *pads)
     {
         /* a steering wheel has no touchpad: its own L3, pressed and let go without R3, is a coin (never a controller's
          * stick), and its L3 + R3 open the menu whatever the combination */
-        static bool coin_ready;
         const uint32_t wheel = plat_wheel_buttons(), both = BIT(BTN_L3) | BIT(BTN_R3);
-        static uint32_t wheel_before;
         if ((wheel & both) == both)
             menu_held = true;
+#if !defined(STATION_NAOMI) /* (NaomiStation: only a controller's touchpad is a coin) */
+        static bool coin_ready;
+        static uint32_t wheel_before;
         if ((wheel & BIT(BTN_L3)) && !(wheel_before & BIT(BTN_L3)))
             coin_ready = true;
         if (wheel & BIT(BTN_R3))
@@ -4710,6 +4754,7 @@ static void game_screen(PadState *pads)
             select_frames[0] = 6;
         }
         wheel_before = wheel;
+#endif
     }
 #endif
     if (!menu_held)
@@ -4750,6 +4795,9 @@ static void game_screen(PadState *pads)
         const uint32_t own_buttons = pads[i].buttons; /* the controller's own, for the D-pad's Test and Service */
 #endif
         pads[i].buttons = map_buttons(pads[i].buttons & ~BIT(BTN_MENU));
+#if defined(STATION_WHEEL) && defined(STATION_NAOMI)
+        pads[i].buttons |= wheel_paddle_buttons(pads[i].wheel_paddles);
+#endif
 #if defined(STATION_GAME_BUTTONS)
         {
             /* a pedal goes with its trigger: how far L2 and R2 are pressed follows what they are mapped to */
@@ -6139,6 +6187,9 @@ resume:;
         part_end(0, &part_t);
         const uint64_t p1_cpu = thread_cpu_us();
         plat_poll(pads, &quit);
+#if defined(STATION_WHEEL) && defined(STATION_NAOMI)
+        wheel_input(pads);
+#endif
 #if defined(STATION_VR)
         vr_options_hold(pads);
 #endif

@@ -115,6 +115,7 @@ typedef struct
     bool touching;
     uint16_t touch_x, touch_y; /* 0..1919, 0..1079 */
     int16_t mouse_dx, mouse_dy;
+    uint32_t wheel_paddles; /* NaomiStation: a steering wheel's paddles, BIT(BTN_L1) and BIT(BTN_R1), not in `buttons` */
 } PadState;
 
 enum UpscaleFilter
@@ -167,7 +168,7 @@ typedef struct
     bool setup_next_start; /* the setup before the shelf at the next start (then off) */
     bool menu_reminder; /* the "Hold L3 + R3 to open the game menu" notice when a game starts */
     int xbased_res;   /* ChihiroStation: xbased's render scale, per game: 0 Auto (by screen), 1 640x480, 2 2x, 3 3x, 4 4x */
-    bool wheel;             /* STATION_WHEEL (ChihiroStation): a steering wheel plays the driving games */
+    bool wheel;             /* STATION_WHEEL (ChihiroStation, NaomiStation): a steering wheel plays the driving games */
     int wheel_range;        /* its lock to lock: 0..4 = 180, 270, 360, 540, 900 degrees */
     int wheel_force;        /* its force feedback: 0 off, 1..4 = 25/50/75/100 % */
     bool wheel_force_invert; /* the force's push turned round */

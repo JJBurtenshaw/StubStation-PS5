@@ -402,6 +402,19 @@ static struct
     } aim[2];          /* each gun's, player 1's and player 2's */
 } C;
 
+#if defined(STATION_WHEEL)
+/* a steering wheel for a driving game, with its settings */
+static void wheel_for(bool driving, const Settings *s)
+{
+    static const int DEGREES[] = {180, 270, 360, 540, 900};
+    if (driving && s->wheel)
+        plat_wheel_start(DEGREES[s->wheel_range >= 0 && s->wheel_range < 5 ? s->wheel_range : 1], s->wheel_force * 25,
+                         s->wheel_force_invert);
+    else
+        plat_wheel_stop();
+}
+#endif
+
 void controls_start(const Game *g, const Settings *s)
 {
     memset(&C, 0, sizeof(C));
@@ -420,22 +433,18 @@ void controls_start(const Game *g, const Settings *s)
         C.pedal = game && strstr(game->controls, "pedals");
         C.racing = C.pedal;
 #if defined(STATION_WHEEL)
-        static const int DEGREES[] = {180, 270, 360, 540, 900};
-        if (s->wheel && game && strstr(game->controls, "Steering wheel"))
-            plat_wheel_start(DEGREES[s->wheel_range >= 0 && s->wheel_range < 5 ? s->wheel_range : 1], s->wheel_force * 25,
-                             s->wheel_force_invert);
-        else
-            plat_wheel_stop();
+        wheel_for(game && strstr(game->controls, "Steering wheel"), s);
 #endif
     }
 #endif
 #if defined(STATION_NAOMI)
     {
         /* NaomiStation: the driving cabinets, whose pedals are on R2 and L2 (from the game list's controls) */
-        ArcadeGame game;
-        C.pedal = g && arcade_game_info(g->path, &game) &&
-                  (!strcmp(game.controls, "Steering wheel") || !strcmp(game.controls, "Handlebars"));
+        C.pedal = g && naomi_game_wheel(g->path);
         C.racing = C.pedal;
+#if defined(STATION_WHEEL)
+        wheel_for(C.pedal, s);
+#endif
     }
 #endif
     C.special = controls_special_for(g, s);

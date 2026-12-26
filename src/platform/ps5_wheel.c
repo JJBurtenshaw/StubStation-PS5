@@ -88,6 +88,7 @@ static struct
     int spring, center, damper, push, shake, shake_period;
     uint64_t at; /* when the game last sent it, 0 never */
 } force;
+static int spring_most = 255, damper_most = 255; /* the most each may pull, 0 to 255 */
 
 static int clampi(int v, int lo, int hi)
 {
@@ -177,7 +178,8 @@ static void motor_update(void)
                live = force.on && k > 0.0f && force.at && now - force.at < FORCE_STALE_US;
     const int spring = force.spring, center = force.center, damper = force.damper,
               push = force.push, shake = force.shake,
-              period = force.shake_period > 0 ? force.shake_period : 60;
+              period = force.shake_period > 0 ? force.shake_period : 60,
+              most_spring = spring_most, most_damper = damper_most;
     pthread_mutex_unlock(&lock);
 
     const int resting = live || k <= 0.0f ? 0 : RESTING_SPRING;
@@ -192,11 +194,11 @@ static void motor_update(void)
     /* the game's centre is across its cabinet's lock to lock, the wheel's across its own 900
      * degrees */
     const int s[3] = {live ? (int)(spring * k) : 0, live ? (int)(center * turn / FULL_TURN) : 0,
-                      live ? (int)(255 * k) : 0};
+                      live ? (int)(most_spring * k) : 0};
     if (motor.ok && memcmp(s, motor.spring, sizeof(s)) &&
         sent(wheel_usb_spring(s[0], s[1], s[2]), "spring"))
         memcpy(motor.spring, s, sizeof(s));
-    const int d[2] = {live ? (int)(damper * k) : 0, live ? (int)(255 * k) : 0};
+    const int d[2] = {live ? (int)(damper * k) : 0, live ? (int)(most_damper * k) : 0};
     if (motor.ok && memcmp(d, motor.damper, sizeof(d)) &&
         sent(wheel_usb_damper(d[0], d[1]), "damper"))
         memcpy(motor.damper, d, sizeof(d));
@@ -461,6 +463,14 @@ void plat_wheel_force(bool on, int spring, int center, int damper, int push, int
     force.at = plat_ticks_us();
     pthread_mutex_unlock(&lock);
 }
+
+void plat_wheel_force_most(int spring, int damper)
+{
+    pthread_mutex_lock(&lock);
+    spring_most = clampi(spring, 0, 255);
+    damper_most = clampi(damper, 0, 255);
+    pthread_mutex_unlock(&lock);
+}
 #else
 void plat_wheel_start(int degrees, int force_percent, bool invert)
 {
@@ -482,6 +492,10 @@ void plat_wheel_force(bool on, int spring, int center, int damper, int push, int
                       int shake_period)
 {
     (void)on, (void)spring, (void)center, (void)damper, (void)push, (void)shake, (void)shake_period;
+}
+void plat_wheel_force_most(int spring, int damper)
+{
+    (void)spring, (void)damper;
 }
 #endif
 #endif
