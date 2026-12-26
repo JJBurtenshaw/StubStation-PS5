@@ -4910,6 +4910,7 @@ static void game_screen(PadState *pads)
 #if defined(STATION_KONAMI)
     startup_buttons(pads[0].buttons);
     konami_setup_run(&pads[0]);
+    controls_wheel_force(&app.settings, startup_fast || speed_changed);
 #endif
     host_set_pads(pads);
 
@@ -6186,6 +6187,9 @@ resume:;
         part_end(0, &part_t);
         const uint64_t p1_cpu = thread_cpu_us();
         plat_poll(pads, &quit);
+#if defined(STATION_KONAMI)
+        controls_poll_wheel(pads);
+#endif
 #if defined(STATION_VR)
         vr_options_hold(pads);
 #endif

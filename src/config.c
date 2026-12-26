@@ -106,6 +106,8 @@ void config_defaults(Settings *s)
     s->ra_challenges = true;
     s->ra_lb_tracker = true;
     s->trigger_effects = 1;
+    s->wheel_turn = 1; /* 270 degrees */
+    s->wheel_force = 2;
     s->lightbar = 3; /* red in analog mode, off in digital */
     s->brightness = 1;
     s->game_fixes = true;
@@ -344,6 +346,12 @@ static bool config_apply(Settings *s, const char *path)
             s->stick_response = atoi(value) % 3;
         else if (strcmp(key, "steering") == 0)
             s->steering = (int)((unsigned)atoi(value) % 3);
+        else if (strcmp(key, "wheel_turn") == 0)
+            s->wheel_turn = (int)((unsigned)atoi(value) % 5);
+        else if (strcmp(key, "wheel_force") == 0)
+            s->wheel_force = (int)((unsigned)atoi(value) % 4);
+        else if (strcmp(key, "wheel_reversed") == 0)
+            s->wheel_reversed = atoi(value) != 0;
         else if (strcmp(key, "free_play") == 0)
             s->free_play = atoi(value) != 0;
         else if (strcmp(key, "trigger_effects") == 0)
@@ -782,7 +790,8 @@ bool config_save(const Settings *s, const char *path)
             s->lightbar, s->shader, s->hd_textures, s->theme);
     fprintf(f, "free_play=%d\n", s->free_play ? 1 : 0);
 #if defined(STATION_KONAMI)
-    fprintf(f, "steering=%d\n", s->steering);
+    fprintf(f, "steering=%d\nwheel_turn=%d\nwheel_force=%d\nwheel_reversed=%d\n", s->steering, s->wheel_turn, s->wheel_force,
+            s->wheel_reversed ? 1 : 0);
 #endif
     fprintf(f, "stick_deadzone=%d\nstick_response=%d\ntrigger_effects=%d\nracing_triggers=%d\nrumble_feel=%d\n",
             s->stick_deadzone, s->stick_response, s->trigger_effects, s->racing_triggers, s->rumble_feel);

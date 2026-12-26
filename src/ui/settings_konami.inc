@@ -27,9 +27,19 @@ static const Row KONAMI_TRIGGERS[] = {
 
 static const char *const KONAMI_STEERING[] = {"Automatic", "Direct", "Gradual"};
 
+static const char *const KONAMI_WHEEL_TURN[] = {"180 degrees", "270 degrees", "360 degrees", "540 degrees", "900 degrees"};
+static const char *const KONAMI_WHEEL_FORCE[] = {"Off", "Light", "Medium", "Strong"};
+static const char *const KONAMI_WHEEL_WAY[] = {"Normal", "Reversed"};
+
 static const Row KONAMI_STEER[] = {
     {NULL, "Steering", "How the left stick turns a cabinet's wheel. Gradual: the wheel takes a quarter of a second to full lock, as a real one would. Direct: it goes where the stick is at once. Automatic: Gradual in GTI Club 2, whose cars roll over in sharp turns, and Direct in the other games.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(steering), KONAMI_STEERING, 3, 0, NULL},
+    {NULL, "Racing wheel turn", "A Logitech G29 (its switch on PS4) plays the driving games. How far it turns from full left to full right: less makes the steering quicker, more makes it finer. The arcade's wheels turned about 270 degrees.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_turn), KONAMI_WHEEL_TURN, 5, 0, NULL},
+    {NULL, "Racing wheel force", "How hard the wheel pulls: the games' own signals to their cabinet's steering motor. Off: no force.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_force), KONAMI_WHEEL_FORCE, 4, 0, NULL},
+    {NULL, "Racing wheel force direction", "Reversed, if the wheel pulls away from the centre in a game when it should pull back.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(wheel_reversed), KONAMI_WHEEL_WAY, 2, 0, NULL},
 };
 
 static const char *const KONAMI_GYRO[] = {"Automatic", "Off", "On"};

@@ -54,6 +54,10 @@ void controls_stop(void);
 void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, float dt);
 bool controls_gun_active(void);
 #if defined(STATION_KONAMI)
+/* right after the controllers are read: a racing wheel's, added to player 1's; and each frame the game runs, the pull on
+ * the wheel (fast: the game runs faster than it should, no pull) */
+void controls_poll_wheel(PadState pads[SwanStationPS5_MAX_PADS]);
+void controls_wheel_force(const Settings *s, bool fast);
 const char *controls_gun_help(void); /* how the game's gun, sword or golf club is held, as it starts; NULL: none */
 #endif
 /* Station: the light gun's crosshair (Settings > Controls > Crosshair), over the game's picture at x, y, w, h on the

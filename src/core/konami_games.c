@@ -304,6 +304,18 @@ bool konami_wheel_game(const char *path)
     return i >= 0 && !strncmp(GAMES[i].controls, "Steering wheel", 14);
 }
 
+bool konami_handlebar_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && !strncmp(GAMES[i].controls, "Handlebar", 9);
+}
+
+bool konami_handbrake_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && strstr(GAMES[i].controls, "handbrake") != NULL;
+}
+
 /* GTI Club 2's cars roll over in sharp turns at full lock, on the cabinet too (its demo shows it off: "ROLLING") */
 bool konami_tippy_game(const char *path)
 {

@@ -116,6 +116,13 @@ typedef struct
     bool touching;
     uint16_t touch_x, touch_y; /* 0..1919, 0..1079 */
     int16_t mouse_dx, mouse_dy;
+#if defined(STATION_KONAMI)
+    /* a racing wheel (platform/wheel.h) played as this player; its buttons are in `buttons` too */
+    bool wheel;
+    uint32_t wheel_buttons;
+    float wheel_angle;                          /* degrees, left negative */
+    float wheel_gas, wheel_brake, wheel_clutch; /* 0..1 */
+#endif
 } PadState;
 
 enum UpscaleFilter
@@ -205,6 +212,9 @@ typedef struct
     int lightbar;         /* 0 left to the system, 1 player colours, 2 the game's cover colour, 3 red in analog mode / off in digital */
     int stick_deadzone;   /* 0 off, 1..4: 5, 10, 15, 20 % of the stick's travel ignored */
     int steering;         /* KonamiStation's wheels: 0 automatic (GTI Club 2 gradual), 1 direct, 2 gradual */
+    int wheel_turn;       /* KonamiStation's racing wheel, lock to lock: 0 180, 1 270, 2 360, 3 540, 4 900 degrees */
+    int wheel_force;      /* its force feedback: 0 off, 1 light, 2 medium, 3 strong */
+    bool wheel_reversed;  /* the force feedback pulls the other way */
     int stick_response;   /* 0 normal, 1 precise (slow near the centre), 2 quick */
     bool free_play;       /* ChihiroStation: the games on free play (else a credit takes a coin) */
     int trigger_effects;  /* DualSense triggers: 0 off, 1 automatic (pedal / gun click), then one feel for every game: click, light click, firm, buzz */

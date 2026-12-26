@@ -154,6 +154,28 @@ The touchpad is the coin and Options is Start in every game.
 **Settings > Controls > Steering**: how the left stick turns a cabinet's wheel. Gradual takes a quarter of a second to full
 lock, Direct follows the stick at once. Automatic is Gradual in GTI Club 2 and Direct in the other games.
 
+### A racing wheel
+
+A **Logitech G29** (its switch on PS4) plays the driving games, and Jet Wave as its handlebar. It is looked for while one of
+those games runs, and the controller works beside it.
+
+| G29 | In the game |
+|---|---|
+| wheel, gas, brake | the cabinet's |
+| paddles | R1 and L1: shift |
+| clutch | the handbrake, in the games that have one (Square does it too) |
+| Cross, Circle, Square, Triangle, D-pad, Options | the same as the controller's |
+| R2, L2 | gas and brake floored |
+| L3 or R3, pressed alone | a coin |
+| L3 and R3 held together | the game menu |
+
+- **Force feedback** is the game's own: what it tells its cabinet's steering motor, sent to the wheel over USB. Until a game
+  drives its motor, and in the game menu, a light spring centres the wheel. Jet Wave has the spring only.
+- **Settings > Controls**: *Racing wheel turn* (180 to 900 degrees from lock to lock, 270 at first), *Racing wheel force*
+  (Off, Light, Medium, Strong) and *Racing wheel force direction*, for a wheel that pulls the wrong way.
+- The force feedback has not been tried on a console yet. The app's log says what the wheel answered (lines with "wheel:").
+- Code One Dispatch's startup test turns only the emulated wheel, never yours.
+
 GTI Club 2's cars roll over in sharp turns at full lock: that's the game (its demo shows it off). Part of the stick's travel
 steers without rolling.
 
@@ -189,6 +211,10 @@ about 1000 files, so allow an hour or so.
 
 - **KonamiStation-PS5**: JJBurtenshaw. **[MAME](https://github.com/mamedev/mame)**: the MAME team, with
   [libretro's core](https://github.com/libretro/mame). **The interface**: AngelXex.
+- **The racing wheel** rests on what [WheelSupport](https://github.com/Shadow1363/WheelSupport) (Shadow1363) and
+  [VIVR](https://github.com/thenayr/vivr) (thenayr) found out, both GPL-3.0, with
+  [OmniPad-PS5](https://github.com/diegobarbosaa/OmniPad-PS5) (diegobarbosaa) for USB; the wheel's commands are those of
+  Linux's hid-lg4ff.
 - Everything else, with its licence: [`systems/konami/THIRD-PARTY.txt`](systems/konami/THIRD-PARTY.txt).
 
 **Made with AI.** KonamiStation was written with Anthropic's Claude, directed by JJBurtenshaw.

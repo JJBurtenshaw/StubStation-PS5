@@ -711,8 +711,14 @@ void *ma_retro_get_memory_data(unsigned);
 size_t ma_retro_get_memory_size(unsigned);
 void ma_retro_cheat_reset(void);
 void ma_retro_cheat_set(unsigned, bool, const char *);
+int ma_retro_wheel_motor(void); /* KonamiStation's own: the steering motor's last byte (patches-konami/0019) */
 static const CoreApi MAME = CORE_API("MAME", ma_);
 #define APP_CORE (&MAME)
+
+int host_wheel_motor(void)
+{
+    return ma_retro_wheel_motor();
+}
 #elif defined(STATION_XBASED)
 /* ChihiroStation: xbased, the Sega Chihiro (and original Xbox) emulator (tools/build-xbased.sh), through
  * ChihiroStation's own libretro core for it (cores/xbased/xbased_libretro.c), renamed xbased_retro_*. It draws through
@@ -769,6 +775,12 @@ void stub_retro_cheat_reset(void);
 void stub_retro_cheat_set(unsigned, bool, const char *);
 static const CoreApi STUB = CORE_API("Stub", stub_);
 #define APP_CORE (&STUB)
+#if defined(STATION_KONAMI)
+int host_wheel_motor(void)
+{
+    return -1;
+}
+#endif
 #else
 #define APP_CORE (&SWANSTATION)
 #endif

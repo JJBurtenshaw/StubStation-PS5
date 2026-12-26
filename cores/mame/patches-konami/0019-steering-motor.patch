@@ -1,0 +1,167 @@
+KonamiStation: the steering motor, for a force feedback wheel
+
+What a driving game (GTI Club, ZR107, NWK-TR and Viper boards) tells its cabinet's steering motor is kept for the front
+end (retro_wheel_motor), but for Code One Dispatch's startup test. GTI Club 2 and Thrill Drive 2 come set to a cabinet
+without a motor: once their settings are there, that is changed to one with it.
+
+--- a/src/osd/libretro/retromain.cpp
++++ b/src/osd/libretro/retromain.cpp
+@@ -1,5 +1,6 @@
+ 
+ // only for oslog callback
++#include <atomic>
+ #include <functional>
+ 
+ // standard includes
+@@ -90,6 +91,20 @@
+ 	log_cb(RETRO_LOG_INFO, "%s", line);
+ }
+ 
++// KonamiStation: what a driving game last told its cabinet's steering motor, for a force feedback wheel. Bit 7: on;
++// bit 4: pushes right, else left; bits 0 to 3: how hard. -1: nothing since the game started.
++static std::atomic<int> s_wheel_motor{ -1 };
++
++void retro_set_wheel_motor(int data)
++{
++	s_wheel_motor = data;
++}
++
++extern "C" RETRO_API int retro_wheel_motor(void)
++{
++	return s_wheel_motor;
++}
++
+ //============================================================
+ //  OPTIONS
+ //============================================================
+@@ -341,6 +356,7 @@
+ 
+ void retro_osd_interface::init(running_machine &machine)
+ {
++	retro_set_wheel_motor(-1);
+ 	// call our parent
+ 	osd_common_t::init(machine);
+ 
+--- a/src/mame/konami/gticlub.cpp
++++ b/src/mame/konami/gticlub.cpp
+@@ -257,6 +257,9 @@
+ 
+ #define LOGSYSREG(...) LOGMASKED(LOG_SYSREG, __VA_ARGS__)
+ 
++// KonamiStation: the steering motor, for a force feedback wheel (retromain.cpp)
++extern void retro_set_wheel_motor(int data);
++
+ namespace {
+ 
+ #define DEBUG_GTI (0)
+@@ -450,6 +453,7 @@
+ 		case 2:
+ 			// GTI club drive commands
+ 			m_wheel_motor = data;
++			retro_set_wheel_motor(data);
+ 			break;
+ 
+ 		case 3:
+--- a/src/mame/konami/nwk-tr.cpp
++++ b/src/mame/konami/nwk-tr.cpp
+@@ -246,6 +246,9 @@
+ #include "screen.h"
+ #include "speaker.h"
+ 
++// KonamiStation: the steering motor, for a force feedback wheel (retromain.cpp)
++extern void retro_set_wheel_motor(int data);
++
+ namespace {
+ 
+ class nwktr_state : public driver_device
+@@ -386,6 +389,7 @@
+ 		case 2:
+ 			// NWK-TR drive commands
+ 			m_wheel_motor = data;
++			retro_set_wheel_motor(data);
+ 			break;
+ 
+ 		case 3:
+--- a/src/mame/konami/zr107.cpp
++++ b/src/mame/konami/zr107.cpp
+@@ -200,6 +200,9 @@
+ 
+ #define LOGSYSREG(...) LOGMASKED(LOG_SYSREG, __VA_ARGS__)
+ 
++// KonamiStation: the steering motor, for a force feedback wheel (retromain.cpp)
++extern void retro_set_wheel_motor(int data);
++
+ namespace {
+ 
+ class zr107_state : public driver_device
+@@ -407,6 +410,7 @@
+ 		case 2: // Parallel data register
+ 			LOGSYSREG("Parallel data = %02X\n", data);
+ 			m_wheel_motor = data;
++			retro_set_wheel_motor(data);
+ 			break;
+ 
+ 		case 3: // System Register 0
+--- a/src/mame/konami/viper.cpp
++++ b/src/mame/konami/viper.cpp
+@@ -572,6 +572,9 @@
+ }
+ 
+ 
++// KonamiStation: the steering motor, for a force feedback wheel (retromain.cpp)
++extern void retro_set_wheel_motor(int data);
++
+ namespace {
+ 
+ #define PCI_CLOCK           (XTAL(33'868'800))
+@@ -845,7 +848,7 @@
+ 	int m_rifle_clock = 0, m_rifle_bits = 0;
+ 	u16 m_rifle_value = 0;
+ 	s32 motor_wheel();
+-	bool m_wheel_test = false;
++	bool m_wheel_test = false, m_has_wheel = false;
+ 	u8 m_motor = 0, m_motor_ways = 0;
+ 	double m_wheel = 0;
+ 	attotime m_wheel_time;
+@@ -2186,7 +2189,11 @@
+ void viper_state::motor_w(u8 data)
+ {
+ 	if (!m_wheel_test)
++	{
++		if (m_has_wheel)
++			retro_set_wheel_motor(data);
+ 		return;
++	}
+ 	motor_wheel();
+ 	m_motor = data;
+ 	if (BIT(data, 7) && (data & 0x0f))
+@@ -3213,10 +3220,29 @@
+ 		nvram.write(0x7a, 14);
+ 		nvram.write(0x90, nvram.read(0x90) - (14 - 1));
+ 	}
++	else if (m_has_wheel && nvram.read(0x74) == 0)
++	{
++		// GTI Club 2 and Thrill Drive 2 come set to a cabinet without a steering motor (type 0) and never drive one:
++		// type 1 has it, and steers the same. Only when the settings' sum is right, and it is kept so.
++		auto const word = [&nvram] (offs_t offset) { return u16(nvram.read(offset) << 8 | nvram.read(offset + 1)); };
++		u16 sum = 0;
++		for (offs_t i = 0x10; i < 0x82; i += 2)
++			sum += word(i);
++		if (sum == 0xffff)
++		{
++			u16 const check = word(0x80) - 0x0100;
++			nvram.write(0x74, 1);
++			nvram.write(0x80, check >> 8);
++			nvram.write(0x81, check & 0xff);
++		}
++	}
+ }
+ 
+ void viper_state::machine_reset()
+ {
++	m_has_wheel = false;
++	for (char const *const game : { "code1d", "gticlub2", "thrild2", "xtrial" })
++		m_has_wheel = m_has_wheel || !strncmp(machine().system().name, game, strlen(game));
+ 	first_time_setup();
+ 	mpc8240_epic_reset();
+ 

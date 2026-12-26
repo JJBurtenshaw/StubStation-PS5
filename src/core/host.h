@@ -25,6 +25,9 @@ const char *host_core_name(void);
 const char *host_emulator_for(const Settings *settings, const char *serial);
 
 void host_set_pads(const PadState pads[SwanStationPS5_MAX_PADS]);
+#if defined(STATION_KONAMI)
+int host_wheel_motor(void); /* the last byte a driving game sent its cabinet's steering motor; -1 none yet */
+#endif
 /* Port 1's device for the next host_load: 0 a pad, 1 GunCon, 2 Justifier. */
 void host_set_gun(int device);
 #if defined(STATION_MD)

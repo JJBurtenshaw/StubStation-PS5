@@ -11,6 +11,7 @@
 #if defined(STATION_KONAMI)
 #include "arcade.h" /* konami_gun_game */
 #include "golf_swing.h"
+#include "platform/wheel.h"
 #endif
 
 #include "cheats.h"
@@ -405,6 +406,13 @@ static struct
     bool own_sight;        /* the game draws its own crosshair (Silent Scope EX) */
     bool bombs;            /* the gun's second button is a bomb */
     float wheel[SwanStationPS5_MAX_PADS]; /* where the wheel is, -1..1 (steer) */
+    bool rim;              /* a racing wheel plays the game (platform/wheel.h) */
+    bool motor;            /* the game has driven its steering motor */
+    bool handbrake;        /* the cabinet has one */
+    uint64_t rim_at;       /* when wheel_coin last ran */
+    int rim_coin;          /* frames of coin left */
+    uint32_t rim_before;
+    bool rim_both;         /* L3 and R3 were held together: the game menu's, no coin */
 #endif
 } C;
 
@@ -430,6 +438,10 @@ void controls_start(const Game *g, const Settings *s)
 #if defined(STATION_KONAMI)
     C.has_wheel = g && konami_wheel_game(g->path);
     C.tippy = g && konami_tippy_game(g->path);
+    C.handbrake = g && konami_handbrake_game(g->path);
+    C.rim = C.has_wheel || (g && konami_handlebar_game(g->path));
+    if (C.rim)
+        wheel_start();
     C.sword = g && konami_sword_game(g->path);
     C.own_sight = g && konami_own_sight_game(g->path);
     C.bombs = g && konami_bomb_game(g->path);
@@ -455,6 +467,9 @@ void controls_stop(void)
         plat_pad_triggers(i, off, off);
     plat_pad_motion(false);
     plat_pad_touch(false);
+#if defined(STATION_KONAMI)
+    wheel_stop();
+#endif
     memset(&C, 0, sizeof(C));
 }
 
@@ -479,6 +494,11 @@ bool controls_gun_active(void)
 #if defined(STATION_KONAMI)
 const char *controls_gun_help(void)
 {
+    if (C.rim)
+    {
+        WheelState w;
+        return wheel_get(&w) ? "Racing wheel: the paddles shift, {L3} or {R3} puts in a coin, {L3} + {R3} opens the game menu" : NULL;
+    }
     if (C.golf)
         return "Hold {R2} or {L2} to grip the club, then swing the controller back and through the ball";
     if (!C.gun)
@@ -768,6 +788,89 @@ static void steer(PadState *p, int port, float dt)
 #endif
 
 #if defined(STATION_KONAMI)
+/* A racing wheel's buttons are player 1's, in the game menu too; its steering and pedals only the game's (wheel_drive) */
+void controls_poll_wheel(PadState pads[SwanStationPS5_MAX_PADS])
+{
+    WheelState w;
+    if (!C.rim || !wheel_get(&w))
+        return;
+    PadState *p = &pads[0];
+    p->connected = p->wheel = true;
+    p->buttons |= w.buttons;
+    p->wheel_buttons = w.buttons;
+    p->wheel_angle = w.angle;
+    p->wheel_gas = w.gas;
+    p->wheel_brake = w.brake;
+    p->wheel_clutch = w.clutch;
+}
+
+/* MAME ignores the first 15 % of an axis and has it at its end at 85 % (its dead zone and saturation, for sticks):
+ * where between them a wheel or a pedal is, 0..1 */
+static float past_dead_zone(float v)
+{
+    v = fminf(v, 1.0f);
+    return v > 0.001f ? 0.151f + 0.7f * v : 0.0f;
+}
+
+/* The wheel has no touchpad: L3 or R3 on it, pressed alone, is the coin as it is let go (both are the game menu) */
+static void wheel_coin(PadState *p)
+{
+    const uint32_t keys = BIT(BTN_L3) | BIT(BTN_R3), now = p->wheel_buttons & keys;
+    const uint64_t t = plat_ticks_us();
+    if (t - C.rim_at > 300000) /* back from the game menu: what was held there isn't a coin */
+        C.rim_both = now != 0, C.rim_before = now;
+    C.rim_at = t;
+    if (now == keys)
+        C.rim_both = true;
+    if (!now)
+    {
+        if (C.rim_before && !C.rim_both)
+            C.rim_coin = 6;
+        C.rim_both = false;
+    }
+    C.rim_before = now;
+    if (C.rim_coin > 0)
+    {
+        --C.rim_coin;
+        p->buttons |= BIT(BTN_SELECT);
+    }
+}
+
+static void wheel_drive(PadState *p, const Settings *s)
+{
+    static const float TURN[] = {180, 270, 360, 540, 900};
+    const float x = p->wheel_angle / (TURN[(unsigned)s->wheel_turn % 5] * 0.5f);
+    const int16_t lx = clamp16(copysignf(past_dead_zone(fabsf(x)), x) * 32767.0f);
+    if (abs(lx) >= abs(p->lx)) /* (the controller's stick and triggers still work beside it) */
+        p->lx = lx;
+    const uint8_t gas = (uint8_t)lroundf(past_dead_zone(p->wheel_gas) * 255.0f);
+    const uint8_t brake = (uint8_t)lroundf(past_dead_zone(p->wheel_brake) * 255.0f);
+    p->r2 = gas > p->r2 ? gas : p->r2;
+    p->l2 = brake > p->l2 ? brake : p->l2;
+    if (C.handbrake && p->wheel_clutch > 0.4f)
+        p->buttons |= BIT(BTN_SQUARE);
+    wheel_coin(p);
+}
+
+/* The pull on the wheel, from what the game last sent its cabinet's motor (cores/mame/patches-konami/0019): bit 7 on, bit 4
+ * to the right, bits 0 to 3 how hard. None while the game runs fast: its startup, when it tries the motor out. */
+void controls_wheel_force(const Settings *s, bool fast)
+{
+    static const int STRENGTH[] = {0, 35, 70, 100};
+    if (!C.rim)
+        return;
+    const int motor = C.has_wheel && !fast ? host_wheel_motor() : -1;
+    float pull = 0;
+    if (motor >= 0 && (motor & 0x80) && (motor & 0x0f))
+    {
+        pull = (motor & 0x0f) / 15.0f * (motor & 0x10 ? 1.0f : -1.0f);
+        if (!C.motor)
+            SwanStationPS5_log("wheel: the game drives its steering motor (0x%02x)", (unsigned)motor);
+        C.motor = true;
+    }
+    wheel_force(s->wheel_reversed ? -pull : pull, C.motor && !fast, STRENGTH[(unsigned)s->wheel_force % 4]);
+}
+
 /* Mocap Golf: with R2 or L2 held, the controller is the club */
 static void update_golf(PadState *p, const Settings *s, float dt)
 {
@@ -807,6 +910,8 @@ void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, f
             steer(p, i, dt);
         else
             C.wheel[i] = 0;
+        if (p->wheel)
+            wheel_drive(p, s);
         if (C.golf && i == 0)
             update_golf(p, s, dt);
 #endif

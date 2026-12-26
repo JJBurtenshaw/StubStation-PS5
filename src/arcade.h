@@ -40,6 +40,8 @@ bool konami_golf_game(const char *path); /* Mocap Golf: a golf club */
 bool konami_own_sight_game(const char *path); /* a gun game that draws its own crosshair */
 bool konami_bomb_game(const char *path); /* a gun game whose second button throws a bomb, not reloads */
 bool konami_wheel_game(const char *path); /* its cabinet has a steering wheel */
+bool konami_handlebar_game(const char *path); /* Jet Wave: a handlebar, which a racing wheel can stand for */
+bool konami_handbrake_game(const char *path); /* its cabinet has a handbrake (Square) */
 bool konami_tippy_game(const char *path); /* its cars tip over when the wheel goes to full lock at once */
 bool konami_needs_setup(const char *path);
 /* where a Viper game's disk image (.chd) may be: see konami_games.c */
