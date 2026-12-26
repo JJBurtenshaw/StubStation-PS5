@@ -51,7 +51,7 @@ static const char *const GAMES_2D[] = {
     "ggxx", "ggxxac", "ggxxrl", "ggxxsla", "gwing2", "jingystm", "karous", "kofnw", "kofxi", "kov7sprt",
     "kurucham", "magicpop", "mbaa", "meltyb", "meltybld", "mslug6", "mvsc2", "ngbc", "puyoda", "puyofev",
     "qmegamis", "rhytngk", "rumblef", "rumblef2", "samsptk", "sfz3ugd", "shikgam2", "sl2007", "ss2005",
-    "starseek", "suchie3", "takoron", "tetgiano", "tetkiwam", "trgheart", "usagiym",
+    "starseek", "suchie3", "takoron", "tetgiant", "tetkiwam", "trgheart", "usagiym",
 };
 
 bool arcade_game_2d(const char *set)
