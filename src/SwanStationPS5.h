@@ -122,6 +122,7 @@ typedef struct
     uint32_t wheel_buttons;
     float wheel_angle;                          /* degrees, left negative */
     float wheel_gas, wheel_brake, wheel_clutch; /* 0..1 */
+    bool wheel_enter;                           /* its red dial pressed */
 #endif
 } PadState;
 
@@ -213,7 +214,7 @@ typedef struct
     int stick_deadzone;   /* 0 off, 1..4: 5, 10, 15, 20 % of the stick's travel ignored */
     int steering;         /* KonamiStation's wheels: 0 automatic (GTI Club 2 gradual), 1 direct, 2 gradual */
     int wheel_turn;       /* KonamiStation's racing wheel, lock to lock: 0 180, 1 270, 2 360, 3 540, 4 900 degrees */
-    int wheel_force;      /* its force feedback: 0 off, 1 light, 2 medium, 3 strong */
+    int wheel_force;      /* its force feedback, 0 (off) to 100 % */
     bool wheel_reversed;  /* the force feedback pulls the other way */
     int stick_response;   /* 0 normal, 1 precise (slow near the centre), 2 quick */
     bool free_play;       /* ChihiroStation: the games on free play (else a credit takes a coin) */

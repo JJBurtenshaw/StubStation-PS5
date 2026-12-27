@@ -29,6 +29,7 @@
 #include "discimport.h"
 #include "i18n.h"
 #include "platform/platform.h"
+#include "platform/wheel.h"
 #include "platform/ps5_crash.h"
 #include "platform/vk/vk_probe.h"
 #include "nfs/nfs.h"
@@ -118,6 +119,16 @@ static void konami_setup_keep(const Game *g)
         SwanStationPS5_log("cabinet setup: %s for %s", ok ? "kept" : "couldn't be kept", g->id);
     }
     konami_setup = SETUP_NONE;
+}
+
+static uint64_t wheel_save_at; /* when the racing wheel's new force strength is saved; 0: nothing to save */
+
+static void wheel_save(void)
+{
+    if (!wheel_save_at)
+        return;
+    wheel_save_at = 0;
+    app_save_settings();
 }
 
 /* A game's startup (GTI Club counts its cabinet's checks down for most of a minute) runs as fast as the emulator can,
@@ -4390,6 +4401,9 @@ void app_stop_game(void)
     stats_save();
     if (!game_is_bios(app.game))
         ra_game_unloaded();
+#if defined(STATION_KONAMI)
+    wheel_save();
+#endif
     controls_stop();
     host_unload();
 #if defined(STATION_KONAMI)
@@ -4620,6 +4634,31 @@ static void clock_wait(void)
         ++clock_count;
     }
     clock_last = now;
+}
+#endif
+
+#if defined(STATION_KONAMI)
+/* each frame of a game: a racing wheel's red dial changes its force by 5 % a click, saved 2 s after the last */
+static void wheel_dial(void)
+{
+    const int steps = wheel_dial_steps();
+    if (steps)
+    {
+        int v = app.settings.wheel_force + steps * 5;
+        v = v < 0 ? 0 : v > 100 ? 100 : v;
+        app.settings.wheel_force = v;
+        if (!app.game_has_own)
+            app.global.wheel_force = v;
+        char text[64];
+        if (v)
+            snprintf(text, sizeof(text), "Wheel force feedback: %d %%", v);
+        else
+            snprintf(text, sizeof(text), "Wheel force feedback: off");
+        app_toast(text);
+        wheel_save_at = plat_ticks_us() + 2000000;
+    }
+    else if (wheel_save_at && plat_ticks_us() >= wheel_save_at)
+        wheel_save();
 }
 #endif
 
@@ -4910,6 +4949,7 @@ static void game_screen(PadState *pads)
 #if defined(STATION_KONAMI)
     startup_buttons(pads[0].buttons);
     konami_setup_run(&pads[0]);
+    wheel_dial();
     controls_wheel_force(&app.settings, startup_fast || speed_changed);
 #endif
     host_set_pads(pads);
@@ -6188,7 +6228,7 @@ resume:;
         const uint64_t p1_cpu = thread_cpu_us();
         plat_poll(pads, &quit);
 #if defined(STATION_KONAMI)
-        controls_poll_wheel(pads);
+        controls_poll_wheel(pads, app.screen == SCREEN_GAME);
 #endif
 #if defined(STATION_VR)
         vr_options_hold(pads);

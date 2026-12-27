@@ -1,5 +1,5 @@
 /*
- * KonamiStation - force feedback on a Logitech G29 (switch on PS4), sent straight to the wheel over FreeBSD's usbfs
+ * KonamiStation - force feedback on a Logitech G29, sent straight to the wheel over FreeBSD's usbfs
  * (Supermodel-PS5's Src/OSD/PS5/PS5WheelUsb.h). Called from the wheel's thread only (wheel.c).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */

@@ -156,8 +156,9 @@ lock, Direct follows the stick at once. Automatic is Gradual in GTI Club 2 and D
 
 ### A racing wheel
 
-A **Logitech G29** (its switch on PS4) plays the driving games, and Jet Wave as its handlebar. It is looked for while one of
-those games runs, and the controller works beside it.
+A **Logitech G29** (its switch on PS4 or PS5) plays the driving games, and Jet Wave as its handlebar. The controller works
+beside it: its stick, pushed past a quarter, steers instead. On the shelf, in the settings and in the menus, the wheel's D-pad
+moves, Cross confirms and Circle goes back.
 
 | G29 | In the game |
 |---|---|
@@ -166,14 +167,15 @@ those games runs, and the controller works beside it.
 | clutch | the handbrake, in the games that have one (Square does it too) |
 | Cross, Circle, Square, Triangle, D-pad, Options | the same as the controller's |
 | R2, L2 | gas and brake floored |
-| L3 or R3, pressed alone | a coin |
+| the red dial, pressed (Enter) | a coin |
+| the red dial, turned | the force feedback, 5 % a click: shown on screen and on the RPM lights, and kept |
 | L3 and R3 held together | the game menu |
 
 - **Force feedback** is the game's own: what it tells its cabinet's steering motor, sent to the wheel over USB. Until a game
   drives its motor, and in the game menu, a light spring centres the wheel. Jet Wave has the spring only.
 - **Settings > Controls**: *Racing wheel turn* (180 to 900 degrees from lock to lock, 270 at first), *Racing wheel force*
-  (Off, Light, Medium, Strong) and *Racing wheel force direction*, for a wheel that pulls the wrong way.
-- The force feedback has not been tried on a console yet. The app's log says what the wheel answered (lines with "wheel:").
+  (0 to 100 %, 70 at first) and *Racing wheel force direction*, for a wheel that pulls the wrong way.
+- The dial has not been tried on a console yet. The app's log says what the wheel answered (lines with `[ps5-wheel]`).
 - Code One Dispatch's startup test turns only the emulated wheel, never yours.
 
 GTI Club 2's cars roll over in sharp turns at full lock: that's the game (its demo shows it off). Part of the stick's travel

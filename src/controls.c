@@ -411,8 +411,8 @@ static struct
     bool handbrake;        /* the cabinet has one */
     uint64_t rim_at;       /* when wheel_coin last ran */
     int rim_coin;          /* frames of coin left */
-    uint32_t rim_before;
-    bool rim_both;         /* L3 and R3 were held together: the game menu's, no coin */
+    bool rim_enter;        /* the dial is pressed; rim_stale: since before the game menu closed */
+    bool rim_stale;
 #endif
 } C;
 
@@ -497,7 +497,7 @@ const char *controls_gun_help(void)
     if (C.rim)
     {
         WheelState w;
-        return wheel_get(&w) ? "Racing wheel: the paddles shift, {L3} or {R3} puts in a coin, {L3} + {R3} opens the game menu" : NULL;
+        return wheel_get(&w) ? "Racing wheel: press the red dial for a coin, turn it for the force, {L3} + {R3} opens the game menu" : NULL;
     }
     if (C.golf)
         return "Hold {R2} or {L2} to grip the club, then swing the controller back and through the ball";
@@ -788,13 +788,22 @@ static void steer(PadState *p, int port, float dt)
 #endif
 
 #if defined(STATION_KONAMI)
-/* A racing wheel's buttons are player 1's, in the game menu too; its steering and pedals only the game's (wheel_drive) */
-void controls_poll_wheel(PadState pads[SwanStationPS5_MAX_PADS])
+/* A racing wheel's buttons are player 1's, in the menus too; its steering and pedals only the game's (wheel_drive) */
+void controls_poll_wheel(PadState pads[SwanStationPS5_MAX_PADS], bool playing)
 {
     WheelState w;
+    PadState *p = &pads[0];
+    if (!C.rim && !playing) /* the shelf, the settings, another game's menu: its buttons only */
+    {
+        const uint32_t b = wheel_menu_buttons();
+        p->buttons |= b;
+        p->connected |= b != 0;
+        return;
+    }
+    if (!playing)
+        wheel_dial_steps(); /* (the dial does nothing in the game menu) */
     if (!C.rim || !wheel_get(&w))
         return;
-    PadState *p = &pads[0];
     p->connected = p->wheel = true;
     p->buttons |= w.buttons;
     p->wheel_buttons = w.buttons;
@@ -802,6 +811,7 @@ void controls_poll_wheel(PadState pads[SwanStationPS5_MAX_PADS])
     p->wheel_gas = w.gas;
     p->wheel_brake = w.brake;
     p->wheel_clutch = w.clutch;
+    p->wheel_enter = w.enter;
 }
 
 /* MAME ignores the first 15 % of an axis and has it at its end at 85 % (its dead zone and saturation, for sticks):
@@ -812,23 +822,21 @@ static float past_dead_zone(float v)
     return v > 0.001f ? 0.151f + 0.7f * v : 0.0f;
 }
 
-/* The wheel has no touchpad: L3 or R3 on it, pressed alone, is the coin as it is let go (both are the game menu) */
+/* The wheel has no touchpad: its red dial's press (Enter) is the coin, as it is let go */
 static void wheel_coin(PadState *p)
 {
-    const uint32_t keys = BIT(BTN_L3) | BIT(BTN_R3), now = p->wheel_buttons & keys;
     const uint64_t t = plat_ticks_us();
-    if (t - C.rim_at > 300000) /* back from the game menu: what was held there isn't a coin */
-        C.rim_both = now != 0, C.rim_before = now;
+    if (t - C.rim_at > 300000) /* back from the game menu: a press begun there isn't a coin */
+        C.rim_enter = false, C.rim_stale = p->wheel_enter;
     C.rim_at = t;
-    if (now == keys)
-        C.rim_both = true;
-    if (!now)
+    if (!p->wheel_enter)
     {
-        if (C.rim_before && !C.rim_both)
+        if (C.rim_enter)
             C.rim_coin = 6;
-        C.rim_both = false;
+        C.rim_enter = C.rim_stale = false;
     }
-    C.rim_before = now;
+    else if (!C.rim_stale)
+        C.rim_enter = true;
     if (C.rim_coin > 0)
     {
         --C.rim_coin;
@@ -841,7 +849,7 @@ static void wheel_drive(PadState *p, const Settings *s)
     static const float TURN[] = {180, 270, 360, 540, 900};
     const float x = p->wheel_angle / (TURN[(unsigned)s->wheel_turn % 5] * 0.5f);
     const int16_t lx = clamp16(copysignf(past_dead_zone(fabsf(x)), x) * 32767.0f);
-    if (abs(lx) >= abs(p->lx)) /* (the controller's stick and triggers still work beside it) */
+    if (abs(p->lx) < 8192) /* the controller still works beside it: its stick, pushed past a quarter, steers instead */
         p->lx = lx;
     const uint8_t gas = (uint8_t)lroundf(past_dead_zone(p->wheel_gas) * 255.0f);
     const uint8_t brake = (uint8_t)lroundf(past_dead_zone(p->wheel_brake) * 255.0f);
@@ -856,7 +864,6 @@ static void wheel_drive(PadState *p, const Settings *s)
  * to the right, bits 0 to 3 how hard. None while the game runs fast: its startup, when it tries the motor out. */
 void controls_wheel_force(const Settings *s, bool fast)
 {
-    static const int STRENGTH[] = {0, 35, 70, 100};
     if (!C.rim)
         return;
     const int motor = C.has_wheel && !fast ? host_wheel_motor() : -1;
@@ -868,7 +875,7 @@ void controls_wheel_force(const Settings *s, bool fast)
             SwanStationPS5_log("wheel: the game drives its steering motor (0x%02x)", (unsigned)motor);
         C.motor = true;
     }
-    wheel_force(s->wheel_reversed ? -pull : pull, C.motor && !fast, STRENGTH[(unsigned)s->wheel_force % 4]);
+    wheel_force(s->wheel_reversed ? -pull : pull, C.motor && !fast, s->wheel_force);
 }
 
 /* Mocap Golf: with R2 or L2 held, the controller is the club */
@@ -878,7 +885,7 @@ static void update_golf(PadState *p, const Settings *s, float dt)
     float stick;
     if (p->motion && golf_swing(&C.swing, (p->buttons & (BIT(BTN_R2) | BIT(BTN_L2))) != 0, p->quat, dt, &stick))
         p->ly = clamp16(stick * 32767.0f); /* (left and right stay the stick's: a hook or a slice) */
-    if (C.swing.state == before)
+    if ((int)C.swing.state == before)
         ;
     else if (C.swing.state == GOLF_PUSHING)
         SwanStationPS5_log("golf: hit at %.1f rad/s after %.0f degrees back, power %.0f%%", C.swing.speed,
