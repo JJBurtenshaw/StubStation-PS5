@@ -33,6 +33,8 @@ enum ShelfCategory
     CAT_NAOMI,  /* NaomiStation: its systems (Game.board) */
     CAT_NAOMI2,
     CAT_ATOMISWAVE,
+    CAT_2D, /* KonamiStation: its boards (Game.board), those of sprites and tiles and those of polygons */
+    CAT_3D,
     CAT_COUNT
 };
 
