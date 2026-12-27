@@ -224,7 +224,7 @@ static bool config_apply(Settings *s, const char *path)
         else if (strcmp(key, "xbased_scale") == 0) /* rc2's xbased_resolution (no Auto, written for every game) is left behind */
             s->xbased_res = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 0;
         else if (strcmp(key, "flycast_resolution") == 0) /* beta9's flycast_res, numbered without Automatic, is left behind */
-            s->flycast_res = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 0;
+            s->flycast_res = atoi(value) >= 0 && atoi(value) < 7 ? atoi(value) : 0;
         else if (strcmp(key, "wheel") == 0)
             s->wheel = as_bool(value);
         else if (strcmp(key, "wheel_range") == 0)
