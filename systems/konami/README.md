@@ -169,6 +169,9 @@ After All games, Recently played and Favorites come 2D (the boards of 1989 to 19
 A game's startup screens (GTI Club counts its checks down for most of a minute) run as fast as the console can, silent,
 until the game draws its picture, a button is pressed, or two minutes of the game's own time have gone (20 seconds for the 2D games).
 
+A System GX game's demo can stay mostly black: its fast part also ends once the picture keeps moving, or after 40 seconds
+of its time.
+
 ## The speed on screen
 
 Settings > Display > Show FPS is on at first: `57.5 FPS | speed 100% | could reach 310% | 5.6 ms a frame` says how fast the

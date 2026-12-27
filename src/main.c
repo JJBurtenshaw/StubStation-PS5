@@ -84,6 +84,7 @@ static void arcade_cabinet_buttons(PadState *pads)
 #if defined(STATION_KONAMI)
 #include "arcade.h" /* konami_needs_setup, konami_analog_game */
 static double startup_limit = 120.0; /* seconds: the most of a game's startup that runs fast (startup_frame) */
+static bool startup_gx; /* a System GX game: its picture moving ends its startup too */
 /* KonamiStation: a game that needs it (konami_needs_setup) is started once with the cabinet's Test held: a second in, the
  * board is reset with Test still held, and the game writes its EEPROM. Kept for each game in <user>/cabinet-setup.ini
  * once it has been held to its end and the game closed (MAME writes the EEPROM's file then) */
@@ -103,7 +104,8 @@ static void konami_setup_load(const Game *g)
     konami_setup_path(path, sizeof(path));
     konami_setup = konami_needs_setup(g->path) && !config_peek_bool_or(path, g->id, false) ? SETUP_START : SETUP_NONE;
     konami_setup_time = 0;
-    startup_limit = konami_2d_game(g->path) ? 20.0 : 120.0;
+    startup_gx = konami_gx_game(g->path);
+    startup_limit = konami_2d_game(g->path) ? 20.0 : startup_gx ? 40.0 : 120.0;
     app_konami_restarted();
 }
 
@@ -135,16 +137,22 @@ static void wheel_save(void)
 
 /* A game's startup (GTI Club counts its cabinet's checks down for most of a minute) runs as fast as the emulator can,
  * silent, until the game draws: its picture no longer text on black for half a second. Or a button is pressed, or two
- * minutes of the game's time have gone (it has stopped at an error, say); 20 seconds for a 2D board's game. */
+ * minutes of the game's time have gone (it has stopped at an error, say); 20 seconds for a 2D board's game, 40 for a
+ * System GX one. A System GX game's demo can stay mostly black (Versus Net Soccer's ran fast for a minute): it also ends
+ * once the picture moves, 20 changes in 60 frames twice running; the checks' own hardly changes. */
 static bool startup_fast;
 static double startup_seconds; /* the game's own */
 static int startup_drawn;      /* its frames in a row that aren't text on black */
+static bool startup_dark;      /* it has shown its own first dark picture (a restart begins with the old one on screen) */
+static int startup_frames, startup_changes, startup_moving; /* of the 60 frames being counted; 60s in a row that moved */
 
 void app_konami_restarted(void)
 {
     startup_fast = true;
     startup_seconds = 0;
     startup_drawn = 0;
+    startup_dark = false;
+    startup_frames = startup_changes = startup_moving = 0;
 }
 
 static void startup_over(const char *why)
@@ -168,9 +176,19 @@ static bool startup_frame(void)
     if (!startup_fast)
         return false;
     startup_seconds += host_fps() > 1.0 ? 1.0 / host_fps() : 1.0 / 60.0;
-    startup_drawn = host_picture_lit() > 0.25f ? startup_drawn + 1 : 0;
+    const bool lit = host_picture_lit() > 0.25f;
+    startup_dark = startup_dark || !lit || startup_seconds > 3.0;
+    startup_drawn = lit && startup_dark ? startup_drawn + 1 : 0;
+    startup_changes += host_pictures_changed() > 0;
+    if (++startup_frames == 60)
+    {
+        startup_moving = startup_changes >= 20 ? startup_moving + 1 : 0;
+        startup_frames = startup_changes = 0;
+    }
     if (startup_drawn >= 30)
         startup_over("it drew its picture");
+    else if (startup_gx && startup_moving >= 2)
+        startup_over("its picture moved");
     else if (startup_seconds > startup_limit)
         startup_over("its time was up");
     return startup_fast;

@@ -541,6 +541,12 @@ bool konami_2d_game(const char *path)
     return i >= 0 && !strcmp(GAMES[i].board, "Konami 2D");
 }
 
+bool konami_gx_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && !strcmp(GAMES[i].board, "System GX");
+}
+
 /* GTI Club 2's cars roll over in sharp turns at full lock, on the cabinet too (its demo shows it off: "ROLLING") */
 bool konami_tippy_game(const char *path)
 {
