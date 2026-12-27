@@ -1,0 +1,101 @@
+KonamiStation: the type 4 System GX games' field layer, off when the game turns it off, and wrapped round
+
+  Versus Net Soccer's and Run and Gun 2's field was drawn also while the game had it off, and showed as stripes beside
+  the Konami logo. K053936_wraparound_enable is followed by the drawing these games use (K053936GP) as by the usual one:
+  Versus Net Soccer asks for it, and its crowd, past the map's edge, was black.
+
+--- a/src/mame/konami/konamigx_v.cpp
++++ b/src/mame/konami/konamigx_v.cpp
+@@ -768,7 +768,12 @@
+ 	int k = 0;
+ 
+ 	int disp = m_k055555->K055555_read_register(K55_INPUT_ENABLES);
+-	if ((disp & K55_INP_SUB1) || (rushingheroes_hack))
++	// KonamiStation: the type 4 games turn their PSAC layer on with SUB2's bit (Run and Gun 2: on in play, off on its logos
++	// and rankings), drawn here as sub1. It was drawn always, and showed beside the logos. A game that hasn't used the bit
++	// yet has it drawn always still.
++	if (disp & K55_INP_SUB2)
++		m_gx_psac_switched = true;
++	if ((disp & K55_INP_SUB1) || (rushingheroes_hack && (!m_gx_psac_switched || (disp & K55_INP_SUB2))))
+ 	{
+ 		int alpha = 255;
+ 
+@@ -1132,6 +1137,8 @@
+ 	m_gx_rozenable = 0;
+ 	m_gx_specialrozenable = 0;
+ 	m_gx_rushingheroes_hack = 0;
++	m_gx_psac_switched = false;
++	save_item(NAME(m_gx_psac_switched));
+ 
+ 	// Documented relative offsets of non-flipped games are (-2, 0, 2, 3),(0, 0, 0, 0).
+ 	// (+ve values move layers to the right and -ve values move layers to the left)
+--- a/src/mame/konami/konamigx.h
++++ b/src/mame/konami/konamigx.h
+@@ -283,6 +283,7 @@
+ 	s32 m_gx_tilemode = 0, m_gx_rozenable = 0, m_psac_colorbase = 0, m_last_psac_colorbase = 0;
+ 	s32 m_gx_specialrozenable = 0; // type 1 roz, with voxel height-map, rendered from 2 source tilemaps (which include height data) to temp bitmap for further processing
+ 	s32 m_gx_rushingheroes_hack = 0;
++	bool m_gx_psac_switched = false; // KonamiStation: the game has turned its PSAC layer on (SUB2) at least once
+ 
+ 	tilemap_t *m_gx_psac_tilemap = nullptr, *m_gx_psac_tilemap2 = nullptr;
+ 	std::unique_ptr<bitmap_ind16> m_type3_roz_temp_bitmap;
+--- a/src/devices/video/k053936.cpp
++++ b/src/devices/video/k053936.cpp
+@@ -442,7 +442,7 @@
+ 		bitmap_rgb32 &dst_bitmap, bitmap_ind16 &src_bitmap,
+ 		const rectangle &dst_cliprect, const rectangle &src_cliprect,
+ 		uint32_t _startx,uint32_t _starty,int _incxx,int _incxy,int _incyx,int _incyy,
+-		int tilebpp, int blend, int alpha, int clip, int pixeldouble_output, palette_device &palette)
++		int tilebpp, int blend, int alpha, int clip, int pixeldouble_output, palette_device &palette, bool wrap)
+ {
+ 	static const int colormask[8]={1,3,7,0xf,0x1f,0x3f,0x7f,0xff};
+ 	int cy, cx;
+@@ -510,6 +510,12 @@
+ 			int srcx = (cx >> 16) & 0x1fff;
+ 			int srcy = (cy >> 16) & 0x1fff;
+ 			int pixel;
++			// KonamiStation: K053936_wraparound_enable counts here too (Versus Net Soccer's crowd is past the map's edge)
++			if (wrap)
++			{
++				srcx &= src_bitmap.width() - 1;
++				srcy &= src_bitmap.height() - 1;
++			}
+ 			uint32_t offs;
+ 			offs = srcy * src_pitch + srcx;
+ 
+@@ -587,7 +593,7 @@
+ 			K053936GP_copyroz32clip(machine,
+ 					bitmap, src_bitmap, my_clip, src_cliprect,
+ 					startx<<5, starty<<5, incxx<<5, incxy<<5, 0, 0,
+-					tilebpp, blend, alpha, clip, pixeldouble_output, palette);
++					tilebpp, blend, alpha, clip, pixeldouble_output, palette, K053936_wraparound[chip]);
+ 			y++;
+ 		}
+ 	}
+@@ -612,7 +618,7 @@
+ 		K053936GP_copyroz32clip(machine,
+ 				bitmap, src_bitmap, cliprect, src_cliprect,
+ 				startx<<5, starty<<5, incxx<<5, incxy<<5, incyx<<5, incyy<<5,
+-				tilebpp, blend, alpha, clip, pixeldouble_output, palette);
++				tilebpp, blend, alpha, clip, pixeldouble_output, palette, K053936_wraparound[chip]);
+ 	}
+ }
+ 
+@@ -661,7 +667,7 @@
+ 			K053936GP_copyroz32clip(machine,
+ 					bitmap, src_bitmap, my_clip, src_cliprect,
+ 					startx<<5, starty<<5, incxx<<5, incxy<<5, 0, 0,
+-					tilebpp, blend, alpha, clip, pixeldouble_output, palette);
++					tilebpp, blend, alpha, clip, pixeldouble_output, palette, K053936_wraparound[chip]);
+ 			y++;
+ 		}
+ 	}
+@@ -686,7 +692,7 @@
+ 		K053936GP_copyroz32clip(machine,
+ 				bitmap, src_bitmap, cliprect, src_cliprect,
+ 				startx<<5, starty<<5, incxx<<5, incxy<<5, incyx<<5, incyy<<5,
+-				tilebpp, blend, alpha, clip, pixeldouble_output, palette);
++				tilebpp, blend, alpha, clip, pixeldouble_output, palette, K053936_wraparound[chip]);
+ 	}
+ }
+ 

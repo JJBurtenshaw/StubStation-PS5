@@ -185,7 +185,8 @@ static bool startup_frame(void)
         startup_moving = startup_changes >= 20 ? startup_moving + 1 : 0;
         startup_frames = startup_changes = 0;
     }
-    if (startup_drawn >= 30)
+    /* (a System GX board's checks take 10 s at least: as it restarts it shows a lit picture of nothing for a moment) */
+    if (startup_drawn >= 30 && (!startup_gx || startup_seconds > 8.0))
         startup_over("it drew its picture");
     else if (startup_gx && startup_moving >= 2)
         startup_over("its picture moved");
