@@ -140,7 +140,7 @@ The System GX games need `konamigx.zip`, the board's BIOS, beside the zips. The 
 
 The System GX games for two linked cabinets (Run and Gun 2, Rushing Heroes, Soccer Superstars, Versus Net Soccer) run as
 one cabinet, for two players. Of the board's games, Lethal Enforcers II,
-Fantastic Journey, Dragoon Might, Run and Gun 2 and Winning Spike run well on the console, and Salamander 2 and Sexy Parodius
+Fantastic Journey, Dragoon Might, Run and Gun 2, Versus Net Soccer and Winning Spike run well on the console, and Salamander 2 and Sexy Parodius
 have been played on a PC; the others are as MAME has them.
 
 On the other boards, NBA Play By Play, Teraburst, Operation Thunder Hurricane, Wave Shark, Battle Tryst and Heat of Eleven '98

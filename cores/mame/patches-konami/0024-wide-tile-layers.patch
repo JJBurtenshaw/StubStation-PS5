@@ -1,0 +1,42 @@
+KonamiStation: a tile layer's second page is drawn in a picture wider than 512
+
+  Versus Net Soccer's picture is 576 wide. A page of tiles that began at 512 was taken for off screen, and its Konami
+  logo's white stopped there.
+
+--- a/src/mame/konami/k054156_k054157_k056832.cpp
++++ b/src/mame/konami/k054156_k054157_k056832.cpp
+@@ -1343,6 +1343,10 @@
+ 	cminy = cliprect.min_y;
+ 	cmaxy = cliprect.max_y;
+ 
++	// KonamiStation: the picture can be wider than a page. Versus Net Soccer's is 576: its Konami logo's second page was
++	// taken for off screen, and the white stopped at 512
++	const int view_w = std::max<int>(K056832_PAGE_WIDTH, cmaxx + 1);
++
+ 	// flip correction registers
+ 	flipy = m_regs[0] & 0x20;
+ 	if (flipy)
+@@ -1598,12 +1602,12 @@
+ 					{
+ 						// handle right-edge wraparoundness and cull off-screen tilemaps
+ 						if ((c == 0) && (sx > width - K056832_PAGE_WIDTH)) sx -= width;
+-						if ((sx + K056832_PAGE_WIDTH <= tx) || (sx - K056832_PAGE_WIDTH >= tx))
++						if ((sx + view_w <= tx) || (sx - K056832_PAGE_WIDTH >= tx))
+ 							{ last_visible = 0; continue; }
+ 
+ 						// switch frame of reference and clip x
+ 						if ((tx -= sx) <= 0) { clipw = K056832_PAGE_WIDTH + tx; clipx = 0; }
+-						else { clipw = K056832_PAGE_WIDTH - tx; clipx = tx; }
++						else { clipw = (c < colspan - 1) ? std::min<int>(K056832_PAGE_WIDTH, view_w - tx) : view_w - tx; clipx = tx; }
+ 					}
+ 					else
+ 					{
+@@ -1619,7 +1623,7 @@
+ 						else { clipw = K056832_PAGE_WIDTH + tx; clipx = -tx; }
+ 					}
+ 				}
+-				else { clipw = K056832_PAGE_WIDTH; clipx = 0; }
++				else { clipw = view_w; clipx = 0; } // KonamiStation: (it repeats)
+ 
+ 				last_visible = 1;
+ 
