@@ -421,7 +421,7 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     return true;
 }
 
-/* libretro-thumbnails' pictures of each set (tools/make-konami-art.py) */
+/* libretro-thumbnails' and ArcadeDB's pictures of each set (tools/make-konami-art.py) */
 static const char *const KONAMI_ART_REPOS[] = {"MAME", "FBNeo_-_Arcade_Games"};
 static const struct
 {
@@ -443,8 +443,14 @@ bool arcade_art_url(const char *set, bool snap, char *url, size_t size)
         const char *file = snap ? ART[i].snap : ART[i].title;
         if (strcasecmp(ART[i].set, set) || !file[0])
             continue;
+        const int repo = snap ? ART[i].snap_repo : ART[i].title_repo;
+        if (repo == 2) /* ArcadeDB's: the ones of these that are pictures of the game */
+        {
+            snprintf(url, size, ARCADE_ART_ADB "%s#%s", file, snap ? "ingame" : "title");
+            return true;
+        }
         size_t w = (size_t)snprintf(url, size, "https://raw.githubusercontent.com/libretro-thumbnails/%s/master/%s/",
-                                    KONAMI_ART_REPOS[snap ? ART[i].snap_repo : ART[i].title_repo],
+                                    KONAMI_ART_REPOS[repo],
                                     snap ? "Named_Snaps" : "Named_Titles");
         for (const unsigned char *p = (const unsigned char *)file; *p && w + 4 < size; ++p)
         {
@@ -456,13 +462,6 @@ bool arcade_art_url(const char *set, bool snap, char *url, size_t size)
         url[w] = '\0';
         return true;
     }
-    /* one libretro-thumbnails doesn't have (most Viper and M2 games): ArcadeDB's, by the set's name */
-    for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]); ++i)
-        if (!strcasecmp(GAMES[i].name, set))
-        {
-            snprintf(url, size, ARCADE_ART_ADB "%s#%s", GAMES[i].name, snap ? "ingame" : "title");
-            return true;
-        }
     return false;
 }
 

@@ -6,7 +6,8 @@
 #
 #   MAME_SOURCE=<MAME's source> python3 tools/make-konami-art.py          (rerun now and then for new pictures)
 #
-# A set without pictures of its own gets another version's; the games without any are listed at the end.
+# A set without pictures of its own gets another version's. What neither folder has comes from ArcadeDB, by the set's name, for
+# the games listed below alone. The games without any are listed at the end.
 #
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
@@ -17,10 +18,17 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MAME = pathlib.Path(os.environ.get("MAME_SOURCE", ROOT / "third_party/mame"))
-REPOS = ["MAME", "FBNeo_-_Arcade_Games"]  # (the order of the app's KONAMI_ART_REPOS)
+REPOS = ["MAME", "FBNeo_-_Arcade_Games"]  # (the order of the app's KONAMI_ART_REPOS; 2 is ArcadeDB, the file a set)
 KINDS = ["Named_Titles", "Named_Snaps"]
-# files that aren't a picture of the game (a black frame, a startup check, a warning), looked at by hand
-NOT_THESE = set()
+# ArcadeDB's pictures, looked at one by one (2026-12): a game's set -> the sets whose title screen and in-game picture are
+# good ("": none). The other games' there are black frames, startup checks and error screens (Jurassic Park III, Tsurugi,
+# Mocap Boxing...).
+ARCADEDB = {"thunderhu": ("thunderhu", "thunderhu"), "thunderh": ("thunderh", "thunderh"), "racingj": ("racingj", ""),
+            "racingj2": ("racingj2", ""), "gradius4u": ("gradius4u", "gradius4u"), "gradius4": ("gradius4", "gradius4"),
+            "sscope": ("sscopeub", ""), "sscope2": ("sscope2eb", "sscope2a"), "gticlub2": ("", "gticlub2"),
+            "xtrial": ("xtrial", "xtrial"), "p911ud": ("p911ud", "p911ud"), "p911": ("p911", "p911"),
+            "sscopex": ("sscopex", ""), "totlvice": ("totlvice", "totlvice"), "evilngt": ("evilngt", "evilngt"),
+            "polystar": ("polystar", "polystar"), "winspike": ("winspike", "winspike")}
 
 
 def listing(repo):
@@ -30,7 +38,7 @@ def listing(repo):
                         f"https://github.com/libretro-thumbnails/{repo}.git", tmp], check=True)
         return {kind: [n for n in subprocess.run(["git", "-C", tmp, "ls-tree", "-z", "--name-only", f"HEAD:{kind}"],
                                                  capture_output=True, text=True, check=True).stdout.split("\0")
-                       if n.endswith(".png") and (kind, n) not in NOT_THESE] for kind in KINDS}
+                       if n.endswith(".png")] for kind in KINDS}
 
 
 def full_names():
@@ -88,6 +96,11 @@ def main():
                     found = hit
                     break
             else:
+                hits = (ARCADEDB.get(s, ("", ""))[k == "Named_Snaps"] for s in [name, family, *relatives])
+                hit = next(filter(None, hits), None)
+                if hit:
+                    picks.append((2, hit))
+                    continue
                 missing.append(f"{name}: {names[name]}: {k}")
             picks.append(found)
         if any(f for _, f in picks):
@@ -98,7 +111,8 @@ def main():
 
     out = ROOT / "src/core/konami_art.inc"
     out.write_text("/* KonamiStation's pictures from libretro-thumbnails, made by tools/make-konami-art.py: set, title screen (its\n"
-                   " * folder in KONAMI_ART_REPOS, its file in Named_Titles), in-game picture (the same, in Named_Snaps). */\n" +
+                   " * folder in KONAMI_ART_REPOS, its file in Named_Titles; 2: ArcadeDB's of that set), in-game picture (the same,\n"
+                   " * in Named_Snaps). */\n" +
                    "".join(f"    {{{q(s)}, {t[0]}, {q(t[1])}, {p[0]}, {q(p[1])}}},\n" for s, (t, p) in rows),
                    encoding="utf-8", newline="\n")
     print(f"{len(rows)} of {len(sets)} sets with pictures -> {out}")

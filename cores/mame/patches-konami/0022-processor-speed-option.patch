@@ -1,0 +1,56 @@
+KonamiStation: an option's change leaves the processors' speeds alone
+
+  Any core option that changed (the app sets some as a game starts) set every processor back to 100%, also the main one
+  of a System GX game, which MAME slows down for its first 12 seconds so the sound board's checks end in time: Dragoon
+  Might stopped at its memory check with the sound board's chips BAD. Only a changed speed is set now.
+
+--- a/src/osd/libretro/libretro-internal/libretro.cpp
++++ b/src/osd/libretro/libretro-internal/libretro.cpp
+@@ -351,6 +351,13 @@
+ 
+ static void update_runtime_variables(bool startup)
+ {
++   // KonamiStation: the speeds last put in place. Only a changed one is: any other option's change set every
++   // processor back to 100%, over the 'boothack' below of a game still starting up
++   static int maincpu_applied = 100;
++   static int soundcpu_applied = 100;
++   if (startup)
++      maincpu_applied = soundcpu_applied = 100;
++
+    // Update CPU Overclock
+    if (mame_machine_manager::instance() != NULL && mame_machine_manager::instance()->machine() != NULL)
+    {
+@@ -360,23 +367,32 @@
+          if (dynamic_cast<cpu_device *>(&device) != nullptr)
+          {
+             float clock = 100;
++            int applied = 100;
+ 
+             if (!strcmp(device.tag(), ":maincpu"))
++            {
+                clock = maincpu_overclock;
++               applied = maincpu_applied;
++            }
+             else if (!strcmp(device.tag(), ":soundcpu")
+                   || !strcmp(device.tag(), ":audiocpu")
+                   ||  strstr(device.tag(), ":audio_cpu"))
++            {
+                clock = soundcpu_overclock;
++               applied = soundcpu_applied;
++            }
+ 
+             // Skip at startup if using default speed, because
+             // games like 'dragoona' use a CPU timing boothack
+-            if (startup && clock == 100)
++            if (clock == applied)
+                continue;
+ 
+             cpu_device* cpu = downcast<cpu_device *>(&device);
+             cpu->set_clock_scale(clock * 0.01f);
+          }
+       }
++      maincpu_applied = maincpu_overclock;
++      soundcpu_applied = soundcpu_overclock;
+    }
+ }
+ 

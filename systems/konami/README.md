@@ -140,21 +140,22 @@ The System GX games need `konamigx.zip`, the board's BIOS, beside the zips. The 
 
 The System GX games for two linked cabinets (Run and Gun 2, Rushing Heroes, Soccer Superstars, Versus Net Soccer) run as
 one cabinet, for two players. Of the board's games, Lethal Enforcers II,
-Fantastic Journey, Run and Gun 2 and Winning Spike run well on the console, and Salamander 2 and Sexy Parodius have been
-played on a PC; the others are as MAME has them.
+Fantastic Journey, Run and Gun 2 and Winning Spike run well on the console, and Salamander 2, Sexy Parodius and
+Dragoon Might (its demo) have been run on a PC; the others are as MAME has them.
 
 On the other boards, NBA Play By Play, Teraburst, Operation Thunder Hurricane, Wave Shark, Battle Tryst and Heat of Eleven '98
 are among the games that run well on the console.
 
-The 2D games of 1989 to 1993 and Crypt Killer are as MAME has them: each one's board has been started on a PC with blank
-ROMs, and none has been played there or on the console yet.
+Of the 2D games of 1989 to 1993, The Simpsons, Turtles in Time and X-Men run on the console, and so does Crypt Killer. The
+others are as MAME has them: each one's board has been started on a PC with blank ROMs.
 
 ## The pictures
 
 The shelf shows each game's title screen and Details an in-game picture, downloaded the first time they're needed while
 Settings > Library > Download missing covers is on: from [libretro-thumbnails](https://github.com/libretro-thumbnails)
 (listed for each set in `src/core/konami_art.inc`, made by `tools/make-konami-art.py`), or from
-[ArcadeDB](https://adb.arcadeitalia.net) for the games it lacks, most Viper and M2 games among them. Your own pictures, beside
+[ArcadeDB](https://adb.arcadeitalia.net) for those games it lacks whose pictures there are good: many of its Viper, M2 and
+Hornet ones are black frames or error screens, and aren't used. Your own pictures, beside
 the sets on a share, come first. A game neither site has can take a picture from play: the game menu's screenshot, then Use in
 Details.
 
