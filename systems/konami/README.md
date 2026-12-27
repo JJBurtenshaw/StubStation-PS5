@@ -149,6 +149,15 @@ are among the games that run well on the console.
 The 2D games of 1989 to 1993 and Crypt Killer are as MAME has them: each one's board has been started on a PC with blank
 ROMs, and none has been played there or on the console yet.
 
+## The pictures
+
+The shelf shows each game's title screen and Details an in-game picture, downloaded the first time they're needed while
+Settings > Library > Download missing covers is on: from [libretro-thumbnails](https://github.com/libretro-thumbnails)
+(listed for each set in `src/core/konami_art.inc`, made by `tools/make-konami-art.py`), or from
+[ArcadeDB](https://adb.arcadeitalia.net) for the games it lacks, most Viper and M2 games among them. Your own pictures, beside
+the sets on a share, come first. A game neither site has can take a picture from play: the game menu's screenshot, then Use in
+Details.
+
 ## The startup
 
 A game's startup screens (GTI Club counts its checks down for most of a minute) run as fast as the console can, silent,

@@ -58,7 +58,7 @@ static const Row KONAMI_HELP[] = {
 };
 
 static const Row KONAMI_COVERS_ALL[] = {
-    {NULL, "Look for missing covers", "Goes through the whole library now, in the background, looking again for each game's title screen on the console and your NFS shares (Skraper's screenshottitle beside the sets, or its screenshot when there's none). Another picture (a flyer, a logo) can be picked by hand: on the shelf, Details, then {Square}.", K_ACTION,
+    {NULL, "Look for missing covers", "Goes through the whole library now, in the background, looking again for each game's title screen: on the console and your NFS shares (Skraper's screenshottitle beside the sets, or its screenshot when there's none), then online. Another picture (a flyer, a logo) can be picked by hand: on the shelf, Details, then {Square}.", K_ACTION,
      APPLY_NOW, SP_COVERS_ALL, true, NO_FIELD, NULL, 0, 0, NULL},
     {NULL, "Export pictures", "Puts every game's pictures kept on the console in one zip in " SwanStationPS5_DATA_ROOT ": the title screens and the shelf's pictures you picked (media/screenshottitle), gameplay pictures (media/screenshot), cabinets (media/support), named as the shelf finds them. Unzip it into the folder that holds your sets, on your NFS share or another console, and the shelf there shows them.", K_ACTION,
      APPLY_NOW, SP_EXPORT_ART, true, NO_FIELD, NULL, 0, 0, NULL},
@@ -107,7 +107,6 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(LIBRARY, "Game logos"), /* (the title screens have the logo) */
     DROP(LIBRARY, "Spines"),
     DROP(LIBRARY, "Cover lighting"),
-    DROP(LIBRARY, "Download missing covers"), /* nothing online has these sets' pictures yet: the shares' own only */
     SWAP(LIBRARY, "Look for every missing cover", KONAMI_COVERS_ALL),
     DROP(SYSTEM, "Start BIOS"),
     DROP(SYSTEM, "Region"), /* a new system's emulation rows go in its place: SWAP(SYSTEM, "Region", ...) */

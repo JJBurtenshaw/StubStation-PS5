@@ -37,6 +37,10 @@ Logitech G29 (src/platform/wheel.c, wheel_usb.c, from Supermodel-PS5)
   Force feedback over USB: VIVR, by thenayr - GPL-3.0 - https://github.com/thenayr/vivr, whose usbfs use follows
   OmniPad-PS5, by diegobarbosaa - https://github.com/diegobarbosaa/OmniPad-PS5
 
+The title screens and in-game pictures, downloaded by the console and not included:
+  libretro-thumbnails - https://github.com/libretro-thumbnails
+  ArcadeDB - https://adb.arcadeitalia.net
+
 SDL 2 - zlib License - https://www.libsdl.org
 Fonts in assets/fonts - SIL Open Font License 1.1 (notices beside them): Montserrat, Fira Sans, DM Sans,
   Roboto, Noto Sans JP, IBM Plex Mono;

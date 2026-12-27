@@ -1586,7 +1586,7 @@ static uint8_t *produce(const Slot *job, int *w, int *h, bool *placeholder, int 
      * ArcadeDB's title screen is often a black frame or the BIOS's screen (a game MAME doesn't run): a nearly plain
      * picture isn't taken, its in-game picture is instead (and with neither, the name's poster) */
     {
-        char file[140], url[700];
+        char file[140], url[700] = "";
         snprintf(file, sizeof(file), "titles/%.100s.png", job->file_name);
         path_join(path, sizeof(path), paths.covers, file);
         const bool from_adb =
@@ -1628,6 +1628,8 @@ static uint8_t *produce(const Slot *job, int *w, int *h, bool *placeholder, int 
                     network_failures = 0;
                 if (r != NET_OK || !picture_ok(path, job->title))
                     remove(path);
+                else
+                    arcade_art_one_screen(path);
                 if (from_adb && path_exists(path) && arcade_art_plain(path))
                 {
                     SwanStationPS5_log("covers: %s's %s is nearly one colour, not used", job->title,

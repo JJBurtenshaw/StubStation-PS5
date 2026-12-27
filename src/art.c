@@ -369,6 +369,10 @@ static int fetch_main(void *unused)
             r = net_download(url, temp);
         }
     }
+#if defined(STATION_ARCADE_ART)
+    if (r == NET_OK && arcade_kind)
+        arcade_art_one_screen(temp);
+#endif
     bool ok = r == NET_OK && rename(temp, fetch_dest) == 0;
     if (!ok)
         remove(temp);
@@ -547,7 +551,7 @@ PlatTexture *art_get(const Game *g, int kind)
             slot->verify = app.global.local_art && path_exists(src); /* (on the console: no trip to a share) */
         }
 #if defined(STATION_ARCADE_ART)
-        /* NaomiStation: its set's title screen and gameplay picture in libretro-thumbnails (src/core/naomi_art.inc),
+        /* NaomiStation, KonamiStation: its set's title screen and gameplay picture in libretro-thumbnails (arcade_art_url),
          * the name its whole address */
         else if ((kind == ART_SNAP || kind == ART_TITLE) && arcade_art_of(g, kind, slot->name, sizeof(slot->name)))
         {
@@ -860,6 +864,33 @@ bool arcade_art_resolve(char *url, size_t size)
     SwanStationPS5_log("art: ArcadeDB %s (%d): %s", key, status, ok ? url : "none");
     free(body);
     return ok;
+}
+
+void *tdefl_write_image_to_png_file_in_memory(const void *image, int w, int h, int num_chans, size_t *len_out);
+
+void arcade_art_one_screen(const char *path)
+{
+    int w = 0, h = 0, n = 0;
+    if (!stbi_info(path, &w, &h, &n) || w * 2 < h * 5) /* (one screen is 16:9 at the widest) */
+        return;
+    uint8_t *rgb = stbi_load(path, &w, &h, &n, 3);
+    if (!rgb)
+        return;
+    const int half = w / 2;
+    for (int y = 1; y < h; ++y)
+        memmove(rgb + (size_t)y * half * 3, rgb + (size_t)y * w * 3, (size_t)half * 3);
+    size_t len = 0;
+    void *png = tdefl_write_image_to_png_file_in_memory(rgb, half, h, 3, &len);
+    stbi_image_free(rgb);
+    char temp[SwanStationPS5_PATH_MAX + 8];
+    snprintf(temp, sizeof(temp), "%s.half", path);
+    FILE *f = png ? fopen(temp, "wb") : NULL;
+    bool ok = f && fwrite(png, 1, len, f) == len;
+    if (f)
+        ok = fclose(f) == 0 && ok;
+    if (!ok || rename(temp, path) != 0)
+        remove(temp);
+    mz_free(png);
 }
 
 bool arcade_art_plain(const char *path)

@@ -60,6 +60,8 @@ bool arcade_art_url(const char *set, bool snap, char *url, size_t size);
 /* the address arcade_art_url gave made a picture's: ArcadeDB's service asked for its picture's (blocking: a worker
  * thread's, src/art.c); false when it has none */
 bool arcade_art_resolve(char *url, size_t size);
+/* a picture file of a cabinet with two screens side by side (Run and Gun 2) made the first screen's alone */
+void arcade_art_one_screen(const char *path);
 /* true when the picture at `path` is nearly one colour, or mostly a mid grey: ArcadeDB's "title screen" of a game MAME
  * doesn't run (a black frame, the BIOS's "naomi multi system." screen or its NAOMI logo), not the game's (src/art.c) */
 bool arcade_art_plain(const char *path);

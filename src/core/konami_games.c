@@ -10,6 +10,7 @@
 #if defined(STATION_KONAMI)
 #include "../arcade.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
@@ -418,6 +419,51 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     out->buttons = GAMES[i].buttons;
     out->players = GAMES[i].players;
     return true;
+}
+
+/* libretro-thumbnails' pictures of each set (tools/make-konami-art.py) */
+static const char *const KONAMI_ART_REPOS[] = {"MAME", "FBNeo_-_Arcade_Games"};
+static const struct
+{
+    const char *set;
+    int title_repo;
+    const char *title;
+    int snap_repo;
+    const char *snap;
+} ART[] = {
+#include "konami_art.inc"
+};
+
+bool arcade_art_url(const char *set, bool snap, char *url, size_t size)
+{
+    if (!set || !url || size < 200)
+        return false;
+    for (size_t i = 0; i < sizeof(ART) / sizeof(ART[0]); ++i)
+    {
+        const char *file = snap ? ART[i].snap : ART[i].title;
+        if (strcasecmp(ART[i].set, set) || !file[0])
+            continue;
+        size_t w = (size_t)snprintf(url, size, "https://raw.githubusercontent.com/libretro-thumbnails/%s/master/%s/",
+                                    KONAMI_ART_REPOS[snap ? ART[i].snap_repo : ART[i].title_repo],
+                                    snap ? "Named_Snaps" : "Named_Titles");
+        for (const unsigned char *p = (const unsigned char *)file; *p && w + 4 < size; ++p)
+        {
+            if (isalnum(*p) || strchr("-._~", *p))
+                url[w++] = (char)*p;
+            else
+                w += (size_t)snprintf(url + w, size - w, "%%%02X", *p);
+        }
+        url[w] = '\0';
+        return true;
+    }
+    /* one libretro-thumbnails doesn't have (most Viper and M2 games): ArcadeDB's, by the set's name */
+    for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]); ++i)
+        if (!strcasecmp(GAMES[i].name, set))
+        {
+            snprintf(url, size, ARCADE_ART_ADB "%s#%s", GAMES[i].name, snap ? "ingame" : "title");
+            return true;
+        }
+    return false;
 }
 
 /* a game with a wheel, a handlebar or an analog stick: the left stick is that alone, never the D-pad too */
