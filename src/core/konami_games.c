@@ -1,7 +1,9 @@
 /*
  * KonamiStation's game list: the sets of the games MAME runs on Konami's GTI Club (gticlub.cpp), ZR107 (zr107.cpp),
- * NWK-TR (nwk-tr.cpp), Hornet (hornet.cpp), Viper (viper.cpp) and M2 (konamim2.cpp) boards, by their names in MAME
- * (the zip's name).
+ * NWK-TR (nwk-tr.cpp), Hornet (hornet.cpp), Viper (viper.cpp), M2 (konamim2.cpp), System GX (konamigx.cpp) and GQ
+ * (konamigq.cpp) boards, and on its 2D boards of 1989 to 1993, one or a few games each ("Konami 2D": tmnt.cpp, tmnt2.cpp,
+ * simpsons.cpp, vendetta.cpp, xexex.cpp, asterix.cpp, moo.cpp, gijoe.cpp, lethal.cpp, xmen.cpp, mystwarr.cpp, rungun.cpp), by
+ * their names in MAME (the zip's name).
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "../SwanStationPS5.h"
@@ -20,7 +22,7 @@ static const struct
     int year;
     const char *board, *controls;
     int buttons, players;
-    const char *disk; /* a Viper game's memory card or an M2 game's CD, a disk image beside the zips: <set>/<disk>.chd */
+    const char *disk; /* a Viper game's memory card, an M2 game's CD or a GQ game's hard disk, a disk image beside the zips: <set>/<disk>.chd */
 } GAMES[] = {
     {"gticlubu", "gticlub", "GTI Club", "USA, UAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1, NULL},
     {"gticlub", "", "GTI Club", "Europe, EAA", 1996, "GTI Club", "Steering wheel, pedals, handbrake", 0, 1, NULL},
@@ -190,6 +192,163 @@ static const struct
     {"winspike", "", "Winning Spike", "Europe, EAA", 1997, "System GX", "Joystick, %d buttons", 3, 2, NULL},
     {"winspikea", "winspike", "Winning Spike", "Asia, AAA", 1997, "System GX", "Joystick, %d buttons", 3, 2, NULL},
     {"winspikej", "winspike", "Winning Spike", "Japan, JAA", 1997, "System GX", "Joystick, %d buttons", 3, 2, NULL},
+    {"cuebrick", "", "Cue Brick", "World, version D", 1989, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"mia", "", "M.I.A.: Missing in Action", "World, version T", 1989, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"mia2", "mia", "M.I.A.: Missing in Action", "World, version S", 1989, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"tmntu", "tmnt", "Teenage Mutant Ninja Turtles", "USA, 4 players, version R", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmntua", "tmnt", "Teenage Mutant Ninja Turtles", "USA, 4 players, version N", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmntub", "tmnt", "Teenage Mutant Ninja Turtles", "USA, 4 players, version J", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmntuc", "tmnt", "Teenage Mutant Ninja Turtles", "USA, 4 players, version H", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmnt", "", "Teenage Mutant Ninja Turtles", "World, 4 players, version X", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmht", "tmnt", "Teenage Mutant Ninja Turtles", "UK, 4 players, version F", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmhta", "tmnt", "Teenage Mutant Ninja Turtles", "UK, 4 players, version S", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmhtb", "tmnt", "Teenage Mutant Ninja Turtles", "UK, 4 players, unknown version", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmht2p", "tmnt", "Teenage Mutant Ninja Turtles", "UK, 2 players, version U", 1989, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"tmht2pa", "tmnt", "Teenage Mutant Ninja Turtles", "UK, 2 players, unknown version", 1989, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"tmnt2po", "tmnt", "Teenage Mutant Ninja Turtles", "Oceania, 2 players, unknown version", 1989, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"tmntj", "tmnt", "Teenage Mutant Ninja Turtles", "Japan, 4 players, version 2", 1990, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmnt2pj", "tmnt", "Teenage Mutant Ninja Turtles", "Japan, 2 players, version 1", 1990, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"tmnta", "tmnt", "Teenage Mutant Ninja Turtles", "Asia, 4 players, unknown version", 1989, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"lgtnfghtu", "lgtnfght", "Lightning Fighters", "USA", 1990, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"lgtnfght", "", "Lightning Fighters", "World", 1990, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"trigon", "lgtnfght", "Lightning Fighters", "Japan, Trigon", 1990, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"lgtnfghta", "lgtnfght", "Lightning Fighters", "Asia", 1990, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"punkshot", "", "Punk Shot", "USA, 4 players", 1990, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"punkshot2", "punkshot", "Punk Shot", "USA, 2 players", 1990, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"punkshot2e", "punkshot", "Punk Shot", "World, 2 players", 1990, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"punkshotj", "punkshot", "Punk Shot", "Japan, 2 players", 1990, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"punkshot2a", "punkshot", "Punk Shot", "Asia, 2 players, hacked?", 1990, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"blswhstl", "", "Bells & Whistles", "World, version L", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"detatwin", "blswhstl", "Bells & Whistles", "Japan, Detana!! Twin Bee, version J", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"blswhstla", "blswhstl", "Bells & Whistles", "Asia, version M", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"esckidsj", "esckids", "Escape Kids", "Japan, 2 players", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"esckids", "", "Escape Kids", "Asia, 4 players", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssridersuda", "ssriders", "Sunset Riders", "USA, 4 players, UDA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssridersuac", "ssriders", "Sunset Riders", "USA, 4 players, UAC", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssridersuab", "ssriders", "Sunset Riders", "USA, 4 players, UAB", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssridersubc", "ssriders", "Sunset Riders", "USA, 2 players, UBC", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"ssriders", "", "Sunset Riders", "Europe, 4 players, EAC", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssriderseaa", "ssriders", "Sunset Riders", "Europe, 4 players, EAA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssridersebd", "ssriders", "Sunset Riders", "Europe, 2 players, EBD", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"ssridersebc", "ssriders", "Sunset Riders", "Europe, 2 players, EBC", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"ssridersjad", "ssriders", "Sunset Riders", "Japan, 4 players, JAD", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssridersjac", "ssriders", "Sunset Riders", "Japan, 4 players, JAC", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssridersjbd", "ssriders", "Sunset Riders", "Japan, 2 players, JBD", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"ssridersadd", "ssriders", "Sunset Riders", "Asia, 4 players, ADD", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"ssridersabd", "ssriders", "Sunset Riders", "Asia, 2 players, ABD", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"tmnt2", "", "Teenage Mutant Ninja Turtles: Turtles in Time", "USA, 4 players, UAA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmnt24pu", "tmnt2", "Teenage Mutant Ninja Turtles: Turtles in Time", "USA, 4 players, UEA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmnt22pu", "tmnt2", "Teenage Mutant Ninja Turtles: Turtles in Time", "USA, 2 players, UDA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"tmht24pe", "tmnt2", "Teenage Mutant Ninja Turtles: Turtles in Time", "Europe, 4 players, EAA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmht22pe", "tmnt2", "Teenage Mutant Ninja Turtles: Turtles in Time", "Europe, 2 players, EBA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"tmnt2o", "tmnt2", "Teenage Mutant Ninja Turtles: Turtles in Time", "Oceania, 4 players, OAA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"tmnt2a", "tmnt2", "Teenage Mutant Ninja Turtles: Turtles in Time", "Asia, 4 players, ADA", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"simpsons", "", "The Simpsons", "World, 4 players, set 1", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"simpsons4pe", "simpsons", "The Simpsons", "World, 4 players, set 2", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"simpsons4pe2", "simpsons", "The Simpsons", "World, 4 players, set 3", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"simpsons2p", "simpsons", "The Simpsons", "World, 2 players, set 1", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"simpsons2p2", "simpsons", "The Simpsons", "World, 2 players, set 2", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"simpsons2p3", "simpsons", "The Simpsons", "World, 2 players, set 3", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"simpsons2pj", "simpsons", "The Simpsons", "Japan, 2 players", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"simpsons4pa", "simpsons", "The Simpsons", "Asia, 4 players", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"simpsons2pa", "simpsons", "The Simpsons", "Asia, 2 players", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"thndrx2", "", "Thunder Cross II", "World", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"thndrx2j", "thndrx2", "Thunder Cross II", "Japan", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"thndrx2a", "thndrx2", "Thunder Cross II", "Asia", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"vendettar", "vendetta", "Vendetta", "USA, 4 players, version R", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"vendetta", "", "Vendetta", "World, 4 players, version T", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"vendettaun", "vendetta", "Vendetta", "World, 4 players, unknown version", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"vendetta2pw", "vendetta", "Vendetta", "World, 2 players, version W", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"vendetta2peba", "vendetta", "Vendetta", "World, 2 players, EB", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"vendetta2pun", "vendetta", "Vendetta", "World, 2 players, unknown version", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"vendettan", "vendetta", "Vendetta", "Japan, Crime Fighters 2, 4 players, version N", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"vendetta2pp", "vendetta", "Vendetta", "Japan, Crime Fighters 2, 2 players, version P", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"vendettaz", "vendetta", "Vendetta", "Asia, 4 players, version Z", 1991, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"vendetta2pu", "vendetta", "Vendetta", "Asia, 2 players, version U", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"vendetta2pd", "vendetta", "Vendetta", "Asia, 2 players, version D", 1991, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"orius", "xexex", "Xexex", "USA, Orius, UAA", 1991, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"xexex", "", "Xexex", "Europe, EAA", 1991, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"xexexj", "xexex", "Xexex", "Japan, JAA", 1991, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"xexexa", "xexex", "Xexex", "Asia, AAA", 1991, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"asterix", "", "Asterix", "Europe, EAD", 1992, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"asterixeac", "asterix", "Asterix", "Europe, EAC", 1992, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"asterixeaa", "asterix", "Asterix", "Europe, EAA", 1992, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"asterixj", "asterix", "Asterix", "Japan, JAD", 1992, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"asterixaad", "asterix", "Asterix", "Asia, AAD", 1992, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"buckyuab", "bucky", "Bucky O'Hare", "USA, UAB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"bucky", "", "Bucky O'Hare", "Europe, EAB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"buckyea", "bucky", "Bucky O'Hare", "Europe, EA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"buckyjaa", "bucky", "Bucky O'Hare", "Japan, JAA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"buckyaab", "bucky", "Bucky O'Hare", "Asia, AAB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"buckyaa", "bucky", "Bucky O'Hare", "Asia, AA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gijoeu", "gijoe", "G.I. Joe", "USA, UAB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gijoeua", "gijoe", "G.I. Joe", "USA, UAA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gijoe", "", "G.I. Joe", "World, EAB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gijoeea", "gijoe", "G.I. Joe", "World, EB8, prototype?", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gijoej", "gijoe", "G.I. Joe", "Japan, JAA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gijoea", "gijoe", "G.I. Joe", "Asia, AAB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gijoeaa", "gijoe", "G.I. Joe", "Asia, AA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"lethalen", "", "Lethal Enforcers", "USA, UAE, 1992/11/19", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"lethalenub", "lethalen", "Lethal Enforcers", "USA, UAB, 1992/09/01", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"lethalenua", "lethalen", "Lethal Enforcers", "USA, UAA, 1992/08/17", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"lethalenux", "lethalen", "Lethal Enforcers", "USA, hacked or prototype, 1992/08/06", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"lethaleneae", "lethalen", "Lethal Enforcers", "Europe, EAE, 1992/11/19", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"lethalenead", "lethalen", "Lethal Enforcers", "Europe, EAD, 1992/11/11", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"lethaleneab", "lethalen", "Lethal Enforcers", "Europe, EAB, 1992/10/14", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"lethaleneaa", "lethalen", "Lethal Enforcers", "Europe, EAA, 1992/09/09", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"lethalenj", "lethalen", "Lethal Enforcers", "Japan, JAD, 1992/12/04", 1992, "Konami 2D", "Light gun, %d button", 1, 2, NULL},
+    {"moomesauac", "moomesa", "Wild West C.O.W.-Boys of Moo Mesa", "USA, UAC", 1992, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"moomesauab", "moomesa", "Wild West C.O.W.-Boys of Moo Mesa", "USA, UAB", 1992, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"moomesa", "", "Wild West C.O.W.-Boys of Moo Mesa", "Europe, EAB", 1992, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"moomesaaab", "moomesa", "Wild West C.O.W.-Boys of Moo Mesa", "Asia, AAB", 1992, "Konami 2D", "Joystick, %d buttons", 2, 4, NULL},
+    {"xmenu", "xmen", "X-Men", "USA, 4 players, UBB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"xmenua", "xmen", "X-Men", "USA, 4 players, UEB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"xmen2pu", "xmen", "X-Men", "USA, 2 players, UAB", 1992, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"xmen", "", "X-Men", "Europe, 4 players, EBA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"xmen2pe", "xmen", "X-Men", "Europe, 2 players, EAA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"xmenj", "xmen", "X-Men", "Japan, 4 players, JBA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"xmenja", "xmen", "X-Men", "Japan, 4 players, JEA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"xmen2pj", "xmen", "X-Men", "Japan, 2 players, JAA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"xmena", "xmen", "X-Men", "Asia, 4 players, AEA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"xmenaa", "xmen", "X-Men", "Asia, 4 players, ADA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"xmen2pa", "xmen", "X-Men", "Asia, 2 players, AAA", 1992, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"gaiapolsu", "gaiapols", "Gaiapolis", "USA, UAF", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gaiapols", "", "Gaiapolis", "Europe, EAF", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"gaiapolsj", "gaiapols", "Gaiapolis", "Japan, JAF", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"mtlchampu", "mtlchamp", "Martial Champion", "USA, UAE", 1993, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"mtlchampu1", "mtlchamp", "Martial Champion", "USA, UAD", 1993, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"mtlchamp", "", "Martial Champion", "Europe, EAB", 1993, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"mtlchamp1", "mtlchamp", "Martial Champion", "Europe, EAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"mtlchampj", "mtlchamp", "Martial Champion", "Japan, JAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"mtlchampa", "mtlchamp", "Martial Champion", "Asia, AAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 2, NULL},
+    {"metamrphu", "metamrph", "Metamorphic Force", "USA, UAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"metamrph", "", "Metamorphic Force", "Europe, EAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"metamrphe", "metamrph", "Metamorphic Force", "Europe, EAA, alternate", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"metamrphj", "metamrph", "Metamorphic Force", "Japan, JAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"metamrpha", "metamrph", "Metamorphic Force", "Asia, AAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"mmaulersu", "mmaulers", "Monster Maulers", "USA, UAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"mmaulers", "", "Monster Maulers", "Europe, EAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"dadandrn", "mmaulers", "Monster Maulers", "Japan, Kyukyoku Sentai Dadandarn, JAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"mystwarru", "mystwarr", "Mystic Warriors", "USA, UAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"mystwarr", "", "Mystic Warriors", "Europe, EAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"mystwarrj", "mystwarr", "Mystic Warriors", "Japan, JAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"mystwarra", "mystwarr", "Mystic Warriors", "Asia, AAB", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"mystwarraa", "mystwarr", "Mystic Warriors", "Asia, AAA", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"prmrsocr", "", "Premier Soccer", "Europe, EAB", 1993, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"prmrsocrj", "prmrsocr", "Premier Soccer", "Japan, JAB", 1993, "Konami 2D", "Joystick, %d buttons", 2, 2, NULL},
+    {"rungunuba", "rungun", "Run and Gun", "USA, UBA, 1993/10/8", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"rungun", "", "Run and Gun", "Europe, EAA, 1993/10/8", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"runguna", "rungun", "Run and Gun", "Europe, EAA, 1993/10/4", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"rungunb", "rungun", "Run and Gun", "Europe, EAA, 1993/9/10, prototype?", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"slmdunkj", "rungun", "Run and Gun", "Japan, Slam Dunk, JAA, 1993/10/8", 1993, "Konami 2D", "Joystick, %d buttons", 3, 4, NULL},
+    {"viostormu", "viostorm", "Violent Storm", "USA, UAC", 1993, "Konami 2D", "Joystick, %d buttons", 3, 3, NULL},
+    {"viostormub", "viostorm", "Violent Storm", "USA, UAB", 1993, "Konami 2D", "Joystick, %d buttons", 3, 3, NULL},
+    {"viostorm", "", "Violent Storm", "Europe, EAC", 1993, "Konami 2D", "Joystick, %d buttons", 3, 3, NULL},
+    {"viostormeb", "viostorm", "Violent Storm", "Europe, EAB", 1993, "Konami 2D", "Joystick, %d buttons", 3, 3, NULL},
+    {"viostormj", "viostorm", "Violent Storm", "Japan, JAC", 1993, "Konami 2D", "Joystick, %d buttons", 3, 3, NULL},
+    {"viostorma", "viostorm", "Violent Storm", "Asia, AAC", 1993, "Konami 2D", "Joystick, %d buttons", 3, 3, NULL},
+    {"viostormab", "viostorm", "Violent Storm", "Asia, AAB", 1993, "Konami 2D", "Joystick, %d buttons", 3, 3, NULL},
+    {"cryptklr", "", "Crypt Killer", "USA, UAA", 1995, "GQ", "Light gun, %d button", 1, 3, "420uaa04"},
 };
 
 /* the set: a path's file name without its folder and extension (gradius4.zip, gradius4.7z, gradius4); -1 not listed */
@@ -314,6 +473,27 @@ bool konami_handbrake_game(const char *path)
 {
     const int i = find(path);
     return i >= 0 && strstr(GAMES[i].controls, "handbrake") != NULL;
+}
+
+/* The cabinets for four without Start buttons: a player with a coin in starts with a button, which Options presses too */
+bool konami_no_start_game(const char *path)
+{
+    static const char *const SETS[] = {
+        "esckids", "ssriders", "ssriderseaa", "ssridersjac", "ssridersjad", "ssridersuab", "ssridersuac", "tmht",
+        "tmht24pe", "tmhta", "tmhtb", "tmnt", "tmnt2", "tmnta", "tmntj", "tmntu", "tmntua", "tmntub", "tmntuc",
+        "vendetta", "vendettan", "vendettar", "vendettaun", "vendettaz"};
+    const int i = find(path);
+    for (size_t k = 0; i >= 0 && k < sizeof(SETS) / sizeof(SETS[0]); ++k)
+        if (!strcmp(GAMES[i].name, SETS[k]))
+            return true;
+    return false;
+}
+
+/* a 2D board: it starts in seconds, and its title may stay too dark to tell from its checks */
+bool konami_2d_game(const char *path)
+{
+    const int i = find(path);
+    return i >= 0 && !strcmp(GAMES[i].board, "Konami 2D");
 }
 
 /* GTI Club 2's cars roll over in sharp turns at full lock, on the cabinet too (its demo shows it off: "ROLLING") */

@@ -405,6 +405,7 @@ static struct
     int thump;             /* frames of rumble left, for the hit */
     bool own_sight;        /* the game draws its own crosshair (Silent Scope EX) */
     bool bombs;            /* the gun's second button is a bomb */
+    bool no_start;         /* the cabinet has no Start buttons: Options presses Cross */
     float wheel[SwanStationPS5_MAX_PADS]; /* where the wheel is, -1..1 (steer) */
     bool rim;              /* a racing wheel plays the game (platform/wheel.h) */
     bool motor;            /* the game has driven its steering motor */
@@ -445,6 +446,7 @@ void controls_start(const Game *g, const Settings *s)
     C.sword = g && konami_sword_game(g->path);
     C.own_sight = g && konami_own_sight_game(g->path);
     C.bombs = g && konami_bomb_game(g->path);
+    C.no_start = g && konami_no_start_game(g->path);
     C.golf = g && konami_golf_game(g->path) && s->lightgun != 1;
     C.stick_aim = s->lightgun == 1 || (C.sword && s->lightgun != 2);
 #endif
@@ -921,6 +923,8 @@ void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, f
             wheel_drive(p, s);
         if (C.golf && i == 0)
             update_golf(p, s, dt);
+        if (C.no_start && (p->buttons & BIT(BTN_START)))
+            p->buttons |= BIT(BTN_CROSS);
 #endif
         /* in every game when it's on; with a NeGcon the triggers are analog already: no digital remap */
         if (s->racing_triggers && C.special != 1 && !(C.gun && i < C.guns))

@@ -1,5 +1,5 @@
 /*
- * KonamiStation - the konami profile (make SYSTEM=konami): Konami's 3D arcade boards, 1995 to 2002, with a small part
+ * KonamiStation - the konami profile (make SYSTEM=konami): Konami's arcade boards, 1989 to 2002, with a small part
  * of MAME (MAME_SUBSET=konami tools/build-mame.sh; APP_CORE=stub for the test core). Its shelf is NaomiStation's and
  * Supermodel's: MAME's sets. A test build, with
  * the games' speed on screen.
@@ -21,12 +21,12 @@
 #define STATION_NO_QUICK_RESUME 1                      /* Quick resume off at first: MAME's states of these boards aren't sure to work */
 #define STATION_SPEED_READOUT 1                        /* Show FPS says the game's speed and how much faster it could run,
                                                         * and is on at first */
-#define STATION_ARCADE_SYSTEMS "Konami ZR107, GTI Club, NWK-TR, Hornet, Viper, M2 and System GX" /* under the logo as it starts */
+#define STATION_ARCADE_SYSTEMS "Konami's arcade boards, 1989 to 2002" /* under the logo as it starts */
 #define SwanStationPS5_NAME "KonamiStation"            /* identifiers: network requests' User-Agent, Vulkan's app name */
 #define SwanStationPS5_TITLE "KonamiStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98665"          /* also in systems/konami/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/KonamiStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.2.20" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.2.21" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "Konami"                   /* the system, in the interface's texts */
 #define STATION_CORE_NAME "MAME"                     /* the emulator */

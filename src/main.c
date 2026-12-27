@@ -83,6 +83,7 @@ static void arcade_cabinet_buttons(PadState *pads)
 
 #if defined(STATION_KONAMI)
 #include "arcade.h" /* konami_needs_setup, konami_analog_game */
+static double startup_limit = 120.0; /* seconds: the most of a game's startup that runs fast (startup_frame) */
 /* KonamiStation: a game that needs it (konami_needs_setup) is started once with the cabinet's Test held: a second in, the
  * board is reset with Test still held, and the game writes its EEPROM. Kept for each game in <user>/cabinet-setup.ini
  * once it has been held to its end and the game closed (MAME writes the EEPROM's file then) */
@@ -102,6 +103,7 @@ static void konami_setup_load(const Game *g)
     konami_setup_path(path, sizeof(path));
     konami_setup = konami_needs_setup(g->path) && !config_peek_bool_or(path, g->id, false) ? SETUP_START : SETUP_NONE;
     konami_setup_time = 0;
+    startup_limit = konami_2d_game(g->path) ? 20.0 : 120.0;
     app_konami_restarted();
 }
 
@@ -133,7 +135,7 @@ static void wheel_save(void)
 
 /* A game's startup (GTI Club counts its cabinet's checks down for most of a minute) runs as fast as the emulator can,
  * silent, until the game draws: its picture no longer text on black for half a second. Or a button is pressed, or two
- * minutes of the game's time have gone (it has stopped at an error, say). */
+ * minutes of the game's time have gone (it has stopped at an error, say); 20 seconds for a 2D board's game. */
 static bool startup_fast;
 static double startup_seconds; /* the game's own */
 static int startup_drawn;      /* its frames in a row that aren't text on black */
@@ -169,8 +171,8 @@ static bool startup_frame(void)
     startup_drawn = host_picture_lit() > 0.25f ? startup_drawn + 1 : 0;
     if (startup_drawn >= 30)
         startup_over("it drew its picture");
-    else if (startup_seconds > 120.0)
-        startup_over("two minutes had gone");
+    else if (startup_seconds > startup_limit)
+        startup_over("its time was up");
     return startup_fast;
 }
 

@@ -2,10 +2,10 @@
 
 # KonamiStation-PS5
 
-Konami's arcade boards of 1994 to 2002 on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
+Konami's arcade boards of 1989 to 2002 on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
 on the Station interface ([SwanStationPS5](https://github.com/darkxex/SwanStationPS5)'s, by AngelXex).
 
-**A test build**: the games of seven boards, with their speed on screen. MAME's PowerPC recompiler runs on the
+**A test build**: the games of eight boards, and of the 2D boards of 1989 to 1993, with their speed on screen. MAME's PowerPC recompiler runs on the
 console.
 
 | Game | Board | Sets (MAME 0.289), in the version menu's order |
@@ -59,6 +59,34 @@ console.
 | Daisu-Kiss | System GX | `daiskiss` |
 | Taisen Tokkae-dama | System GX | `tokkae` |
 | Winning Spike | System GX | `winspike`, `winspikea`, `winspikej` |
+| Cue Brick | 2D, 1989 | `cuebrick` |
+| M.I.A.: Missing in Action | 2D, 1989 | `mia`, `mia2` |
+| Teenage Mutant Ninja Turtles | 2D, 1989 | `tmntu`, `tmntua`, `tmntub`, `tmntuc`, `tmnt`, `tmht`, `tmhta`, `tmhtb`, `tmht2p`, `tmht2pa`, `tmnt2po`, `tmntj`, `tmnt2pj`, `tmnta` |
+| Lightning Fighters | 2D, 1990 | `lgtnfghtu`, `lgtnfght`, `trigon`, `lgtnfghta` |
+| Punk Shot | 2D, 1990 | `punkshot`, `punkshot2`, `punkshot2e`, `punkshotj`, `punkshot2a` |
+| Bells & Whistles | 2D, 1991 | `blswhstl`, `detatwin`, `blswhstla` |
+| Escape Kids | 2D, 1991 | `esckidsj`, `esckids` |
+| Sunset Riders | 2D, 1991 | `ssridersuda`, `ssridersuac`, `ssridersuab`, `ssridersubc`, `ssriders`, `ssriderseaa`, `ssridersebd`, `ssridersebc`, `ssridersjad`, `ssridersjac`, `ssridersjbd`, `ssridersadd`, `ssridersabd` |
+| Teenage Mutant Ninja Turtles: Turtles in Time | 2D, 1991 | `tmnt2`, `tmnt24pu`, `tmnt22pu`, `tmht24pe`, `tmht22pe`, `tmnt2o`, `tmnt2a` |
+| The Simpsons | 2D, 1991 | `simpsons`, `simpsons4pe`, `simpsons4pe2`, `simpsons2p`, `simpsons2p2`, `simpsons2p3`, `simpsons2pj`, `simpsons4pa`, `simpsons2pa` |
+| Thunder Cross II | 2D, 1991 | `thndrx2`, `thndrx2j`, `thndrx2a` |
+| Vendetta | 2D, 1991 | `vendettar`, `vendetta`, `vendettaun`, `vendetta2pw`, `vendetta2peba`, `vendetta2pun`, `vendettan`, `vendetta2pp`, `vendettaz`, `vendetta2pu`, `vendetta2pd` |
+| Xexex | 2D, 1991 | `orius`, `xexex`, `xexexj`, `xexexa` |
+| Asterix | 2D, 1992 | `asterix`, `asterixeac`, `asterixeaa`, `asterixj`, `asterixaad` |
+| Bucky O'Hare | 2D, 1992 | `buckyuab`, `bucky`, `buckyea`, `buckyjaa`, `buckyaab`, `buckyaa` |
+| G.I. Joe | 2D, 1992 | `gijoeu`, `gijoeua`, `gijoe`, `gijoeea`, `gijoej`, `gijoea`, `gijoeaa` |
+| Lethal Enforcers | 2D, 1992 | `lethalen`, `lethalenub`, `lethalenua`, `lethalenux`, `lethaleneae`, `lethalenead`, `lethaleneab`, `lethaleneaa`, `lethalenj` |
+| Wild West C.O.W.-Boys of Moo Mesa | 2D, 1992 | `moomesauac`, `moomesauab`, `moomesa`, `moomesaaab` |
+| X-Men | 2D, 1992 | `xmenu`, `xmenua`, `xmen2pu`, `xmen`, `xmen2pe`, `xmenj`, `xmenja`, `xmen2pj`, `xmena`, `xmenaa`, `xmen2pa` |
+| Gaiapolis | 2D, 1993 | `gaiapolsu`, `gaiapols`, `gaiapolsj` |
+| Martial Champion | 2D, 1993 | `mtlchampu`, `mtlchampu1`, `mtlchamp`, `mtlchamp1`, `mtlchampj`, `mtlchampa` |
+| Metamorphic Force | 2D, 1993 | `metamrphu`, `metamrph`, `metamrphe`, `metamrphj`, `metamrpha` |
+| Monster Maulers | 2D, 1993 | `mmaulersu`, `mmaulers`, `dadandrn` |
+| Mystic Warriors | 2D, 1993 | `mystwarru`, `mystwarr`, `mystwarrj`, `mystwarra`, `mystwarraa` |
+| Premier Soccer | 2D, 1993 | `prmrsocr`, `prmrsocrj` |
+| Run and Gun | 2D, 1993 | `rungunuba`, `rungun`, `runguna`, `rungunb`, `slmdunkj` |
+| Violent Storm | 2D, 1993 | `viostormu`, `viostormub`, `viostorm`, `viostormeb`, `viostormj`, `viostorma`, `viostormab` |
+| Crypt Killer | GQ | `cryptklr` |
 
 MAME marks the first three boards' and the System GX games as running with imperfect graphics or sound, the first three M2 games as
 running with imperfect timing, and Operation Thunder Hurricane, Silent Scope 1 and 2, Teraburst, Heat of Eleven '98,
@@ -106,6 +134,8 @@ The M2 games need their CD the same way, and no BIOS:
 | `heatof11` | `heatof11/703eaa02.chd` |
 | `btltryst` | `btltryst/636jac02.chd` |
 
+Crypt Killer needs its hard disk the same way, `cryptklr/420uaa04.chd`, and no BIOS.
+
 The System GX games need `konamigx.zip`, the board's BIOS, beside the zips. The other boards need no BIOS.
 
 The System GX games for two linked cabinets (Run and Gun 2, Rushing Heroes, Soccer Superstars, Versus Net Soccer) run as
@@ -116,10 +146,13 @@ played on a PC; the others are as MAME has them.
 On the other boards, NBA Play By Play, Teraburst, Operation Thunder Hurricane, Wave Shark, Battle Tryst and Heat of Eleven '98
 are among the games that run well on the console.
 
+The 2D games of 1989 to 1993 and Crypt Killer are as MAME has them: each one's board has been started on a PC with blank
+ROMs, and none has been played there or on the console yet.
+
 ## The startup
 
 A game's startup screens (GTI Club counts its checks down for most of a minute) run as fast as the console can, silent,
-until the game draws its picture, a button is pressed, or two minutes of the game's own time have gone.
+until the game draws its picture, a button is pressed, or two minutes of the game's own time have gone (20 seconds for the 2D games).
 
 ## The speed on screen
 
@@ -133,7 +166,7 @@ The touchpad is the coin and Options is Start in every game.
 
 | Game | DualSense |
 |---|---|
-| Gradius IV, NBA Play By Play, Tobe! Polystars, Heat of Eleven '98, Battle Tryst, the System GX games but Lethal Enforcers II | D-pad or left stick; Cross, Circle, Square: the three buttons |
+| Gradius IV, NBA Play By Play, Tobe! Polystars, Heat of Eleven '98, Battle Tryst, the System GX games but Lethal Enforcers II, the 2D games | D-pad or left stick; Cross, Circle, Square: the two or three buttons. Up to four controllers in the four-player games, each with its own coin and Start. On the cabinets without Start buttons (Turtles, Turtles in Time, Sunset Riders, Vendetta), Options presses the first button, which starts |
 | Solar Assault | left stick; Cross trigger, Circle missile, Square power up |
 | GTI Club | left stick steers, R2 gas, L2 brake, Square handbrake, R1 and L1 shift, Triangle automatic or manual |
 | Midnight Run, Winding Heat | left stick steers, R2 gas, L2 brake, R1 and L1 shift, Triangle automatic or manual |
@@ -146,7 +179,7 @@ The touchpad is the coin and Options is Start in every game.
 | Total Vice, Evil Night | the same as Jurassic Park III, without the escapes |
 | Jurassic Park III | point the controller to aim, R2 or Cross fires, L2, Square or a shot off the screen reloads, L3 centres the sight, L1 and R1 escape left and right (Settings > Controls > Gyro aiming off: the left stick aims, in every gun game; Trigger effects: R2's click on or off) |
 | Operation Thunder Hurricane, Teraburst | the same as Jurassic Park III, without the escapes; L2 or Square throws a bomb |
-| Lethal Enforcers II | the same, without the escapes |
+| Lethal Enforcers 1 and 2, Crypt Killer | the same, without the escapes |
 | Warzaid | the same as Jurassic Park III; reloading holds up the shield |
 | Police 911 1 and 2 | point the controller to aim, R2 or Cross fires; the left or right stick leans, L1 and R1 lean all the way, and L2 or Square, held, ducks; being behind cover reloads (Gyro aiming off: the right stick leans) |
 | Silent Scope 1, 2, EX and Fortune Hunter | point the controller to aim, R2 or Cross fires; L2 or Square, held, looks through the scope (Fortune Hunter's Prize Mode shows its scope all the time) |

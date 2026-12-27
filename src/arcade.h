@@ -38,6 +38,8 @@ bool konami_gun_game(const char *path); /* its cabinet has a light gun */
 bool konami_sword_game(const char *path); /* Tsurugi: a sword, aimed as a gun is */
 bool konami_golf_game(const char *path); /* Mocap Golf: a golf club */
 bool konami_own_sight_game(const char *path); /* a gun game that draws its own crosshair */
+bool konami_no_start_game(const char *path); /* a cabinet without Start buttons: a player starts with a button */
+bool konami_2d_game(const char *path); /* one of the 2D boards of 1989 to 1993 */
 bool konami_bomb_game(const char *path); /* a gun game whose second button throws a bomb, not reloads */
 bool konami_wheel_game(const char *path); /* its cabinet has a steering wheel */
 bool konami_handlebar_game(const char *path); /* Jet Wave: a handlebar, which a racing wheel can stand for */
