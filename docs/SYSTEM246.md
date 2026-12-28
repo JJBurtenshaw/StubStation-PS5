@@ -252,7 +252,7 @@ Time Crisis 3 (NM00012), with its files on a PC:
 - **Leaving a game (0.3.8)**: the title was started again with the screen, sound and pads still open; once, after Time Crisis 3,
   the screen stayed black. They are closed first (`restart_after_release` in `main.c`), with a watch that asks for the restart
   anyway after 6 s, and each step is in the log. The cause of that black screen isn't proven.
-- Its list of pipelines has 328, from the attract film and the first stage's first areas.
+- Time Crisis 3's list of pipelines has 328, from the attract film and the first stage's first areas.
 
 ## Step 8: save states
 
