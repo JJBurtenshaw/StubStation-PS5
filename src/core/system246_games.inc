@@ -48,6 +48,7 @@
     {"NM00046", "Taiko Drum Master 11 - Asian Edition", "System 256", "DVD", "Taiko drums", "", 0},
     {"NM00047", "Ace Driver 3 - Final Turn", "System 256", "HDD", "Steering wheel and pedals", "", 0},
     {"NM00048", "Fate - Unlimited Codes", "System 246", "HDD", "Joystick and buttons", "Capcom / Type-Moon / Cavia / 8ing", 2008},
+    {"NM00051", "Taiko Drum Master 12", "System 256", "HDD", "Taiko drums", "Namco", 2008},
     {"NM00052", "Mobile Suit Gundam - Gundam vs. Gundam NEXT", "System 256", "HDD", "Joystick and buttons", "Bandai / Capcom", 2009},
     {"NM00053", "Taiko Drum Master 12 - Asian Edition Taiwan", "System 256", "HDD", "Taiko drums", "", 0},
     {"NM00054", "Taiko Drum Master 12 - Asian Edition", "System 256", "HDD", "Taiko drums", "", 0},

@@ -68,7 +68,7 @@ without fastmem when one is refused; the app's log has the answer and the time.
 
 - `pcsx2x6_libretro.cpp`: the core. PCSX2X6 runs on its own threads and is held at each vertical blank until `retro_run`
   asks for the next frame. It writes the `.acgame` file PCSX2X6 starts from, copies the dongle to the save folder (the
-  board writes to it) and finds the disc beside it: `.chd`, then `.iso`, then `.iso.gz`.
+  board writes to it) and finds the disc or hard disk image beside it (`MediaFinder.h`).
 - `GSDeviceMemory.cpp`: the software renderer's output, merged and deinterlaced on the CPU, for Settings
   > Graphics > Renderer: CPU. The GPU's is Vulkan (step 5, below).
 - `patches/0001`: the build's hooks, the memory device, the sound, a 2 MB BIOS. `patches/0002`: arcade discs read from a
@@ -181,6 +181,26 @@ In the test menu the D-pad moves; Circle (light guns) or Square (the rest) is th
 No game of the first three kinds was at hand. On a PC the I/O board was asked, as a game asks it, for its switches, analog
 channels and gun positions while a test frontend aimed and pressed: Time Crisis 3 and 4, Vampire Night, Cobra, a Taiko, THE
 IDOLM@STER and Battle Gear 3 each got the values PCSX2X6's code says the game expects. The games themselves are untested.
+
+## A folder of the whole set
+
+A user's list of 90-odd dongles and their images (0.3.3) showed what 0.3.2 couldn't start:
+
+- Hard disk games (16 of the 50-odd): only `.chd`, `.iso` and `.iso.gz` were looked for. `.img` and `.img.gz` are too now. What a
+  game writes goes to `<saves>/pcsx2x6/<number>/<image's name>.writes` (`HddWrites` in `patches/0004`), so the image is never
+  changed; before, writes to a `.gz` or a CHD were dropped and an unzipped image was written to. Checked with a made-up 6 GB
+  disk, plain and zipped, not with a game yet.
+- The index of a mostly empty disk: a point of 32 KB for every 4 MB would be 640 MB for 80 GB. A point is now also at least
+  64 KB of the zipped file after the last.
+- The disc for a dongle where there are several (`MediaFinder.h`): Tekken 5.1's TE53 takes TE52's DVD, a Station's dongle never
+  a Tower's disc, and a "[Firmware Updater]" CD is never the game's. For a Ver.A dongle the newest disc is taken (MAME pairs
+  Soul Calibur II, Soul Calibur III and Tekken 5 DR so), for another the disc of its letter.
+- Technic Beat's dongle says NM00003, Vampire Night's number: PCSX2X6 calls it NM10003, and so does the app.
+- NM00051 (Taiko 12) was missing from the game list.
+
+**CDs.** Smash Court (NM00006), Wangan Midnight R (NM00005) and Vampire Night (NM00003), from the same set, are damaged alike:
+each 2048-byte sector is a Mode 2 one's 8-byte subheader and the first 2040 bytes of its data. The last 8 are nowhere in the
+file. With zeros for them Vampire Night gets to its notice and then crashes. Its `.chd` or a raw dump is needed.
 
 ## Step 8: save states
 

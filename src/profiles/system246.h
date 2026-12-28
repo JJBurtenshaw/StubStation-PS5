@@ -21,7 +21,7 @@
 #define SwanStationPS5_TITLE "SystemStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA97246"            /* also in systems/system246/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/SystemStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.3.2" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.3.3" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "System 246"               /* the system, in the interface's texts */
 #if defined(STATION_PCSX2X6)
@@ -58,7 +58,7 @@
 #define STATION_BEZEL_FOLDER ""
 
 /* The empty shelf's lines (src/ui/coverflow.c) */
-#define STATION_SHELF_TIP "Copy your games (each dongle's dump and its disc's .chd, .iso or .iso.gz, both named by the NM number) over FTP, or add NFS shares in Settings > System."
+#define STATION_SHELF_TIP "Copy your games (each dongle's dump and its disc's or hard disk's .chd, .iso or .img, zipped or not, both named by the NM number) over FTP, or add NFS shares in Settings > System."
 #define STATION_DRIVES_TIP "Also: SystemStation or system246 folders in /mnt/usb0, /mnt/ext1"
 #define STATION_BIOS_TIP "The games need an arcade (COH-H) BIOS, under any name: %s/"
 

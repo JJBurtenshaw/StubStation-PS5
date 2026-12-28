@@ -1,9 +1,9 @@
 /*
  * SystemStation's game list: every Namco System 246, 256 and Super System 256 game that PCSX2X6 knows, by its NM number
  * (system246_games.inc, made by tools/make-system246-games.py). A game on the shelf is its dongle's dump, whose name
- * starts with that number, as it is or gzipped (.bin.gz); its CD, DVD or hard disk is a .chd, .iso or .iso.gz beside it,
- * in any mix. The rest of the dongle's name is its version,
- * and a game's dongles (its regions and revisions) are one game on the shelf.
+ * starts with that number, as it is or gzipped (.bin.gz); its CD, DVD or hard disk is a .chd, .iso or .img beside it, or
+ * either of those gzipped, in any mix. The rest of the dongle's name is its version, and a game's dongles (its regions
+ * and revisions) are one game on the shelf.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
 #include "../SwanStationPS5.h"
@@ -46,6 +46,15 @@ static const char *dongle_extension(const char *name)
     return NULL;
 }
 
+/* Whether a file's name starts with a game's number. Technic Beat's dongle says NM00003, Vampire Night's number: PCSX2X6
+ * calls it NM10003 (cores/pcsx2x6/MediaFinder.h does the same). */
+static bool has_number(const char *name, const char *number)
+{
+    const bool technic_beat = !strncasecmp(name, "NM00003", NUMBER_LEN) && name[NUMBER_LEN] &&
+                              !strncasecmp(name + NUMBER_LEN + 1, "TNB", 3);
+    return !strncasecmp(technic_beat ? "NM10003" : name, number, NUMBER_LEN) && !isdigit((unsigned char)name[NUMBER_LEN]);
+}
+
 const System246Game *system246_game(const char *path)
 {
     if (!path)
@@ -54,7 +63,7 @@ const System246Game *system246_game(const char *path)
     if (!dongle_extension(name))
         return NULL;
     for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]); ++i)
-        if (!strncasecmp(name, GAMES[i].number, NUMBER_LEN) && !isdigit((unsigned char)name[NUMBER_LEN]))
+        if (has_number(name, GAMES[i].number))
             return &GAMES[i];
     return NULL;
 }

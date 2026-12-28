@@ -22,6 +22,307 @@ index c9ab32c..b2173ac 100644
  	if (m_requestPtr.load(std::memory_order_acquire) == nullptr)
  		return m_amtRead;
  	std::unique_lock<std::mutex> lock(m_mtx);
+diff --git a/pcsx2/CDVD/zlib_indexed.h b/pcsx2/CDVD/zlib_indexed.h
+index 6cdd218..22a512a 100644
+--- a/pcsx2/CDVD/zlib_indexed.h
++++ b/pcsx2/CDVD/zlib_indexed.h
+@@ -225,6 +225,7 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+ 	int ret;
+ 	s64 totin, totout, totPrinted; /* our own total counters to avoid 4GB limit */
+ 	s64 last;                      /* totout value of last access point */
++	s64 lastin;                    /* SystemStation: and its totin */
+ 	struct access* index;               /* access points being generated */
+ 	z_stream strm;
+ 	unsigned char input[CHUNK];
+@@ -243,7 +244,7 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+ 	/* inflate the input, maintain a sliding window, and build an index -- this
+        also validates the integrity of the compressed data using the check
+        information at the end of the gzip or zlib stream */
+-	totin = totout = last = totPrinted = 0;
++	totin = totout = last = lastin = totPrinted = 0;
+ 	index = NULL; /* will be allocated by first addpoint() */
+ 	strm.avail_out = 0;
+ 	do
+@@ -294,9 +295,14 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+                entry point after the zlib or gzip header, and assures that the
+                index always has at least one access point; we avoid creating an
+                access point after the last block by checking bit 6 of data_type
++
++               SystemStation: nor after less than two windows' worth of
++               compressed data, for an empty stretch of a hard disk image
++               (4 KB of the file for 4 MB) is as quick to inflate as to seek
++               in: a mostly empty 80 GB one would need 640 MB of windows
+              */
+ 			if ((strm.data_type & 128) && !(strm.data_type & 64) &&
+-				(totout == 0 || totout - last > span))
++				(totout == 0 || (totout - last > span && totin - lastin >= 2 * WINSIZE)))
+ 			{
+ 				index = addpoint(index, strm.data_type & 7, totin,
+ 								 totout, strm.avail_out, window);
+@@ -306,6 +312,7 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+ 					goto build_index_error;
+ 				}
+ 				last = totout;
++				lastin = totin;
+ 			}
+ 		} while (strm.avail_in != 0);
+ 		if (GzipIndexProgress && !GzipIndexProgress(totin))
+diff --git a/pcsx2/DEV9/ACATA_IO.cpp b/pcsx2/DEV9/ACATA_IO.cpp
+index 01499c0..5d85cc9 100644
+--- a/pcsx2/DEV9/ACATA_IO.cpp
++++ b/pcsx2/DEV9/ACATA_IO.cpp
+@@ -9,12 +9,15 @@
+ 
+ #include "ACATA.h"
+ #include "ACATA_IO_CHD.h"
++#include "ACSRAM.h"
+ #include "CDVD/GzippedFileReader.h"
+ #include "common/Error.h"
++#include "common/Path.h"
+ #include "common/StringUtil.h"
+ 
+ #include <cstring>
+ #include <memory>
++#include <unordered_map>
+ #include <utility>
+ #include <vector>
+ 
+@@ -45,12 +48,148 @@ ChdImage CHD;
+ static std::unique_ptr<GzippedFileReader> s_gz;
+ static std::mutex s_gz_mutex; // the I/O thread and the CPU thread both read
+ static constexpr u32 GZ_BLOCK = 16; // what sector units of every layout are a multiple of, and a DVD's offset fits in
++static constexpr u32 HDD_BLOCK = 512; // a hard disk's: the reader counts its blocks in 32 bits
++static u32 s_gz_block = GZ_BLOCK;
++
++// SystemStation: what a game writes to its hard disk, kept in a file of its own in the game's folder, so that the image
++// is never changed and may be zipped, a CHD, or on a read-only share. The file is a header, then each sector written, once:
++// its number and its 512 bytes.
++class HddWrites
++{
++public:
++	bool Open(const std::string& path, s64 image_size)
++	{
++		std::lock_guard lock(m_mutex);
++		m_slots.clear();
++		m_file = FileSystem::OpenManagedCFile(path.c_str(), "r+b");
++		if (!m_file)
++			m_file = FileSystem::OpenManagedCFile(path.c_str(), "w+b");
++		if (!m_file)
++			return false;
++		Header header;
++		const s64 size = FileSystem::FSize64(m_file.get());
++		if (size >= static_cast<s64>(sizeof(header)))
++		{
++			const Header expected(image_size);
++			if (std::fread(&header, sizeof(header), 1, m_file.get()) != 1 || std::memcmp(&header, &expected, sizeof(header)) != 0)
++			{
++				m_file.reset();
++				return false; // not this image's: left as it is
++			}
++			// a last one cut short is written over
++			const u32 count = static_cast<u32>((size - sizeof(header)) / sizeof(Record));
++			for (u32 slot = 0; slot < count; slot++)
++			{
++				u32 lba;
++				if (FileSystem::FSeek64(m_file.get(), Offset(slot), SEEK_SET) != 0 || std::fread(&lba, sizeof(lba), 1, m_file.get()) != 1)
++				{
++					m_file.reset();
++					return false;
++				}
++				m_slots[lba] = slot;
++			}
++			m_count = count;
++			return true;
++		}
++		header = Header(image_size);
++		m_count = 0;
++		if (FileSystem::FSeek64(m_file.get(), 0, SEEK_SET) != 0 || std::fwrite(&header, sizeof(header), 1, m_file.get()) != 1 ||
++			std::fflush(m_file.get()) != 0)
++		{
++			m_file.reset();
++			return false;
++		}
++		return true;
++	}
++
++	void Close()
++	{
++		std::lock_guard lock(m_mutex);
++		m_file.reset();
++		m_slots.clear();
++	}
++
++	size_t Count() const { return m_slots.size(); }
++
++	// Puts what was written over what the image has
++	bool Read(s64 lba, u32 count, u8* data)
++	{
++		std::lock_guard lock(m_mutex);
++		if (!m_file || m_slots.empty())
++			return true;
++		for (u32 i = 0; i < count; i++)
++		{
++			const auto found = m_slots.find(static_cast<u32>(lba + i));
++			if (found == m_slots.end())
++				continue;
++			if (FileSystem::FSeek64(m_file.get(), Offset(found->second) + sizeof(u32), SEEK_SET) != 0 ||
++				std::fread(data + static_cast<size_t>(i) * SECTOR, SECTOR, 1, m_file.get()) != 1)
++				return false;
++		}
++		return true;
++	}
++
++	bool Write(s64 lba, u32 count, const u8* data)
++	{
++		std::lock_guard lock(m_mutex);
++		if (!m_file)
++			return false;
++		for (u32 i = 0; i < count; i++)
++		{
++			Record record;
++			record.lba = static_cast<u32>(lba + i);
++			std::memcpy(record.data, data + static_cast<size_t>(i) * SECTOR, SECTOR);
++			const auto found = m_slots.find(record.lba);
++			const u32 slot = (found != m_slots.end()) ? found->second : m_count;
++			if (FileSystem::FSeek64(m_file.get(), Offset(slot), SEEK_SET) != 0 || std::fwrite(&record, sizeof(record), 1, m_file.get()) != 1)
++				return false;
++			if (found == m_slots.end())
++				m_slots[record.lba] = m_count++;
++		}
++		return std::fflush(m_file.get()) == 0;
++	}
++
++private:
++	static constexpr u32 SECTOR = 512;
++	struct Record
++	{
++		u32 lba;
++		u8 data[SECTOR];
++	};
++	static_assert(sizeof(Record) == 516);
++	struct Header
++	{
++		char magic[8] = {'X', '6', 'H', 'D', 'D', 'W', '0', '1'};
++		s64 image_size = 0;
++		Header() = default;
++		explicit Header(s64 size) : image_size(size) {}
++	};
++	static s64 Offset(u32 slot) { return static_cast<s64>(sizeof(Header)) + static_cast<s64>(slot) * static_cast<s64>(sizeof(Record)); }
++
++	std::mutex m_mutex;
++	FileSystem::ManagedCFilePtr m_file;
++	std::unordered_map<u32, u32> m_slots; // where in the file each sector is
++	u32 m_count = 0;
++};
++static HddWrites s_hdd_writes;
++
++static bool IsHdd() { return ACATA::MediaType == ACMEDIATYPE::ACHDD; }
++
++static bool ReadImageItself(s64 pos, void* dst, size_t len);
+ 
+ bool ACATA::TH::HasImage() {
+ 	return IMAGE != nullptr || s_gz != nullptr;
+ }
+ 
+ bool ACATA::TH::ReadImage(s64 pos, void* dst, size_t len) {
++	if (!ReadImageItself(pos, dst, len))
++		return false;
++	return !IsHdd() || s_hdd_writes.Read(pos / HDD_BLOCK, static_cast<u32>(len / HDD_BLOCK), static_cast<u8*>(dst));
++}
++
++static bool ReadImageItself(s64 pos, void* dst, size_t len) {
++	using ACATA::TH::IMAGE;
++	const u32 GZ_BLOCK = s_gz_block;
+ 	if (!s_gz)
+ 		return IMAGE && FileSystem::FSeek64(IMAGE, pos, SEEK_SET) == 0 && std::fread(dst, 1, len, IMAGE) == len;
+ 
+@@ -86,6 +225,8 @@ void ACATA::TH::IO_Read(u32* addr, u32 size) {
+ 			pxAssert(false);
+ 			abort();
+ 		}
++		if (IsHdd() && !s_hdd_writes.Read(lba, nsector, reinterpret_cast<u8*>(addr)))
++			Console.ErrorFmt("ACATA: can't read what was written to the hard disk at lba:{} nsector:{}", lba, nsector);
+ 
+ 	} else {
+ 		//Console.WriteLn("%s: from %08X, len %08x", __FUNCTION__, pos, (size2));
+@@ -102,22 +243,11 @@ void ACATA::TH::IO_Read(u32* addr, u32 size) {
+ }
+ 
+ void ACATA::TH::IO_Write(u32* addr, u32 size) {
+-	if (IMAGE) {
+-		const s64 lba = ACATA::TH::LBA;
+-		const u64 pos = lba * ACATA::TH::sectorsize;
+-		u64 size2 = (u64)sectorsize * nsector;
+-		if (size != size2)
+-			Console.Error("%s> mismatch %ld vs %ld", __FUNCTION__, size, size2);
+-		if (FileSystem::FSeek64(IMAGE, pos, SEEK_SET) != 0) {
+-			Console.ErrorFmt("ACATA:IO_Write: failed to seek pos:{}", pos);
+-			return;
+-		}
+-		if (std::fwrite(addr, sectorsize, nsector, IMAGE) != static_cast<size_t>(nsector)) {
+-			Console.ErrorFmt("ACATA:IO_Write: size:{} at:{} failed", size2, pos);
+-			return;
+-		}
+-		std::fflush(IMAGE);
+-	} else Console.ErrorFmt("{}: skipping write due to compressed media", __FUNCTION__);
++	const u64 size2 = (u64)sectorsize * nsector;
++	if (size != size2)
++		Console.Error("%s> mismatch %u vs %llu", __FUNCTION__, size, static_cast<unsigned long long>(size2));
++	if (!IsHdd() || !s_hdd_writes.Write(LBA, nsector, reinterpret_cast<const u8*>(addr)))
++		Console.ErrorFmt("ACATA:IO_Write: size:{} at lba:{} failed", size2, LBA);
+ }
+ 
+ static bool probe_at(s64 pos, u8* dst, u32 len) {
+@@ -188,14 +318,15 @@ int ACATA::TH::IO_OpenImage() {
+ 	} else if (StringUtil::EndsWithNoCase(ACATA::imgpath, ".gz")) {
+ 		Error error;
+ 		std::unique_ptr<GzippedFileReader> gz = std::make_unique<GzippedFileReader>();
+-		gz->SetBlockSize(GZ_BLOCK);
++		s_gz_block = IsHdd() ? HDD_BLOCK : GZ_BLOCK;
++		gz->SetBlockSize(s_gz_block);
+ 		if (!gz->Open(ACATA::imgpath, &error)) {
+ 			Console.ErrorFmt("ACATA: can't open gzipped image '{}': {}", ACATA::imgpath, error.GetDescription());
+-			open_error = "This .gz disc image can't be read: " + error.GetDescription();
++			open_error = "This .gz image can't be read: " + error.GetDescription();
+ 			return EIO;
+ 		}
+ 		s_gz = std::move(gz);
+-		IMAGESIZE = static_cast<s64>(s_gz->GetBlockCount()) * GZ_BLOCK;
++		IMAGESIZE = static_cast<s64>(s_gz->GetBlockCount()) * s_gz_block;
+ 		if ((ACATA::MediaType == ACMEDIATYPE::ACCD || ACATA::MediaType == ACMEDIATYPE::ACDVD) && !DetectDiscImageLayout()) {
+ 			s_gz->Close();
+ 			s_gz.reset();
+@@ -203,10 +334,7 @@ int ACATA::TH::IO_OpenImage() {
+ 		}
+ 		Console.WriteLn("%s: gzipped image opened ok", __FUNCTION__);
+ 	} else {
+-    	ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "r+b");
+-
+-		if (!ACATA::TH::IMAGE)
+-			ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "rb");
++		ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "rb"); // SystemStation: never written to (HddWrites)
+ 
+ 		if (!ACATA::TH::IMAGE) {
+ 			Console.ErrorFmt("{}> fail to fopen '{}' w/ error {} '{}'", __FUNCTION__, ACATA::imgpath, errno, strerror(errno));
+@@ -226,10 +354,18 @@ int ACATA::TH::IO_OpenImage() {
+ 		}
+ 		Console.WriteLn("%s: image opened ok", __FUNCTION__);
+ 	}
++	if (IsHdd()) {
++		const std::string writes = Path::Combine(Path::GetDirectory(ACSRAM::filepath), std::string(Path::GetFileName(ACATA::imgpath)) + ".writes");
++		if (s_hdd_writes.Open(writes, IMAGESIZE))
++			Console.WriteLnFmt("ACATA: hard disk of {} sectors, {} of them written by the game: '{}'", IMAGESIZE / HDD_BLOCK, s_hdd_writes.Count(), writes);
++		else
++			Console.ErrorFmt("ACATA: can't keep what the game writes to its hard disk in '{}'", writes);
++	}
+ 	return 0;
+ }
+ 
+ int ACATA::TH::IO_CloseImage() {
++	s_hdd_writes.Close();
+ 	if (isCHD) {
+ 		Console.WriteLn("%s CHD", __FUNCTION__);
+ 		CHD.Close();
 diff --git a/pcsx2/DEV9/ACJV.cpp b/pcsx2/DEV9/ACJV.cpp
 index bf68f37..7738b1f 100644
 --- a/pcsx2/DEV9/ACJV.cpp

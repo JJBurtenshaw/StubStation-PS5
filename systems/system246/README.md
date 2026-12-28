@@ -9,8 +9,7 @@
 [NaomiStation](https://github.com/JJBurtenshaw/NaomiStation-PS5) and the others), for
 [PCSX2X6](https://github.com/PS2Homebrew-arcade/pcsx2x6), the PCSX2 fork that emulates these boards.
 
-**In development.** The emulator is in, drawing in software, and hasn't played a game on a PS5 yet. On a PC the same core plays
-Tekken 4. The plan and how far it is: [`docs/SYSTEM246.md`](docs/SYSTEM246.md).
+**In development.** Tekken 4 and Tekken 5 play at full speed on a PS5; most other games haven't been tried. The plan and how far it is: [`docs/SYSTEM246.md`](docs/SYSTEM246.md).
 
 ## What you need
 
@@ -19,7 +18,8 @@ Tekken 4. The plan and how far it is: [`docs/SYSTEM246.md`](docs/SYSTEM246.md).
   home screen from `/data/homebrew/PPSA97246/`.
 - **An FTP client**, such as etaHEN's FTP server on port 2121 with FileZilla.
 - **An arcade board's BIOS** (COH-H), dumped from a System 246 or 256. A home PS2's won't do.
-- **Your games**: each one's security dongle, dumped whole, and its CD, DVD or hard disk as a `.chd`, `.iso` or `.iso.gz`.
+- **Your games**: each one's security dongle, dumped whole, and its CD, DVD or hard disk as a `.chd`, `.iso` or `.img`,
+  or either of the last two gzipped.
 
 ## Getting started
 
@@ -36,7 +36,8 @@ emulator's) and the app's own log.
 
 A game is its dongle's dump, `.ps2` or `.bin`, as it is or gzipped (`.bin.gz`), its name starting with the game's NM number. The rest of the
 name is its version: a game with several dongles is one game on the shelf, and asks which as it starts. Its disc or hard
-disk is a `.chd`, `.iso` or `.iso.gz` beside it, its name starting with the same number, and isn't on the shelf itself.
+disk is a `.chd`, `.iso`, `.iso.gz`, `.img` or `.img.gz` beside it, its name starting with the same number, and isn't on
+the shelf itself. Of several discs the app takes the one whose name fits the dongle's best.
 Zipped and unzipped files mix freely:
 
 ```text
@@ -45,6 +46,11 @@ Zipped and unzipped files mix freely:
 ├── NM00004 TEF1, Ver.C a025671226896a.bin.gz  Tekken 4, version "TEF1, Ver.C"
 └── NM00004 TEF1 DVD0 (DVD-ROM).iso.gz         its DVD
 ```
+
+What a game writes to its hard disk is kept in the app's save folder: your image isn't changed.
+
+**CD games:** some `.iso` dumps of these CDs have lost the last 8 bytes of every sector, and can't be repaired. The app says
+so ("a corrupted dump") rather than starting them: use another dump, such as a `.chd`.
 
 A `.chd` starts fastest: a `.gz` disc is read through once, the first time its game starts, to index it
 (under a minute for a DVD, with a bar that shows how far it is).

@@ -26,7 +26,7 @@ MAME_LINE = re.compile(r"[\s*](NM\d{5})\??\s+\S+(?: \S+)*\s{2,}(\S+(?: \S+)*) (\
 
 
 def index_games(text):
-    for m in re.finditer(r"^(NM\d{5}):\n((?:[ \t]+.*\n|\n)*)", text, re.M):
+    for m in re.finditer(r"^(NM\d{5}): *\n((?:[ \t]+.*\n|\n)*)", text, re.M):
         yield m.group(1), dict(re.findall(r"^  (\w+): *(.*?) *$", m.group(2), re.M))
 
 
