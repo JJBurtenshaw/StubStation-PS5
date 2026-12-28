@@ -4,7 +4,7 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.10. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
+**State: 0.1.11. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
 Arcade GP 2 (USA) since 0.1.7**, **Virtua Striker 4 Ver.2006 (Japan, Rev D, MAME's set on NFS shares) since 0.1.10**; both Mario Karts at full speed at 4x resolution (5 ms and 2.5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
 picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
 memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
@@ -82,6 +82,11 @@ asks for more fields. The GPU thread draws meanwhile, and its last finished fram
 
 The Vulkan device is the screen's until the app closes, so a game starts once in a process: quitting to the shelf and
 Reset start the app again (`STATION_RESTART_TO_RESET`), as in ChihiroStation. Save states load without that.
+
+As a game ends, Dolphin's core stops and the board's saves are written; Dolphin's own end (`UICommon::Shutdown`) is left
+out, as the process ends with the game. 0.1.10 crashed in it once on a console, leaving Virtua Striker 4 Ver.2006: a block
+of memory freed twice as the Wii's settings were written. The cause isn't known: AddressSanitizer finds nothing in the
+same steps on a PC.
 
 ## Games
 

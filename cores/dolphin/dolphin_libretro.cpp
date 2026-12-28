@@ -1282,8 +1282,9 @@ void retro_unload_game(void)
   g_field_hook.reset();
   g_frame_hook.reset();
   plat_wheel_force(false, 0, 0, 0, 0, 0, 0);
-  UICommon::ShutdownControllers();
-  UICommon::Shutdown();
+  /* The board's saves are on the disk now (Core::Shutdown). Dolphin's own end is left out: it only writes settings the
+   * app gives it at each start, the process ends here anyway (g_booted), and a console crashed in it (0.1.10, Virtua
+   * Striker 4 Ver.2006: a block of memory freed twice, as the Wii's settings were written). */
 }
 
 void retro_run(void)
