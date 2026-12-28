@@ -240,6 +240,18 @@ Settings > Controls > Light gun turns the aiming off, or on for any game; the cr
 touchscreen games: touch the touchpad where you want to touch the screen instead.
 When shots land beside the crosshair in an Atomiswave gun game, Move shots left or right corrects it, for each game.
 
+**Gun Survivor 2 Biohazard Code: Veronica** has one mounted gun, slid to walk and turned to look, on the two sticks:
+
+| DualSense | Mounted gun |
+|---|---|
+| Left stick | walk forwards and back, sidestep |
+| Right stick left / right | turn |
+| R2 | trigger |
+| L2, Cross | the gun's button: change weapon, pick up an item |
+| Options, Cross | start |
+
+The arcade game for two players was two linked cabinets; here it is for one. The new layout hasn't been tried on a console yet.
+
 **Adaptive triggers** (Settings > Controls): on, R2 clicks like a gun's trigger in the light gun games, and L2 and R2
 firm up like a brake and a gas pedal in the driving games. Off, they always move freely.
 
@@ -311,9 +323,10 @@ them: L3 and R3 never reach a game.
 ## Known limitations
 
 - **Beta.** Flycast runs without its JIT memory tricks (fastmem) for now, so some heavier games may be slow.
-- Games that need linked cabinets, satellite seats, a card reader or an online network can't be played, and are hidden
-  by default: Ferrari F355 Challenge, World Club Champion Football, Star Horse, Dragon Treasure, Driving Simulator and
-  others.
+- Games that need linked cabinets, satellite seats, an online network, cards to scan or a cabinet's own hardware can't
+  be played, or not as they were meant to be, and are hidden by default: Ferrari F355 Challenge, World Club Champion
+  Football, Star Horse, Derby Owners Club, Dragon Treasure, Driving Simulator, Mushiking, Dinosaur King, Love and Berry
+  and others.
 - The medal pushers (UNO the Medal, Puyo Puyo! The Medal Edition...) start, but their medals aren't simulated.
 - The controller doesn't rumble: Flycast sends none for these boards.
 
