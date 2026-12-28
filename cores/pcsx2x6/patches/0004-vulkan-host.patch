@@ -1,5 +1,5 @@
 diff --git a/bin/resources/GameIndex.yaml b/bin/resources/GameIndex.yaml
-index ed8232e..5afeb45 100644
+index ed8232e..495f537 100644
 --- a/bin/resources/GameIndex.yaml
 +++ b/bin/resources/GameIndex.yaml
 @@ -14,6 +14,7 @@ NM00001:
@@ -10,8 +10,173 @@ index ed8232e..5afeb45 100644
  NM00002:
    name: Bloody Roar 3
    region: System246
+@@ -99,6 +100,8 @@ NM00012:
+   bootprog: TC3LOAD
+   media: DVD
+   input: lightgun
++  gsHWFixes:
++    deinterlace: 8 # Adaptive, top field first: the films are interlaced
+ NM00013:
+   name: Mobile Suit Gundam Zeta - A.E.U.G. vs. Titans
+   region: System246
+diff --git a/bin/resources/shaders/vulkan/interlace.glsl b/bin/resources/shaders/vulkan/interlace.glsl
+index 4cb13d0..56d6b25 100644
+--- a/bin/resources/shaders/vulkan/interlace.glsl
++++ b/bin/resources/shaders/vulkan/interlace.glsl
+@@ -84,12 +84,17 @@ void ps_main3()
+ 	const int  field  = idx & 1;                                  // current field
+ 	const int  vres   = int(ZrH.z) >> 1;                          // vertical resolution of source texture
+ 	const int  lofs   = ((((vres + 1) >> 1) << 1) - vres) & bank; // line alignment offset for bank 1
+-	const int  vpos   = int(gl_FragCoord.y) + lofs;               // vertical position of destination texture
++	// SystemStation: a line of the picture can be several of the texture's (ZrH.y is a line's height, 1 / ZrH.z unless so)
++	const float line  = ZrH.y * ZrH.z;
++	const int  vpos   = (line > 1.5f) ? int((gl_FragCoord.y - float(bank * vres)) / line) :
++	                                    int(gl_FragCoord.y) + lofs; // vertical position of destination texture
+ 
+ 	// if the index of current destination line belongs to the current fiels we update it, otherwise
+ 	// we leave the old line in the destination buffer
++	// at the middle of its line: the edges have some of the lines beside it, the other field's
++	const float y     = (line > 1.5f) ? (float(vpos) + 0.5f) * line / float(vres) : v_tex.y;
+ 	if ((vpos & 1) == field)
+-		o_col0 = textureLod(samp0, v_tex, 0);
++		o_col0 = textureLod(samp0, vec2(v_tex.x, y), 0);
+ 	else
+ 		discard;
+ }
+@@ -98,7 +103,8 @@ void ps_main3()
+ 
+ // MAD shader - reconstruction
+ #ifdef ps_main4
+-void ps_main4()
++// tex: the place in the picture, vpos: which of its lines that is
++vec4 mad_reconstruct(const vec2 tex, const int vpos)
+ {
+ 	// we use the contents of the MAD frame buffer to reconstruct the missing lines from the current
+ 	// field.
+@@ -106,13 +112,12 @@ void ps_main4()
+ 	const int   idx          = int(ZrH.x);                         // buffer index passed from CPU
+ 	const int   bank         = idx >> 1;                           // current bank
+ 	const int   field        = idx & 1;                            // current field
+-	const int   vpos         = int(gl_FragCoord.y);                // vertical position of destination texture
+ 	const float sensitivity  = ZrH.w;                              // passed from CPU, higher values mean more likely to use weave
+ 	const vec3  motion_thr   = vec3(1.0, 1.0, 1.0) * sensitivity;  //
+ 	const vec2  bofs         = vec2(0.0f, 0.5f);                   // position of the bank 1 relative to source texture size
+ 	const vec2  vscale       = vec2(1.0f, 0.5f);                   // scaling factor from source to destination texture
+ 	const vec2  lofs         = vec2(0.0f, ZrH.y) * vscale;         // distance between two adjacent lines relative to source texture size
+-	const vec2  iptr         = v_tex * vscale;                     // pointer to the current pixel in the source texture
++	const vec2  iptr         = tex * vscale;                       // pointer to the current pixel in the source texture
+ 
+ 	vec2 p_t0; // pointer to current pixel (missing or not) from most recent frame
+ 	vec2 p_t1; // pointer to current pixel (missing or not) from one frame back
+@@ -180,19 +185,19 @@ void ps_main4()
+ 	if ((vpos & 1) == field) // output coordinate present on current field
+ 	{
+ 		// output coordinate present on current field
+-		o_col0 = textureLod(samp0, p_t0, 0);
++		return textureLod(samp0, p_t0, 0);
+ 	}
+ 	else if ((iptr.y > 0.5f - lofs.y) || (iptr.y < 0.0 + lofs.y))
+ 	{
+ 		// top and bottom lines are always weaved
+-		o_col0 = cn;
++		return cn;
+ 	}
+ 	else
+ 	{
+ 		// missing line needs to be reconstructed
+ 		if(((mh_max > 0.0f) || (ml_max > 0.0f)) || (mc_max > 0.0f))
+ 			// high motion -> interpolate pixels above and below
+-			o_col0 = (hn + ln) / 2.0f;
++			return (hn + ln) / 2.0f;
+ 		else
+ 		{
+ 			// Check if it's completely static first, we don't need to mess with any of that.
+@@ -211,17 +216,34 @@ void ps_main4()
+ 
+ 				// The new centre line is a fair chunk different from those surrounding it, so quite likely incorrect.
+ 				if (mhln_max < 0.0f && mchn_max >= (mhln_max * 0.90f))
+-					o_col0 = (hn + ln) / 2.0f;
++					return (hn + ln) / 2.0f;
+ 				else
+ 					// low motion -> weave
+-					o_col0 = cn;
++					return cn;
+ 			}
+ 			else
+ 				// low motion -> weave
+-				o_col0 = cn;
++				return cn;
+ 		}
+ 	}
+ }
++
++void ps_main4()
++{
++	const float line = ZrH.y * ZrH.z; // SystemStation: a line's height in the texture's lines
++	if (line > 1.5f)
++	{
++		// each of the picture's lines rebuilt at its middle, and smooth from one to the next
++		const float last  = floor(ZrH.z / line + 0.5f) - 1.0f;
++		const float pos   = clamp(gl_FragCoord.y / line - 0.5f, 0.0f, last);
++		const float above = floor(pos);
++		const float below = min(above + 1.0f, last);
++		o_col0 = mix(mad_reconstruct(vec2(v_tex.x, (above + 0.5f) * ZrH.y), int(above)),
++			mad_reconstruct(vec2(v_tex.x, (below + 0.5f) * ZrH.y), int(below)), pos - above);
++	}
++	else
++		o_col0 = mad_reconstruct(v_tex, int(gl_FragCoord.y));
++}
+ #endif
+ 
+ #endif
+diff --git a/pcsx2/CDVD/GzippedFileReader.cpp b/pcsx2/CDVD/GzippedFileReader.cpp
+index c01c4b2..5230bea 100644
+--- a/pcsx2/CDVD/GzippedFileReader.cpp
++++ b/pcsx2/CDVD/GzippedFileReader.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "fmt/format.h"
+ 
++#include <algorithm>
++
+ bool (*GzipIndexProgress)(s64 done) = nullptr;
+ 
+ #define GZIP_ID "PCSX2.index.gzip.v1|"
+@@ -224,9 +226,18 @@ ThreadedFileReader::Chunk GzippedFileReader::ChunkForOffset(u64 offset)
+ 	}
+ 	else
+ 	{
+-		chunk.chunkID = static_cast<s64>(offset) / m_index->span;
+-		chunk.length = m_index->span;
+-		chunk.offset = static_cast<u64>(chunk.chunkID) * m_index->span;
++		// SystemStation: a chunk begins where the index has an access point, so that nothing before it is decompressed only to
++		// be thrown away. Points further apart than the span (little compressed data between them) have several chunks between.
++		Point* const end = m_index->list + m_index->have;
++		Point* const next = std::upper_bound(m_index->list + 1, end, static_cast<s64>(offset),
++			[](s64 value, const Point& point) { return value < point.out; });
++		const s64 start = next[-1].out;
++		const s64 stop = (next != end) ? next->out : m_index->uncompressed_size;
++		const s64 count = std::max<s64>((stop - start) / m_index->span, 1);
++		const s64 number = std::min((static_cast<s64>(offset) - start) / m_index->span, count - 1);
++		chunk.offset = start + number * m_index->span;
++		chunk.length = static_cast<u32>((number == count - 1) ? stop - static_cast<s64>(chunk.offset) : m_index->span);
++		chunk.chunkID = static_cast<s64>(chunk.offset);
+ 	}
+ 
+ 	return chunk;
+@@ -237,8 +248,8 @@ int GzippedFileReader::ReadChunk(void* dst, s64 chunkID)
+ 	if (chunkID < 0)
+ 		return -1;
+ 
+-	const s64 file_offset = chunkID * m_index->span;
+-	const u32 read_len = static_cast<u32>(std::min<s64>(m_index->uncompressed_size - file_offset, m_index->span));
++	const s64 file_offset = chunkID;
++	const u32 read_len = ChunkForOffset(static_cast<u64>(file_offset)).length;
+ 	return extract(m_src, m_index, file_offset, static_cast<unsigned char*>(dst), read_len, &m_z_state);
+ }
+ 
 diff --git a/pcsx2/CDVD/ThreadedFileReader.cpp b/pcsx2/CDVD/ThreadedFileReader.cpp
-index c9ab32c..b2173ac 100644
+index c9ab32c..d20ff76 100644
 --- a/pcsx2/CDVD/ThreadedFileReader.cpp
 +++ b/pcsx2/CDVD/ThreadedFileReader.cpp
 @@ -1,6 +1,9 @@
@@ -24,7 +189,55 @@ index c9ab32c..b2173ac 100644
  #include "ThreadedFileReader.h"
  #include "Host.h"
  
-@@ -372,6 +375,9 @@ void ThreadedFileReader::BeginRead(void* pBuffer, u32 sector, u32 count)
+@@ -149,12 +152,18 @@ ThreadedFileReader::Buffer* ThreadedFileReader::GetBlockPtr(const Chunk& block)
+ 		u64 offset = m_buffer[i].offset;
+ 		if (size && offset <= block.offset && offset + size >= block.offset + block.length)
+ 		{
+-			m_nextBuffer = (i + 1) % std::size(m_buffer);
++			MarkUsed(m_buffer[i]);
+ 			return m_buffer + i;
+ 		}
+ 	}
+ 
+-	Buffer& buf = m_buffer[m_nextBuffer];
++	Buffer* oldest = m_buffer;
++	for (Buffer& buffer : m_buffer)
++	{
++		if (buffer.used.load(std::memory_order_relaxed) < oldest->used.load(std::memory_order_relaxed))
++			oldest = &buffer;
++	}
++	Buffer& buf = *oldest;
+ 	{
+ 		// This can be called from both the read thread threads in ReadSync
+ 		// Calls from ReadSync are done with the lock already held to keep the read thread out
+@@ -175,7 +184,7 @@ ThreadedFileReader::Buffer* ThreadedFileReader::GetBlockPtr(const Chunk& block)
+ 	{
+ 		buf.offset = block.offset;
+ 		buf.size.store(size, std::memory_order_release);
+-		m_nextBuffer = (m_nextBuffer + 1) % std::size(m_buffer);
++		MarkUsed(buf);
+ 		return &buf;
+ 	}
+ 	return nullptr;
+@@ -234,6 +243,7 @@ bool ThreadedFileReader::TryCachedRead(void*& buffer, u64& offset, u32& size, co
+ 			continue;
+ 		if (buf.offset <= offset && buf.offset + bufsize > offset)
+ 		{
++			MarkUsed(buf);
+ 			u32 off = offset - buf.offset;
+ 			u32 cpysize = std::min(size, bufsize - off);
+ 			size_t read = CopyBlocks(buffer, static_cast<char*>(buf.ptr) + off, cpysize);
+@@ -302,6 +312,9 @@ int ThreadedFileReader::ReadSync(void* pBuffer, u32 sector, u32 count)
+ 		if (size > 0 && !m_running)
+ 		{
+ 			// Don't wait for read thread to start back up
++#ifdef PCSX2X6_LIBRETRO
++			const FrameCosts::Timer frame_cost(FrameCosts::disc);
++#endif
+ 			if (Decompress(pBuffer, offset, size))
+ 			{
+ 				offset += size;
+@@ -372,6 +385,9 @@ void ThreadedFileReader::BeginRead(void* pBuffer, u32 sector, u32 count)
  
  int ThreadedFileReader::FinishRead(void)
  {
@@ -34,6 +247,35 @@ index c9ab32c..b2173ac 100644
  	if (m_requestPtr.load(std::memory_order_acquire) == nullptr)
  		return m_amtRead;
  	std::unique_lock<std::mutex> lock(m_mtx);
+diff --git a/pcsx2/CDVD/ThreadedFileReader.h b/pcsx2/CDVD/ThreadedFileReader.h
+index 51f8317..dc60e1c 100644
+--- a/pcsx2/CDVD/ThreadedFileReader.h
++++ b/pcsx2/CDVD/ThreadedFileReader.h
+@@ -71,10 +71,13 @@ private:
+ 		u64 offset = 0;
+ 		std::atomic<u32> size{0};
+ 		u32 cap = 0;
++		/// When it was last read from: the one longest unused is filled next
++		std::atomic<u32> used{0};
+ 	};
+-	/// 2 buffers for readahead (current block, next block)
+-	Buffer m_buffer[2];
+-	u32 m_nextBuffer = 0;
++	/// SystemStation: upstream has 2 (current block, next block). A game that streams two files in turn (Fate/unlimited
++	/// codes' music and voices) had each stream drop the other's, and a 4 MB block decompressed for every 16 KB read.
++	Buffer m_buffer[8];
++	std::atomic<u32> m_useCount{0};
+ 
+ 	std::thread m_readThread;
+ 	std::mutex m_mtx;
+@@ -95,6 +98,7 @@ private:
+ 	/// Main loop of read thread
+ 	void Loop();
+ 
++	void MarkUsed(Buffer& buffer) { buffer.used.store(m_useCount.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_relaxed); }
+ 	/// Load the given block into one of the `m_buffer` buffers if necessary and return a pointer to its contents if successful
+ 	Buffer* GetBlockPtr(const Chunk& block);
+ 	/// Decompress from offset to size into
 diff --git a/pcsx2/CDVD/zlib_indexed.h b/pcsx2/CDVD/zlib_indexed.h
 index 6cdd218..22a512a 100644
 --- a/pcsx2/CDVD/zlib_indexed.h
@@ -730,6 +972,66 @@ index f96fcc0..9dcff7a 100644
  };
  
  // We put this in the header because of Multi-ISA.
+diff --git a/pcsx2/GS/Renderers/Common/GSDevice.cpp b/pcsx2/GS/Renderers/Common/GSDevice.cpp
+index 9653b99..dba354e 100644
+--- a/pcsx2/GS/Renderers/Common/GSDevice.cpp
++++ b/pcsx2/GS/Renderers/Common/GSDevice.cpp
+@@ -935,13 +935,13 @@ void GSDevice::Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, con
+ 	m_current = m_merge;
+ }
+ 
+-void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffset)
++void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffset, float line_height)
+ {
+ 	static int bufIdx = 0;
+ 	float offset = yoffset * static_cast<float>(field);
+ 	offset = GSConfig.DisableInterlaceOffset ? 0.0f : offset;
+ 
+-	auto do_interlace = [this](GSTexture* sTex, GSTexture* dTex, ShaderInterlace shader, Filter filter, float yoffset, int bufIdx) {
++	auto do_interlace = [this, line_height](GSTexture* sTex, GSTexture* dTex, ShaderInterlace shader, Filter filter, float yoffset, int bufIdx) {
+ 		const GSVector2i ds_i = dTex->GetSize();
+ 		const GSVector2 ds = GSVector2(static_cast<float>(ds_i.x), static_cast<float>(ds_i.y));
+ 
+@@ -959,7 +959,7 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
+ 		}
+ 
+ 		const InterlaceConstantBuffer cb = {
+-			GSVector4(static_cast<float>(bufIdx), 1.0f / ds.y, ds.y, MAD_SENSITIVITY)
++			GSVector4(static_cast<float>(bufIdx), line_height / ds.y, ds.y, MAD_SENSITIVITY)
+ 		};
+ 
+ 		GL_PUSH("DoInterlace %dx%d Shader:%d Filter:%d", ds_i.x, ds_i.y, static_cast<int>(shader), filter);
+diff --git a/pcsx2/GS/Renderers/Common/GSDevice.h b/pcsx2/GS/Renderers/Common/GSDevice.h
+index f3d90eb..cd0418f 100644
+--- a/pcsx2/GS/Renderers/Common/GSDevice.h
++++ b/pcsx2/GS/Renderers/Common/GSDevice.h
+@@ -1680,7 +1680,8 @@ public:
+ 
+ 	void ClearCurrent();
+ 	void Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const GSVector2i& fs, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c);
+-	void Interlace(const GSVector2i& ds, int field, int mode, float yoffset);
++	/// SystemStation: line_height is how many lines of the texture one line of the picture is, for motion adaptive only
++	void Interlace(const GSVector2i& ds, int field, int mode, float yoffset, float line_height = 1.0f);
+ 	void FXAA();
+ 	void ShadeBoost();
+ 	void Resize(int width, int height);
+diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+index e8add6c..47dbb44 100644
+--- a/pcsx2/GS/Renderers/Common/GSRenderer.cpp
++++ b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+@@ -247,7 +247,11 @@ bool GSRenderer::Merge(int field)
+ 	{
+ 		const float offset = is_bob ? (tex[1] ? tex_scale[1] : tex_scale[0]) : 0.0f;
+ 
+-		g_gs_device->Interlace(fs, field ^ field2, mode, offset);
++		// SystemStation: whole pictures that hold two fields (Time Crisis 3's films) are joined by the picture's own lines, not
++		// by the texture's, where one is several of them. A game's own setting only: other games' whole pictures seldom do.
++		const bool whole_lines = mode == 3 && !m_regs->SMODE2.FFMD && GSConfig.InterlaceMode >= GSInterlaceMode::AdaptiveTFF;
++
++		g_gs_device->Interlace(fs, field ^ field2, mode, offset, whole_lines ? GetUpscaleMultiplier() : 1.0f);
+ 	}
+ 
+ 	if (GSConfig.ShadeBoost)
 diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
 index bf318fa..63b62b6 100644
 --- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp

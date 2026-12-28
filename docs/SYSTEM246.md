@@ -241,6 +241,17 @@ Time Crisis 3 (NM00012), with its files on a PC:
 - Its saved states loaded to a black screen for good when made while it read the disc, as it does through its films and stages: the
   drive's registers and transfer weren't in them. From 0.3.7 they are (`arcade_drive.bin`). A state loaded in a game's first second
   could also crash it, as the memory past 32 MB wasn't mapped yet.
+- **Fate's choppy sound (0.3.8)**: a fight streams two files from the hard disk in turn, 16 KB at a time. PCSX2's reader of
+  zipped images kept two 4 MB pieces, so each stream dropped the other's and nearly every read unzipped 4 MB or more again (on the
+  PC, 271 of 272 reads, 63 ms each). It keeps eight, the longest unused replaced first, and a piece begins at one of the index's
+  access points, so nothing is unzipped only to be skipped. The slow frames' log line now counts what is unzipped on the game's
+  own thread as well.
+- **Time Crisis 3's films (0.3.8)**: whole 448-line pictures that hold two moments, the even lines first. PCSX2 joined them only
+  when a stale value of the display circuit that is off happened to say so, and by the texture's lines, which does nothing above
+  1x. `GameIndex.yaml` sets `deinterlace: 8` for the game, and the motion adaptive shader works by the picture's own lines.
+- **Leaving a game (0.3.8)**: the title was started again with the screen, sound and pads still open; once, after Time Crisis 3,
+  the screen stayed black. They are closed first (`restart_after_release` in `main.c`), with a watch that asks for the restart
+  anyway after 6 s, and each step is in the log. The cause of that black screen isn't proven.
 - Its list of pipelines has 328, from the attract film and the first stage's first areas.
 
 ## Step 8: save states

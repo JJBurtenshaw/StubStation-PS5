@@ -4290,6 +4290,71 @@ void app_start_bios(void)
     app.screen = SCREEN_GAME;
 }
 
+#if defined(__PROSPERO__) && defined(STATION_PCSX2X6)
+/* SystemStation: leaving Time Crisis 3 left a black screen, the title neither gone nor started again: LoadExec had been
+ * called with the screen, the sound and the pads still open, and hadn't come back. They are closed first, as when the title
+ * is closed; a thread asks for the restart all the same if closing them takes too long, and each step is in the log. */
+extern int sceSystemServiceLoadExec(const char *path, const char **arguments);
+static int stop_services(void *done);
+static SDL_atomic_t restart_released;
+
+static void restart_ask(const char *who)
+{
+    for (int i = 1; i <= 5; ++i)
+    {
+        SwanStationPS5_log("restart: asked for by %s, time %d", who, i);
+        SwanStationPS5_log_flush();
+        int rc = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
+        SwanStationPS5_log("restart: the answer is 0x%x and the title still runs", (unsigned)rc);
+        SwanStationPS5_log_flush();
+        plat_sleep_us(2000000);
+    }
+    for (;;) /* closed, at least, rather than a black screen */
+    {
+        int rc = sceSystemServiceLoadExec("exit", NULL);
+        SwanStationPS5_log("restart: given up, closing the title (0x%x)", (unsigned)rc);
+        SwanStationPS5_log_flush();
+        plat_sleep_us(1000000);
+    }
+}
+
+static int restart_watch(void *arg)
+{
+    (void)arg;
+    for (int waited = 0; waited < 6000; waited += 50)
+    {
+        if (SDL_AtomicGet(&restart_released))
+            return 0;
+        plat_sleep_us(50000);
+    }
+    SwanStationPS5_log("restart: closing the screen, the sound and the pads takes over 6 s");
+    restart_ask("the watch");
+    return 0;
+}
+
+static void restart_after_release(void)
+{
+    SDL_Thread *watch = SDL_CreateThread(restart_watch, "restart-watch", NULL);
+    if (watch)
+        SDL_DetachThread(watch);
+    static SDL_atomic_t services_done;
+    SDL_Thread *stopper = SDL_CreateThread(stop_services, "stop-services", &services_done);
+    for (int waited = 0; stopper && !SDL_AtomicGet(&services_done) && waited < 2000; waited += 10)
+        plat_sleep_us(10000);
+    SwanStationPS5_log("restart: services %s", SDL_AtomicGet(&services_done) ? "stopped" : "did not stop in 2 s");
+    if (stopper)
+        SDL_DetachThread(stopper);
+    icons_shutdown();
+    ra_badges_shutdown();
+    text_shutdown();
+    SwanStationPS5_log("restart: interface freed");
+    SwanStationPS5_log_flush();
+    plat_release();
+    SDL_AtomicSet(&restart_released, 1);
+    restart_ask("the main loop");
+}
+#endif
+
 /* A game leaves memory behind that the heap cannot give back (a console that rests with it mapped does not wake up), so
  * going back to the library starts the title again: the system ends this process and runs the title's executable. */
 static void restart_for_clean_memory(void)
@@ -4315,6 +4380,9 @@ static void restart_for_clean_memory(void)
     plat_wheel_stop(); /* a wheel keeps its last force: none left on it */
 #endif
     SwanStationPS5_log_flush();
+#if defined(STATION_PCSX2X6)
+    restart_after_release(); /* (doesn't return) */
+#endif
     int rc = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
     SwanStationPS5_log("restart: refused (0x%x), staying in this process", (unsigned)rc);
     remove(path);
