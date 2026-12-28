@@ -4,10 +4,11 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.3. On a console, 0.1.1 started F-Zero AX and stood still after its second picture**: no more fields, a
-black screen, no sound, while the app and its menu went on and the game still stopped cleanly. The cause isn't known
-yet. Holding Dolphin's GPU thread on a PC looks the same: its CPU thread waits for it (`CoreTiming::Idle`,
-`Fifo::FlushGpu`). 0.1.3 has what is needed to find it ("A game that stands still", below). What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
+**State: 0.1.4, whose fix is to be tried on a console.** There, 0.1.1 to 0.1.3 started F-Zero AX and crawled after its
+second picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media
+board's memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is
+slow at (10 ms more per write gives the same log on a PC). They are now kept in RAM and saved in the background
+(`Common/BufferedFile.h`). What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
 a small test program of our own on a made-up Triforce disc:
 
 - the libretro core loads it, makes its Vulkan device through the host's interface, boots, and hands over right frames;
@@ -45,6 +46,8 @@ The other games, the sound by ear, and everything that is the PS5's own (below) 
   to a ring of images the host shows, and every submit takes the host's queue lock.
 - **Sound** (`AudioCommon`): a "Host" backend, whose mixer the core reads.
 - **Controls** (`Core/HW/GCPad`): the pads' state from a function of the host's.
+- **The board's saves** (`Common/BufferedFile.h`: the media board's files, the baseboard's backup memory): in RAM, the
+  64 KiB blocks that changed written by a thread half a second after the last write, or every 5 seconds.
 - **States** (`Core/State`): saved to and loaded from memory. They hold no GPU copies, so after loading one the last
   picture stays until the game draws its next (`VideoCommon/Present.cpp`), where Dolphin would show a fuchsia one.
 - **MAME's sets** (`DiscIO/TriforceGDBlob.*`, `Externals/libchdr`): a GD-ROM's CHD decrypted with the key in its PIC.

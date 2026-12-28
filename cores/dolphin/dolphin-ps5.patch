@@ -123,11 +123,226 @@ index 6560f41c4f..e93665883c 100644
    else if (backend == BACKEND_NULLSOUND)
      return std::make_unique<NullSound>();
    else if (backend == BACKEND_OPENSLES && OpenSLESStream::IsValid())
+diff --git a/Source/Core/Common/BufferedFile.h b/Source/Core/Common/BufferedFile.h
+new file mode 100644
+index 0000000000..2eeb096397
+--- /dev/null
++++ b/Source/Core/Common/BufferedFile.h
+@@ -0,0 +1,201 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include <algorithm>
++#include <array>
++#include <chrono>
++#include <condition_variable>
++#include <cstring>
++#include <map>
++#include <memory>
++#include <mutex>
++#include <set>
++#include <thread>
++#include <utility>
++#include <vector>
++
++#include "Common/CommonTypes.h"
++#include "Common/IOFile.h"
++#include "Common/Logging/Log.h"
++#include "Common/Thread.h"
++
++namespace File
++{
++// TriforceStation: a file emulated hardware uses as its memory, a few bytes at a time and over 100,000 times in a row.
++// Reads and writes are done in RAM; a thread of its own puts what changed on the disk once the writes pause, and at
++// least every few seconds. The emulation never waits for the disk to be written.
++class BufferedFile
++{
++public:
++  BufferedFile() = default;
++  ~BufferedFile() { Close(); }
++  BufferedFile(const BufferedFile&) = delete;
++  BufferedFile& operator=(const BufferedFile&) = delete;
++
++  // The file, open for reading and writing
++  void Open(IOFile file)
++  {
++    Close();
++    m_file = std::move(file);
++    m_disk_size = m_file.IsOpen() ? m_file.GetSize() : 0;
++    m_size = m_disk_size;
++  }
++
++  void Close()
++  {
++    if (m_thread.joinable())
++    {
++      {
++        const std::lock_guard lock(m_mutex);
++        m_stop = true;
++      }
++      m_wake.notify_one();
++      m_thread.join();  // (it saves what is left)
++    }
++    m_stop = false;
++    m_file.Close();
++    m_blocks.clear();
++    m_changed.clear();
++    m_position = m_size = m_disk_size = 0;
++  }
++
++  bool IsOpen() const { return m_file.IsOpen(); }
++  u64 GetSize() const { return m_size; }
++  void Seek(u64 position) { m_position = position; }
++
++  // Reads up to the file's end, and leaves the rest of the data as it is
++  bool ReadBytes(void* data, size_t length)
++  {
++    if (!IsOpen())
++      return false;
++    const std::lock_guard lock(m_mutex);
++    const size_t there = m_position < m_size ? std::min<u64>(length, m_size - m_position) : 0;
++    ForEachBlock(there, [&](u8* bytes, size_t done, size_t part, u64) {
++      std::memcpy(static_cast<u8*>(data) + done, bytes, part);
++    });
++    return there == length;
++  }
++
++  bool WriteBytes(const void* data, size_t length)
++  {
++    if (!IsOpen())
++      return false;
++    {
++      const std::lock_guard lock(m_mutex);
++      ForEachBlock(length, [&](u8* bytes, size_t done, size_t part, u64 index) {
++        std::memcpy(bytes, static_cast<const u8*>(data) + done, part);
++        m_changed.insert(index);
++      });
++      m_size = std::max(m_size, m_position);
++      m_last_write = Clock::now();
++    }
++    if (!m_thread.joinable())
++      m_thread = std::thread([this] { SaveLoop(); });
++    return true;
++  }
++
++private:
++  static constexpr u64 BLOCK_SIZE = 0x10000;
++  static constexpr auto CHECK_INTERVAL = std::chrono::milliseconds(500);
++  static constexpr auto LONGEST_WAIT = std::chrono::seconds(5);
++  using Block = std::array<u8, BLOCK_SIZE>;
++
++  // At the position, which moves on. With m_mutex held.
++  template <typename F>
++  void ForEachBlock(size_t length, F function)
++  {
++    for (size_t done = 0; done < length;)
++    {
++      const u64 index = m_position / BLOCK_SIZE;
++      const size_t offset = m_position % BLOCK_SIZE;
++      const size_t part = std::min<size_t>(length - done, BLOCK_SIZE - offset);
++      function(GetBlock(index).data() + offset, done, part, index);
++      done += part;
++      m_position += part;
++    }
++  }
++
++  Block& GetBlock(u64 index)
++  {
++    std::unique_ptr<Block>& block = m_blocks[index];
++    if (!block)
++    {
++      block = std::make_unique<Block>();  // zeros
++      const u64 start = index * BLOCK_SIZE;
++      const std::lock_guard lock(m_file_mutex);
++      if (start < m_disk_size)
++      {
++        m_file.Seek(start, SeekOrigin::Begin);
++        m_file.ReadBytes(block->data(), std::min(BLOCK_SIZE, m_disk_size - start));
++      }
++    }
++    return *block;
++  }
++
++  void SaveLoop()
++  {
++    Common::SetCurrentThreadName("Triforce saves");
++    auto last_save = Clock::now();
++    std::unique_lock lock(m_mutex);
++    while (true)
++    {
++      const bool stop = m_wake.wait_for(lock, CHECK_INTERVAL, [this] { return m_stop; });
++      const auto now = Clock::now();
++      if (m_changed.empty())
++        last_save = now;
++      else if (stop || now - m_last_write >= CHECK_INTERVAL || now - last_save >= LONGEST_WAIT)
++      {
++        Save(lock);
++        last_save = Clock::now();
++      }
++      if (stop)
++        return;
++    }
++  }
++
++  // Takes copies with the lock, and writes them without
++  void Save(std::unique_lock<std::mutex>& lock)
++  {
++    std::vector<std::pair<u64, Block>> copies;
++    copies.reserve(m_changed.size());
++    for (const u64 index : m_changed)
++      copies.emplace_back(index, *m_blocks[index]);
++    m_changed.clear();
++    const u64 size = m_size;
++    lock.unlock();
++    {
++      const std::lock_guard file_lock(m_file_mutex);
++      bool good = true;
++      for (const auto& [index, block] : copies)
++      {
++        const u64 start = index * BLOCK_SIZE;
++        good &= m_file.Seek(start, SeekOrigin::Begin) &&
++                m_file.WriteBytes(block.data(), std::min(BLOCK_SIZE, size - start));
++      }
++      good &= m_file.Flush();
++      if (!good)
++      {
++        ERROR_LOG_FMT(AMMEDIABOARD, "a save file of the board couldn't be written");
++        m_file.ClearError();
++      }
++    }
++    lock.lock();
++  }
++
++  std::mutex m_mutex;       // all but the file; taken before m_file_mutex
++  std::mutex m_file_mutex;  // the file's position and contents
++  std::condition_variable m_wake;
++  std::thread m_thread;
++  bool m_stop = false;
++
++  IOFile m_file;
++  std::map<u64, std::unique_ptr<Block>> m_blocks;
++  std::set<u64> m_changed;
++  u64 m_position = 0;
++  u64 m_size = 0;
++  u64 m_disk_size = 0;  // as it was opened: what no block holds yet is read from there
++  TimePoint m_last_write{};
++};
++}  // namespace File
 diff --git a/Source/Core/Common/CMakeLists.txt b/Source/Core/Common/CMakeLists.txt
-index 1526eed264..f61707b712 100644
+index 1526eed264..984030a273 100644
 --- a/Source/Core/Common/CMakeLists.txt
 +++ b/Source/Core/Common/CMakeLists.txt
-@@ -85,7 +85,7 @@ add_library(common
+@@ -17,6 +17,7 @@ add_library(common
+   BitField.h
+   BitSet.h
+   BitUtils.h
++  BufferedFile.h
+   BlockingLoop.h
+   Buffer.h
+   ChunkFile.h
+@@ -85,7 +86,7 @@ add_library(common
    HookableEvent.h
    HostDisassembler.cpp
    HostDisassembler.h
@@ -136,7 +351,7 @@ index 1526eed264..f61707b712 100644
    HttpRequest.h
    Image.cpp
    Image.h
-@@ -189,7 +189,7 @@ PUBLIC
+@@ -189,7 +190,7 @@ PUBLIC
    sfml-network
  
  PRIVATE
@@ -145,7 +360,7 @@ index 1526eed264..f61707b712 100644
    FatFs
    spng::spng
    watcher
-@@ -246,6 +246,12 @@ elseif(APPLE)
+@@ -246,6 +247,12 @@ elseif(APPLE)
      Logging/ConsoleListenerNix.cpp
      MemArenaDarwin.cpp
    )
@@ -710,6 +925,195 @@ index 6317a2a0ee..19ca8817fc 100644
  #define BACKEND_OPENAL "OpenAL"
  #define BACKEND_OPENSLES "OpenSLES"
  #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
+diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
+index 0b3475ac31..215830ac0f 100644
+--- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
++++ b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
+@@ -14,6 +14,7 @@
+ #include "Common/BitUtils.h"
+ #include "Common/CommonTypes.h"
+ #include "Common/FileUtil.h"
++#include "Common/BufferedFile.h"
+ #include "Common/IOFile.h"
+ #include "Common/Logging/Log.h"
+ #include "Common/ScopeGuard.h"
+@@ -149,11 +150,11 @@ static u32 s_gcam_key_a = 0;
+ static u32 s_gcam_key_b = 0;
+ static u32 s_gcam_key_c = 0;
+ 
+-static File::IOFile s_netcfg;
+-static File::IOFile s_netctrl;
+-static File::IOFile s_extra;
+-static File::IOFile s_backup;
+-static File::IOFile s_dimm;
++static File::BufferedFile s_netcfg;
++static File::BufferedFile s_netctrl;
++static File::BufferedFile s_extra;
++static File::BufferedFile s_backup;
++static File::BufferedFile s_dimm;
+ 
+ static std::unique_ptr<DiscIO::BlobReader> s_dimm_disc;
+ 
+@@ -461,11 +462,11 @@ void Init()
+ 
+   const std::string base_path = File::GetUserPath(D_TRIUSER_IDX);
+ 
+-  s_netcfg = OpenOrCreateFile(base_path + "trinetcfg.bin");
+-  s_netctrl = OpenOrCreateFile(base_path + "trinetctrl.bin");
+-  s_extra = OpenOrCreateFile(base_path + "triextra.bin");
+-  s_dimm = OpenOrCreateFile(base_path + "tridimm_" + SConfig::GetInstance().GetGameID() + ".bin");
+-  s_backup = OpenOrCreateFile(base_path + "backup_" + SConfig::GetInstance().GetGameID() + ".bin");
++  s_netcfg.Open(OpenOrCreateFile(base_path + "trinetcfg.bin"));
++  s_netctrl.Open(OpenOrCreateFile(base_path + "trinetctrl.bin"));
++  s_extra.Open(OpenOrCreateFile(base_path + "triextra.bin"));
++  s_dimm.Open(OpenOrCreateFile(base_path + "tridimm_" + SConfig::GetInstance().GetGameID() + ".bin"));
++  s_backup.Open(OpenOrCreateFile(base_path + "backup_" + SConfig::GetInstance().GetGameID() + ".bin"));
+ 
+   if (!s_netcfg.IsOpen())
+     PanicAlertFmt("Failed to open/create: {}", base_path + "trinetcfg.bin");
+@@ -1350,15 +1351,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
+     s_game_modified_ip_address = parse_result->first.ip_address;
+ }
+ 
+-static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32 seek_pos,
++static void FileWriteData(Memory::MemoryManager& memory, File::BufferedFile* file, u32 seek_pos,
+                           u32 address, std::size_t length)
+ {
+   auto span = memory.GetSpanForAddress(address);
+   if (length <= span.size())
+   {
+-    file->Seek(seek_pos, File::SeekOrigin::Begin);
++    file->Seek(seek_pos);
+     file->WriteBytes(span.data(), length);
+-    file->Flush();
+   }
+   else
+   {
+@@ -1367,13 +1367,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
+   }
+ }
+ 
+-static void FileReadData(Memory::MemoryManager& memory, File::IOFile* file, u32 seek_pos,
++static void FileReadData(Memory::MemoryManager& memory, File::BufferedFile* file, u32 seek_pos,
+                          u32 address, std::size_t length)
+ {
+   auto span = memory.GetSpanForAddress(address);
+   if (length <= span.size())
+   {
+-    file->Seek(seek_pos, File::SeekOrigin::Begin);
++    file->Seek(seek_pos);
+     file->ReadBytes(span.data(), length);
+   }
+   else
+@@ -1556,7 +1556,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+         u8 config[0x80] = {};
+         if (s_netcfg.IsOpen())
+         {
+-          s_netcfg.Seek(0, File::SeekOrigin::Begin);
++          s_netcfg.Seek(0);
+           s_netcfg.ReadBytes(config, sizeof(config));
+         }
+ 
+diff --git a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp b/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
+index c285d69189..6eefb0ca6f 100644
+--- a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
++++ b/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
+@@ -50,14 +50,14 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
+   std::string backup_filename(fmt::format("{}tribackup_{}.bin", File::GetUserPath(D_TRIUSER_IDX),
+                                           SConfig::GetInstance().GetGameID()));
+ 
+-  m_backup = File::IOFile(backup_filename, "rb+");
++  m_backup.Open(File::IOFile(backup_filename, "rb+"));
+   if (!m_backup.IsOpen())
+   {
+-    m_backup = File::IOFile(backup_filename, "wb+");
++    m_backup.Open(File::IOFile(backup_filename, "wb+"));
+   }
+ 
+   // Some games share the same ID Client/Server
+-  if (!m_backup.IsGood())
++  if (!m_backup.IsOpen())
+   {
+     PanicAlertFmt("Failed to open {}\nFile might be in use.", backup_filename.c_str());
+ 
+@@ -66,7 +66,7 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
+     backup_filename = fmt::format("{}tribackup_tmp_{}{}.bin", File::GetUserPath(D_TRIUSER_IDX),
+                                   rand(), SConfig::GetInstance().GetGameID());
+ 
+-    m_backup = File::IOFile(backup_filename, "wb+");
++    m_backup.Open(File::IOFile(backup_filename, "wb+"));
+   }
+ 
+   // Virtua Striker 4 and Gekitou Pro Yakyuu need a higher FIRM version
+@@ -88,9 +88,8 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
+       Common::BitCastPtr<u16>(data.data() + 0x0A) = Common::swap16(CheckSum(&data[0xC], 0x1F4));
+       Common::BitCastPtr<u16>(data.data() + 0x20A) = Common::swap16(CheckSum(&data[0x20C], 0x1F4));
+ 
+-      m_backup.Seek(0, File::SeekOrigin::Begin);
++      m_backup.Seek(0);
+       m_backup.WriteBytes(data.data(), data.size());
+-      m_backup.Flush();
+     }
+   }
+ }
+@@ -138,9 +137,8 @@ void CEXIBaseboard::DMAWrite(u32 addr, u32 size)
+   }
+   NOTICE_LOG_FMT(SP1, "AM-BB: COMMAND: Backup DMA Write: {:08x} {:x}", addr, size);
+ 
+-  m_backup.Seek(m_backup_offset, File::SeekOrigin::Begin);
++  m_backup.Seek(m_backup_offset);
+   m_backup.WriteBytes(span.data(), size);
+-  m_backup.Flush();
+ }
+ 
+ void CEXIBaseboard::DMARead(u32 addr, u32 size)
+@@ -157,7 +155,7 @@ void CEXIBaseboard::DMARead(u32 addr, u32 size)
+   }
+   NOTICE_LOG_FMT(SP1, "AM-BB: COMMAND: Backup DMA Read: {:08x} {:x}", addr, size);
+ 
+-  m_backup.Seek(m_backup_offset, File::SeekOrigin::Begin);
++  m_backup.Seek(m_backup_offset);
+   m_backup.ReadBytes(span.data(), size);
+ }
+ 
+@@ -198,14 +196,13 @@ void CEXIBaseboard::TransferByte(u8& byte)
+     case BackupOffsetSet:
+       m_backup_offset = (m_command[1] << 8) | m_command[2];
+       DEBUG_LOG_FMT(SP1, "AM-BB: COMMAND: BackupOffsetSet:{:04x}", m_backup_offset);
+-      m_backup.Seek(m_backup_offset, File::SeekOrigin::Begin);
++      m_backup.Seek(m_backup_offset);
+       byte = 0x01;
+       break;
+     case BackupWrite:
+       DEBUG_LOG_FMT(SP1, "AM-BB: COMMAND: BackupWrite:{:04x}-{:02x}", m_backup_offset,
+                     m_command[1]);
+       m_backup.WriteBytes(&m_command[1], 1);
+-      m_backup.Flush();
+       byte = 0x01;
+       break;
+     case BackupRead:
+diff --git a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.h b/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.h
+index be929026e3..4a8f0d3e7e 100644
+--- a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.h
++++ b/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.h
+@@ -4,7 +4,7 @@
+ #pragma once
+ 
+ #include "Common/CommonTypes.h"
+-#include "Common/IOFile.h"
++#include "Common/BufferedFile.h"
+ #include "Core/HW/EXI/EXI_Device.h"
+ 
+ namespace Core
+@@ -51,7 +51,7 @@ private:
+   u32 m_backup_dma_length = 0;
+   std::array<u8, 4> m_command{};
+   u16 m_backup_offset = 0;
+-  File::IOFile m_backup;
++  File::BufferedFile m_backup;
+ 
+ protected:
+   void TransferByte(u8& byte) override;
 diff --git a/Source/Core/Core/HW/GCPad.cpp b/Source/Core/Core/HW/GCPad.cpp
 index 188882c58a..5f950186de 100644
 --- a/Source/Core/Core/HW/GCPad.cpp
