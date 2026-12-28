@@ -90,6 +90,7 @@ static CoreState s_core_state = CoreState::Idle;
 static u64 s_frames_wanted = 0; // by retro_run
 static u64 s_frames_done = 0; // reached by the emulator
 static bool s_stop = false;
+static bool s_restart = false; // retro_reset: the board is switched off and on again
 static std::deque<std::function<void()>> s_cpu_functions;
 static PadState s_pads[2];
 
@@ -406,11 +407,11 @@ void Host::PumpMessagesOnCPUThread()
 				lock.lock();
 				s_cv.notify_all();
 			}
-			if (s_stop || s_frames_done < s_frames_wanted)
+			if (s_stop || s_restart || s_frames_done < s_frames_wanted)
 				break;
 			s_cv.wait(lock);
 		}
-		stop = s_stop;
+		stop = s_stop || s_restart;
 		std::copy(std::begin(s_pads), std::end(s_pads), std::begin(pads));
 	}
 	if (stop)
@@ -654,12 +655,20 @@ static void CPUThreadMain(std::string acgame)
 		TryFastmem();
 #endif
 		VMManager::ApplySettings();
-		VMBootParameters params;
-		params.filename = std::move(acgame);
-		params.start_unlimited = true; // retro_run is the clock
-		Error error;
-		if (VMManager::Initialize(params, &error) == VMBootResult::StartupSuccess)
+		// (PCSX2's own reset, VMManager::Reset, leaves parts of the board as they were: Tekken 4 stopped it on a FIFO a
+		// moment later. The board is switched off and on instead.)
+		bool again = true;
+		while (std::exchange(again, false))
 		{
+			VMBootParameters params;
+			params.filename = acgame;
+			params.start_unlimited = true; // retro_run is the clock
+			Error error;
+			if (VMManager::Initialize(params, &error) != VMBootResult::StartupSuccess)
+			{
+				Tell("The game can't start: " + error.GetDescription());
+				break;
+			}
 			SetCoreState(CoreState::Running);
 			VMManager::SetState(VMState::Running);
 			for (;;)
@@ -675,10 +684,18 @@ static void CPUThreadMain(std::string acgame)
 				VMManager::Execute();
 			}
 			VMManager::Shutdown(false);
-		}
-		else
-		{
-			Tell("The game can't start: " + error.GetDescription());
+
+			std::scoped_lock lock(s_mutex, s_picture_mutex);
+			if (s_restart && !s_stop)
+			{
+				Say(RETRO_LOG_INFO, "the board is switched off and on");
+				again = true;
+				s_core_state = CoreState::Starting;
+				s_frames_done = s_frames_wanted = 0;
+				s_picture.clear();
+				s_picture_seen = false;
+			}
+			s_restart = false;
 		}
 	}
 	else
@@ -902,7 +919,11 @@ extern "C" RETRO_API int retro_system246_loading(float* progress)
 
 RETRO_API void retro_reset(void)
 {
-	Host::RunOnCPUThread([]() { VMManager::Reset(); });
+	std::lock_guard lock(s_mutex);
+	if (s_core_state != CoreState::Running)
+		return;
+	s_restart = true;
+	s_cv.notify_all();
 }
 RETRO_API unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
 RETRO_API size_t retro_serialize_size(void) { return 0; } // save states: docs/SYSTEM246.md, step 8

@@ -108,6 +108,13 @@ bar until the game's first picture (`retro_system246_loading`).
 0.2.2 boots Tekken 4 on the PS5 and plays its intro video. Start and the attack buttons don't skip that video, on a PC either: a coin
 does (the touchpad), then Start.
 
+Reset (the game menu) ends PCSX2's machine and starts it again in the same run (0.2.3): `VMManager::Reset` left parts of
+the board as they were, and Tekken 4 stopped the emulator on a VIF1 FIFO assertion soon after it.
+
+The hotel stage's ceiling (its layered lamp's jagged edges) looks the same on a PC with the VUs' full clamping, the VUs
+or the EE's FPU rounding to nearest, the EE's full FPU mode, and the VU interpreters. The software renderer draws at the
+board's 640x448, with its dithering, and single dark pixels show where polygons meet.
+
 What was seen on a PC, with the software renderer:
 
 - **Tekken 4** (NM00004, TEF1 Ver.D, its DVD as `.iso`, a System 256 BIOS): the attract film with sound, coins, character
