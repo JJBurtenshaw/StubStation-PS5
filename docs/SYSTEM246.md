@@ -223,6 +223,15 @@ On the PS5 (0.3.4) it plays at full speed, and showed two faults, dealt with in 
 - One frame of about 170 ms, in Tekken 5 too: glslang sets itself up for the first shader that isn't in the cache. The core now
   has it compile a small one as the game loads. The app also comes with this game's list of pipelines (790).
 
+## Fate/unlimited codes and Time Crisis 3
+
+Both boot and play on the PS5. Fate/unlimited codes' (NM00048) sound was choppy on its first run. On a PC the sound has no gap
+in the attract film or in fights, so the likely cause is GPU pipelines made during play: 0.3.6 comes with its list
+(`cores/pcsx2x6/lists/`: 153, from the attract film and fights with six picks at the character select).
+
+Time Crisis 3's (NM00012) shots landed far off on a first run with a blank SRAM, and the picture went black after the intro
+while the game ran on. The game probably wants its guns calibrated in its test menu first. Neither is settled.
+
 ## Step 8: save states
 
 The game menu's Save and Load, and Quick resume (Settings > System, off at first), from 0.3.2. A state is PCSX2's own
