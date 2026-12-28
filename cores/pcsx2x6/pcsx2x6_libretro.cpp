@@ -20,6 +20,7 @@
 #include "GSDeviceMemory.h"
 
 #include "PipelineList.h"
+#include "GameDatabase.h"
 #include "MediaFinder.h"
 #include "Resampler.h"
 #include "VulkanHost.h"
@@ -615,8 +616,29 @@ static std::string FindMedia(const std::string& dongle)
 	std::vector<std::string> names;
 	for (const FILESYSTEM_FIND_DATA& file : results)
 		names.emplace_back(Path::GetFileName(file.FileName));
-	const int found = MediaFinder::Find(Path::GetFileName(dongle), names);
-	return found < 0 ? std::string() : results[found].FileName;
+	// a CD named by its title goes first: the images some sets have of these CDs, named by number, are damaged
+	const std::string_view name = Path::GetFileName(dongle);
+	EmuFolders::Resources = s_assets_dir; // GameIndex.yaml's
+	const GameDatabaseSchema::GameEntry* const game = GameDatabase::findGame(MediaFinder::GameNumber(name));
+	const int titled = game ? MediaFinder::FindByTitle(name, game->name, names) : -1;
+	int found = (titled >= 0 && game->arcade.media == "CD") ? titled : MediaFinder::Find(name, names);
+	if (found < 0)
+		found = titled;
+	if (found < 0)
+		return {};
+	const std::string& media = results[found].FileName;
+	if (!StringUtil::EndsWithNoCase(media, ".cue"))
+		return media;
+	// the .bin a .cue names: PCSX2X6 finds the data in its raw sectors
+	const std::optional<std::string> cue = FileSystem::ReadFileToString(media.c_str());
+	const std::string track = cue.has_value() ? MediaFinder::CueFile(cue.value()) : std::string();
+	const std::string path = Path::Combine(Path::GetDirectory(media), Path::GetFileName(track));
+	if (track.empty() || !FileSystem::FileExists(path.c_str()))
+	{
+		Say(RETRO_LOG_ERROR, "%s: the .bin it names isn't beside it", media.c_str());
+		return {};
+	}
+	return path;
 }
 
 // The arcade BIOS to start with: a System 246's or 256's by its own name, the larger dumps first, then by file name. The
@@ -677,7 +699,7 @@ static bool WriteGame(const std::string& dongle, std::string* acgame, std::strin
 	const std::string media = FindMedia(dongle);
 	if (media.empty())
 	{
-		*error = number + ": its disc or hard disk image (.chd, .iso or .img, or either as .gz) isn't beside the dongle's file.";
+		*error = number + ": its disc or hard disk image (.chd, .cue with its .bin, .iso or .img, or either as .gz) isn't beside the dongle's file.";
 		return false;
 	}
 	Say(RETRO_LOG_INFO, "dongle %s, disc %s", dongle.c_str(), media.c_str());

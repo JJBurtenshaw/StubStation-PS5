@@ -423,6 +423,35 @@ index 84896a7..8abc4ce 100644
  		FileSystem::FSeek64(fp, static_cast<s64>(row) * PAGE, SEEK_SET);
  		for (u32 i = 0; i < count; i++)
  			std::fwrite(data ? data : erased, 1, PAGE, fp);
+diff --git a/pcsx2/DEV9/ACUART.cpp b/pcsx2/DEV9/ACUART.cpp
+index d1713c6..5593ba8 100644
+--- a/pcsx2/DEV9/ACUART.cpp
++++ b/pcsx2/DEV9/ACUART.cpp
+@@ -38,6 +38,12 @@ void ACUART::ResetTransmitState()
+ 	s_tx_interrupt_pending = false;
+ }
+ 
++void ACUART::ResumeTransmit()
++{
++	s_tx_ready = false; // the next tick finishes it, and interrupts if the driver waits for that
++	s_tx_interrupt_pending = false;
++}
++
+ void ACUART::RefreshInterruptLine()
+ {
+ 	const bool rx_interrupt_pending = (IER & 0x01) && s_device && s_device->HasData();
+diff --git a/pcsx2/DEV9/ACUART.h b/pcsx2/DEV9/ACUART.h
+index 85cd76e..0439e05 100644
+--- a/pcsx2/DEV9/ACUART.h
++++ b/pcsx2/DEV9/ACUART.h
+@@ -9,6 +9,7 @@
+ namespace ACUART {
+     bool SetupGameHandler(const std::string& S);
+     void ResetTransmitState();
++    void ResumeTransmit(); // after a save state: finish the byte that may have been on its way
+     void RefreshInterruptLine();
+     void Tick(u32 cycles);
+     u16 Read16(u32 addr);
 diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
 index fed43ab..3d4b29a 100644
 --- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
@@ -1101,7 +1130,7 @@ index 5a3a851..d4a58e8 100644
  
  extern std::unique_ptr<VKShaderCache> g_vulkan_shader_cache;
 diff --git a/pcsx2/SaveState.cpp b/pcsx2/SaveState.cpp
-index dd2d3ad..2836643 100644
+index dd2d3ad..be7df38 100644
 --- a/pcsx2/SaveState.cpp
 +++ b/pcsx2/SaveState.cpp
 @@ -43,6 +43,7 @@
@@ -1136,7 +1165,84 @@ index dd2d3ad..2836643 100644
  	}
  
  	return true;
-@@ -791,6 +795,70 @@ std::unique_ptr<ArchiveEntryList> SaveState_DownloadState(Error* error)
+@@ -573,6 +577,68 @@ public:
+ 	uint GetDataSize() const override { return sizeof(ACJV::coin); }
+ };
+ 
++#include "DEV9/ACRAM.h"
++#include "DEV9/ACUART.h"
++extern u16 INTR_REG; // ACCORE.cpp
++extern std::array<u8, ACJV_PACKETSIZE> rdbuf, wrbuf; // ACJV.cpp
++
++// The registers of the arcade boards. Without them a state loaded into a game that has only just started has its serial
++// port's interrupts off, say, and Ridge Racer V stops at "MOTOR ERROR 20". States from before this don't have the part.
++class SavestateEntry_ArcadeRegs final : public BaseSavestateEntry
++{
++	struct Regs
++	{
++		u16 uart[7];
++		u16 intr;
++		u32 jvs_enabled;
++		ACRAM::BankState banks[ACRAM_NUM_BANKS];
++		u8 jvs_read[ACJV_PACKETSIZE];
++		u8 jvs_write[ACJV_PACKETSIZE];
++	};
++
++public:
++	~SavestateEntry_ArcadeRegs() override = default;
++
++	const char* GetFilename() const override { return "arcade_regs.bin"; }
++	bool IsRequired() const override { return false; }
++
++	bool FreezeIn(zip_file_t* zf) const override
++	{
++		if (!zf)
++			return true;
++
++		Regs regs;
++		if (zip_fread(zf, &regs, sizeof(regs)) != static_cast<zip_int64_t>(sizeof(regs)))
++			return false;
++
++		ACUART::IER = regs.uart[0];
++		ACUART::LCR = regs.uart[1];
++		ACUART::MCR = regs.uart[2];
++		ACUART::SCR = regs.uart[3];
++		ACUART::DLL = regs.uart[4];
++		ACUART::DLH = regs.uart[5];
++		ACUART::FCR_SHADOW = regs.uart[6];
++		ACUART::ResumeTransmit();
++		INTR_REG = regs.intr;
++		ACJV::enabled = regs.jvs_enabled != 0;
++		std::memcpy(ACRAM::banks, regs.banks, sizeof(regs.banks));
++		std::memcpy(rdbuf.data(), regs.jvs_read, sizeof(regs.jvs_read));
++		std::memcpy(wrbuf.data(), regs.jvs_write, sizeof(regs.jvs_write));
++		return true;
++	}
++
++	bool FreezeOut(SaveStateBase& writer) const override
++	{
++		Regs regs = {{ACUART::IER, ACUART::LCR, ACUART::MCR, ACUART::SCR, ACUART::DLL, ACUART::DLH, ACUART::FCR_SHADOW},
++			INTR_REG, ACJV::enabled};
++		std::memcpy(regs.banks, ACRAM::banks, sizeof(regs.banks));
++		std::memcpy(regs.jvs_read, rdbuf.data(), sizeof(regs.jvs_read));
++		std::memcpy(regs.jvs_write, wrbuf.data(), sizeof(regs.jvs_write));
++		writer.FreezeMem(&regs, sizeof(regs));
++		return writer.IsOkay();
++	}
++};
++
+ class SavestateEntry_HwRegs final : public MemorySavestateEntry
+ {
+ public:
+@@ -732,6 +798,7 @@ static const std::unique_ptr<BaseSavestateEntry> SavestateEntries[] = {
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ACRAM),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ACSRAM),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_JVSSTATE),
++	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ArcadeRegs),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_HwRegs),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_IopHwRegs),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_Scratchpad),
+@@ -791,6 +858,70 @@ std::unique_ptr<ArchiveEntryList> SaveState_DownloadState(Error* error)
  	return destlist;
  }
  
@@ -1207,7 +1313,7 @@ index dd2d3ad..2836643 100644
  std::unique_ptr<SaveStateScreenshotData> SaveState_SaveScreenshot()
  {
  	static constexpr u32 SCREENSHOT_WIDTH = 640;
-@@ -1198,8 +1266,16 @@ static bool LoadInternalStructuresState(zip_t* zf, s64 index, Error* error)
+@@ -1198,8 +1329,16 @@ static bool LoadInternalStructuresState(zip_t* zf, s64 index, Error* error)
  	return true;
  }
  
@@ -1224,7 +1330,7 @@ index dd2d3ad..2836643 100644
  	zip_error_t ze = {};
  	auto zf = zip_open_managed(filename.c_str(), ZIP_RDONLY, &ze);
  	if (!zf)
-@@ -1239,6 +1315,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+@@ -1239,6 +1378,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
  		return false;
  	}
  
@@ -1232,7 +1338,7 @@ index dd2d3ad..2836643 100644
  	PreLoadPrep();
  
  	if (!LoadInternalStructuresState(zf.get(), internal_index, error))
-@@ -1246,7 +1323,6 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+@@ -1246,7 +1386,6 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
  		if (!error->IsValid())
  			Error::SetString(error, "Save state corruption in internal structures.");
  
@@ -1240,7 +1346,7 @@ index dd2d3ad..2836643 100644
  		return false;
  	}
  
-@@ -1262,8 +1338,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+@@ -1262,8 +1401,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
  		if (!zff || !SavestateEntries[i]->FreezeIn(zff.get()))
  		{
  			Error::SetString(error, fmt::format("Save state corruption in {}.", SavestateEntries[i]->GetFilename()));

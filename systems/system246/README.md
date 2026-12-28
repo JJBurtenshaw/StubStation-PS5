@@ -38,6 +38,8 @@ A game is its dongle's dump, `.ps2` or `.bin`, as it is or gzipped (`.bin.gz`), 
 name is its version: a game with several dongles is one game on the shelf, and asks which as it starts. Its disc or hard
 disk is a `.chd`, `.iso`, `.iso.gz`, `.img` or `.img.gz` beside it, its name starting with the same number, and isn't on
 the shelf itself. Of several discs the app takes the one whose name fits the dongle's best.
+A disc can also be named by the game's title, as in `Ridge Racer V - Arcade Battle (Japan) (Rev A).cue` with its `.bin`: unzip it,
+and leave the `.bin` its name.
 Zipped and unzipped files mix freely:
 
 ```text
@@ -50,7 +52,8 @@ Zipped and unzipped files mix freely:
 What a game writes to its hard disk is kept in the app's save folder: your image isn't changed.
 
 **CD games:** some `.iso` dumps of these CDs have lost the last 8 bytes of every sector, and can't be repaired. The app says
-so ("a corrupted dump") rather than starting them: use another dump, such as a `.chd`.
+so ("a corrupted dump") rather than starting them: use another dump, as a `.chd` or a `.cue` and `.bin`. For a CD game, one
+named by the title is taken before one named by the number.
 
 A `.chd` starts fastest: a `.gz` disc is read through once, the first time its game starts, to index it
 (under a minute for a DVD, with a bar that shows how far it is).

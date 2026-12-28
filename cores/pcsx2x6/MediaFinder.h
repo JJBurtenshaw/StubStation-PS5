@@ -1,6 +1,7 @@
 // SystemStation - which disc or hard disk image goes with a dongle, by their files' names. A folder of a game's whole set
 // has several of each: "NM00019 TE53, Ver.B2 a026051307467a.bin.gz" beside "NM00019 TE51 DVD0B [Ver.5.1] (DVD-ROM).iso.gz"
 // and "NM00019 TE52 DVD0B [Ver.5.1] (DVD-ROM).iso.gz".
+// A name without a number can be the game's title instead: "Ridge Racer V - Arcade Battle (Japan) (Rev A).cue".
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
@@ -86,14 +87,14 @@ namespace MediaFinder
 		return dump;
 	}
 
-	// How well a file's kind reads: a CHD, then an image as it is, then a gzipped one. 0: not a disc's or hard disk's image
+	// How well a file's kind reads: a CHD, then an image as it is (a CD's .bin by its .cue), then a gzipped one. 0: not a disc's or hard disk's image
 	inline int MediaKind(std::string_view name)
 	{
 		const std::string upper = Upper(name);
 		const auto ends = [&upper](std::string_view with) {
 			return upper.size() > with.size() && upper.compare(upper.size() - with.size(), with.size(), with) == 0;
 		};
-		return ends(".CHD") ? 3 : (ends(".ISO") || ends(".IMG")) ? 2 : (ends(".ISO.GZ") || ends(".IMG.GZ")) ? 1 : 0;
+		return ends(".CHD") ? 3 : (ends(".ISO") || ends(".IMG") || ends(".CUE")) ? 2 : (ends(".ISO.GZ") || ends(".IMG.GZ")) ? 1 : 0;
 	}
 
 	// The game's image among a folder's file names, or -1. In order: one for the dongle's part of the cabinet; the one whose
@@ -133,5 +134,69 @@ namespace MediaFinder
 			}
 		}
 		return best;
+	}
+
+	// A title's letters and digits, up to its first bracket: what follows is the region and revision
+	inline std::string TitleKey(std::string_view name)
+	{
+		std::string key;
+		for (const char c : Upper(name.substr(0, name.find_first_of("(["))))
+		{
+			if (IsDigit(c) || IsLetter(c) || static_cast<unsigned char>(c) >= 0x80)
+				key += c;
+		}
+		return key;
+	}
+
+	// The game's image among files named by its title, or -1: the dongle's version, then the newest, then as in Find
+	inline int FindByTitle(std::string_view dongle, std::string_view title, const std::vector<std::string>& names)
+	{
+		const char wanted = ReadDumpName(dongle).version;
+		using Score = std::tuple<int, char, int>;
+		Score best_score{};
+		int best = -1;
+		for (size_t i = 0; i < names.size(); i++)
+		{
+			const int kind = MediaKind(names[i]);
+			if (!kind || !GameNumber(names[i]).empty())
+				continue;
+			const std::string upper = Upper(names[i]);
+			std::string_view stem = upper;
+			if (stem.ends_with(".GZ"))
+				stem.remove_suffix(3);
+			stem.remove_suffix(4);
+			if (TitleKey(title).empty() || TitleKey(stem) != TitleKey(title))
+				continue;
+			const size_t at = upper.find("(REV ");
+			const char version = (at != std::string::npos && at + 5 < upper.size() && IsLetter(upper[at + 5])) ? upper[at + 5] : 'A';
+			const Score score{(wanted != 'A' && version == wanted) ? 1 : 0, version, kind};
+			if (best < 0 || score > best_score || (score == best_score && names[i] < names[best]))
+			{
+				best = static_cast<int>(i);
+				best_score = score;
+			}
+		}
+		return best;
+	}
+
+	// The first file a .cue names (these games' CDs have one track), or nothing
+	inline std::string CueFile(std::string_view cue)
+	{
+		size_t start = 0;
+		while (start < cue.size())
+		{
+			const size_t end = std::min(cue.find_first_of("\r\n", start), cue.size());
+			std::string_view line = cue.substr(start, end - start);
+			start = end + 1;
+			line.remove_prefix(std::min(line.find_first_not_of(" \t\xEF\xBB\xBF"), line.size()));
+			if (Upper(line.substr(0, 5)) != "FILE ")
+				continue;
+			line.remove_prefix(5);
+			const size_t open = line.find('"');
+			if (open != std::string_view::npos)
+				return std::string(line.substr(open + 1, line.find('"', open + 1) - open - 1));
+			return std::string(line.substr(0, line.find_last_of(' ')));
+		}
+		return {};
 	}
 } // namespace MediaFinder

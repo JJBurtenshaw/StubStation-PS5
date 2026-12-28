@@ -204,6 +204,17 @@ A user's list of 90-odd dongles and their images (0.3.3) showed what 0.3.2 could
 each 2048-byte sector is a Mode 2 one's 8-byte subheader and the first 2040 bytes of its data. The last 8 are nowhere in the
 file. With zeros for them Vampire Night gets to its notice and then crashes. Its `.chd` or a raw dump is needed.
 
+Ridge Racer V's (NM00001) as `.cue` and `.bin`, named by its title, is whole: all 126,311 sectors' checksums are right. From
+0.3.4 a disc named by the title in PCSX2X6's list is found too (a CD's before one named by number), and a `.cue` leads to its
+`.bin`.
+
+**Ridge Racer V** on a PC with both dongles, Ver.A and Ver.B: self test, title, attract film, and with Ver.A a race. It wants two
+coins. Steering, gas, brake (by how far they are pressed), gears and view work; the wheel or R1 picks manual on the
+transmission screen, and Start or Square confirms. A state loaded into a game just started stopped at "MOTOR ERROR 20", as
+PCSX2X6's states leave out the arcade boards' registers; from 0.3.4 they are in the state, and older states still load.
+The cars show specks with the PC's software Vulkan driver (not with the software renderer): the game draws each car twice at
+the same depth and the second loses some pixels. Whether the PS5 shows them is not known.
+
 ## Step 8: save states
 
 The game menu's Save and Load, and Quick resume (Settings > System, off at first), from 0.3.2. A state is PCSX2's own
