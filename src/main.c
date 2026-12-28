@@ -3694,7 +3694,7 @@ static void game_help_draw(void)
         lines[n][0] = "{Up}", lines[n++][1] = tr("Test menu");
         lines[n][0] = "{Down}", lines[n++][1] = tr("Service");
     }
-#if !defined(STATION_CHIHIRO) && !defined(STATION_NAOMI) /* (theirs is the D-pad's alone: R3 never reaches a game) */
+#if !defined(STATION_CHIHIRO) && !defined(STATION_NAOMI) && !defined(STATION_SYSTEM246) /* (theirs is the D-pad's alone: R3 never reaches a game) */
     else
         lines[n][0] = "{R3}", lines[n++][1] = tr("Service");
 #endif
