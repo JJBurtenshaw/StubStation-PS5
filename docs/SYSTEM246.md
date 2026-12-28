@@ -189,7 +189,9 @@ A user's list of 90-odd dongles and their images (0.3.3) showed what 0.3.2 could
 - Hard disk games (16 of the 50-odd): only `.chd`, `.iso` and `.iso.gz` were looked for. `.img` and `.img.gz` are too now. What a
   game writes goes to `<saves>/pcsx2x6/<number>/<image's name>.writes` (`HddWrites` in `patches/0004`), so the image is never
   changed; before, writes to a `.gz` or a CHD were dropped and an unzipped image was written to. Checked with a made-up 6 GB
-  disk, plain and zipped, not with a game yet.
+  disk, plain and zipped, and on a PC with Fate/unlimited codes (NM00048), an 80 GB disk in a 311 MB `.img.gz`: it boots (about
+  35 seconds of "BOOT 03"), and plays into a fight. It writes 2 sectors at its first boot, and reads them back at the next.
+  Its index took 48 s and is 40 MB.
 - The index of a mostly empty disk: a point of 32 KB for every 4 MB would be 640 MB for 80 GB. A point is now also at least
   64 KB of the zipped file after the last.
 - The disc for a dongle where there are several (`MediaFinder.h`): Tekken 5.1's TE53 takes TE52's DVD, a Station's dongle never
