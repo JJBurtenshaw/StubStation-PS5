@@ -23,6 +23,10 @@
  */
 #include "VideoBackends/Vulkan/VulkanHost.h"
 
+#include <pthread.h>
+#include <signal.h>
+#include <ucontext.h>
+
 #include <libretro.h>
 #include <libretro_vulkan.h>
 
@@ -61,10 +65,13 @@
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/Host.h"
+#include "Core/MemTools.h"
+#include "Core/PowerPC/PowerPC.h"
 #include "Core/State.h"
 #include "Core/System.h"
 #include "InputCommon/GCPadStatus.h"
 #include "UICommon/UICommon.h"
+#include "VideoCommon/Statistics.h"
 #include "VideoCommon/VideoBackendBase.h"
 #include "VideoCommon/VideoConfig.h"
 #include "VideoCommon/VideoEvents.h"
@@ -103,6 +110,9 @@ std::atomic<bool> g_started;   // BootCore went well
 std::atomic<bool> g_picture;   // the game's first picture came
 std::atomic<bool> g_failed;
 Clock::time_point g_boot_time;
+unsigned g_shown;                // frames the host was given, and the sound's peak, since the last account()
+int g_loudest;
+std::atomic<unsigned> g_draws;   // the last frame's draw calls
 u32 g_scale = 2;
 std::string g_sys_dir = DOLPHIN_SYS_DIR; // Dolphin's own data (Data/Sys)
 
@@ -165,6 +175,12 @@ public:
 
   /* One more field: true when it finished in time. A field that takes longer goes on by itself, and the next call
    * waits for that one. */
+  u64 fields()
+  {
+    const std::lock_guard lock(m_mutex);
+    return m_fields;
+  }
+
   bool run_field(std::chrono::milliseconds most)
   {
     std::unique_lock lock(m_mutex);
@@ -201,6 +217,7 @@ private:
 
 Gate g_gate;
 Common::EventHook g_field_hook;
+Common::EventHook g_frame_hook;
 
 struct GateOpen
 {
@@ -552,6 +569,7 @@ void show_frame()
   image.create_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
   vk->set_image(vk->handle, &image, 0, nullptr, VK_QUEUE_FAMILY_IGNORED);
   video_cb(RETRO_HW_FRAME_BUFFER_VALID, frame.width, frame.height, 0);
+  ++g_shown;
 
   /* (Dolphin presents one blank frame of its own as its renderer starts, before the game runs) */
   if (!g_picture && is_running())
@@ -574,7 +592,205 @@ void play_sound()
   static std::array<s16, 2 * 1024> samples;
   SoundStream* const stream = system_().GetSoundStream();
   if (stream && audio_batch_cb && stream->GetMixer()->Mix(samples.data(), count) == count)
+  {
     audio_batch_cb(samples.data(), count);
+    for (std::size_t i = 0; i < count * 2; ++i)
+      g_loudest = std::max(g_loudest, std::abs(static_cast<int>(samples[i])));
+  }
+}
+
+/* ---------------------------------------------------------------- the log's account of how the game goes */
+
+/* Every 5 seconds in its first 3 minutes, then once a minute: a black picture's log says whether the game stands still
+ * (no fields; where its CPU is), draws nothing, or hands over frames that aren't seen */
+void account()
+{
+  static Clock::time_point next;
+  static u64 fields_before;
+  static u32 frames_before;
+  static u64 faults_before;
+  static int told;
+
+  const auto now = Clock::now();
+  if (now < next)
+    return;
+  const bool first = told++ == 0;
+  next = now + std::chrono::seconds(told < 36 ? 5 : 60);
+
+  const u64 fields = g_gate.fields();
+  const u32 frames = Vulkan::Host::GetFrameCount();
+  const EMM::FaultCounts faults = EMM::GetFaultCounts();
+  if (!first)
+  {
+    const auto& cpu = system_().GetPPCState();
+    say("%.0f s: %llu fields, %u frames (%u shown), %u draw calls in the last; sound's peak %d; CPU at %08x, lr %08x, "
+        "msr %08x; %llu faults, %llu ignored, the last at %llx%s",
+        std::chrono::duration<double>(now - g_boot_time).count(),
+        static_cast<unsigned long long>(fields - fields_before), frames - frames_before, g_shown,
+        g_draws.load(), g_loudest, cpu.pc, cpu.spr[SPR_LR], cpu.msr.Hex,
+        static_cast<unsigned long long>(faults.handled - faults_before),
+        static_cast<unsigned long long>(faults.ignored),
+        static_cast<unsigned long long>(faults.last_address),
+        is_running() ? "" : "; not running");
+  }
+  fields_before = fields;
+  frames_before = frames;
+  faults_before = faults.handled;
+  g_shown = 0;
+  g_loudest = 0;
+}
+
+/* ---------------------------------------------------------------- a game that stands still */
+
+/* When no field has ended for a while, the log gets where Dolphin's CPU and GPU threads are: each is sent a signal, whose
+ * handler copies its registers and stack. The addresses are told from retro_run, for the build's symbols. */
+constexpr int STALL_SIGNAL = SIGUSR2;
+constexpr auto STALL_AFTER = std::chrono::seconds(4);
+constexpr int STALL_REPORTS = 3; /* the last one, 12 seconds in, is no slow load any more */
+
+struct ThreadLook
+{
+  const char* name;
+  std::atomic<bool> known{false};
+  pthread_t thread{};
+  uintptr_t top = 0; /* an address of its stack in use whenever it runs Dolphin's loop */
+  std::atomic<bool> taken{false};
+  uintptr_t rip = 0, rsp = 0;
+  std::array<uintptr_t, 4096> stack;
+  size_t words = 0;
+};
+ThreadLook g_cpu_look{"CPU"};
+ThreadLook g_gpu_look{"GPU"};
+
+/* On the thread itself */
+void look_register(ThreadLook& look)
+{
+  if (look.known)
+    return;
+  look.thread = pthread_self();
+  look.top = reinterpret_cast<uintptr_t>(__builtin_frame_address(0));
+  look.known = true;
+}
+
+void on_look(int, siginfo_t*, void* raw)
+{
+  const pthread_t self = pthread_self();
+  ThreadLook* look = nullptr;
+  for (ThreadLook* const each : {&g_cpu_look, &g_gpu_look})
+  {
+    if (each->known && !each->taken && pthread_equal(each->thread, self))
+    {
+      look = each;
+      break;
+    }
+  }
+  if (!look)
+    return;
+#ifdef __PROSPERO__
+  /* the console's registers start 64 bytes in (ps5platform/context.h) */
+  const auto* const registers = reinterpret_cast<const mcontext_t*>(static_cast<const char*>(raw) + 64);
+  look->rip = registers->mc_rip;
+  look->rsp = registers->mc_rsp;
+#else
+  const auto* const context = static_cast<const ucontext_t*>(raw);
+  look->rip = context->uc_mcontext.gregs[REG_RIP];
+  look->rsp = context->uc_mcontext.gregs[REG_RSP];
+#endif
+  const uintptr_t from = look->rsp & ~uintptr_t{7};
+  const uintptr_t to = std::max(look->top, (from | 0xfff) + 1); /* (never past what is mapped) */
+  look->words = std::min<size_t>((to - from) / 8, look->stack.size());
+  for (size_t i = 0; i < look->words; ++i)
+    look->stack[i] = reinterpret_cast<const uintptr_t*>(from)[i];
+  look->taken = true;
+}
+
+void look_at(ThreadLook& look)
+{
+  if (!look.known)
+  {
+    say("standing still: the %s thread isn't known yet", look.name);
+    return;
+  }
+  look.taken = false;
+  const int rc = pthread_kill(look.thread, STALL_SIGNAL);
+  for (int i = 0; rc == 0 && !look.taken && i < 100; ++i)
+    std::this_thread::sleep_for(std::chrono::milliseconds(2));
+  if (!look.taken)
+  {
+    say("standing still: the %s thread doesn't answer (%d)", look.name, rc);
+    return;
+  }
+
+  const auto base = reinterpret_cast<uintptr_t>(&retro_run);
+  const auto offset = [base](uintptr_t address) { return static_cast<long long>(address - base); };
+  say("standing still: the %s thread is at %llx (retro_run%+lld), stack %llx, %zu words", look.name,
+      static_cast<unsigned long long>(look.rip), offset(look.rip), static_cast<unsigned long long>(look.rsp),
+      look.words);
+  std::string line;
+  int found = 0;
+  for (size_t i = 0; i < look.words && found < 96; ++i)
+  {
+    const long long at = offset(look.stack[i]);
+    if (at < -0x4000000 || at > 0x4000000)
+      continue;
+    char text[32];
+    snprintf(text, sizeof(text), " %+lld", at);
+    line += text;
+    if (++found % 12 == 0)
+    {
+      say("  %s:%s", look.name, line.c_str());
+      line.clear();
+    }
+  }
+  if (!line.empty())
+    say("  %s:%s", look.name, line.c_str());
+}
+
+void look_install()
+{
+  struct sigaction action{};
+  action.sa_sigaction = on_look;
+  action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
+  sigemptyset(&action.sa_mask);
+  if (sigaction(STALL_SIGNAL, &action, nullptr) != 0)
+    say("a game standing still can't be looked into: no signal");
+}
+
+/* A start that stood still leaves this file; the next one then runs Dolphin's CPU and GPU on one thread, which has
+ * nothing to wait for between the two. It holds the build that left it: another build tries both threads again. */
+constexpr char BUILD[] = __DATE__ " " __TIME__;
+std::string stall_file()
+{
+  return File::GetUserPath(D_USER_IDX) + "stood-still";
+}
+bool g_one_thread;
+
+void watch_stall(bool finished)
+{
+  static Clock::time_point last;
+  static int in_a_row;
+  static int looks;
+
+  const auto now = Clock::now();
+  if (finished || !is_running() || last == Clock::time_point{})
+  {
+    last = now;
+    in_a_row = 0;
+    return;
+  }
+  if (now - last < STALL_AFTER || in_a_row >= STALL_REPORTS)
+    return;
+  last = now;
+  if (++in_a_row == STALL_REPORTS)
+  {
+    File::WriteStringToFile(stall_file(), BUILD);
+    if (!g_one_thread)
+      show_message("The game stands still. Close it and start it again: it will then run in a simpler way.", 1800);
+  }
+  if (++looks > 12)
+    return; /* (enough for one log) */
+  look_at(g_cpu_look);
+  look_at(g_gpu_look);
 }
 
 /* ---------------------------------------------------------------- F-Zero AX's first start */
@@ -623,7 +839,11 @@ void configure()
   Config::SetBase(Config::MAIN_AUDIO_MUTE_ON_DISABLED_SPEED_LIMIT, false);
   Config::SetBase(Config::MAIN_EMULATION_SPEED, 0.0f); /* the Gate is the limit */
   Config::SetBase(Config::MAIN_SKIP_IPL, true);
-  Config::SetBase(Config::MAIN_CPU_THREAD, true);
+  std::string build;
+  g_one_thread = File::ReadFileToString(stall_file(), build) && build == BUILD;
+  if (g_one_thread)
+    say("a game stood still before: the CPU and the GPU on one thread (%s)", stall_file().c_str());
+  Config::SetBase(Config::MAIN_CPU_THREAD, !g_one_thread);
   Config::SetBase(Config::MAIN_DSP_HLE, true);
   Config::SetBase(Config::MAIN_OSD_MESSAGES, false);
   Config::SetBase(Config::MAIN_USE_PANIC_HANDLERS, true); /* to on_alert */
@@ -656,7 +876,16 @@ void context_reset()
     return;
 
   g_boot_time = Clock::now();
-  g_field_hook = GetVideoEvents().vi_end_field_event.Register([] { g_gate.field_end(); });
+  g_field_hook = GetVideoEvents().vi_end_field_event.Register([] {
+    look_register(g_cpu_look);
+    g_gate.field_end();
+  });
+  g_frame_hook = GetVideoEvents().after_frame_event.Register(
+      [](const Core::System&) {
+        look_register(g_gpu_look);
+        g_draws = static_cast<unsigned>(g_stats.this_frame.num_draw_calls);
+      });
+  look_install();
   Pad::SetHostStatusFunction(pad_status);
 
   WindowSystemInfo wsi;
@@ -915,6 +1144,7 @@ void retro_unload_game(void)
   }
   Pad::SetHostStatusFunction(nullptr);
   g_field_hook.reset();
+  g_frame_hook.reset();
   plat_wheel_force(false, 0, 0, 0, 0, 0, 0);
   UICommon::ShutdownControllers();
   UICommon::Shutdown();
@@ -939,6 +1169,8 @@ void retro_run(void)
   /* a slow field (the game's loading, a shader) doesn't hold the app's own screen for longer than this */
   const bool finished = is_running() && g_gate.run_field(std::chrono::milliseconds(50));
   show_frame();
+  account();
+  watch_stall(finished);
   if (finished)
   {
     play_sound();

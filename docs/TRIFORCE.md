@@ -4,7 +4,10 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.2, not run on a console yet.** What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
+**State: 0.1.3. On a console, 0.1.1 started F-Zero AX and stood still after its second picture**: no more fields, a
+black screen, no sound, while the app and its menu went on and the game still stopped cleanly. The cause isn't known
+yet. Holding Dolphin's GPU thread on a PC looks the same: its CPU thread waits for it (`CoreTiming::Idle`,
+`Fifo::FlushGpu`). 0.1.3 has what is needed to find it ("A game that stands still", below). What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
 a small test program of our own on a made-up Triforce disc:
 
 - the libretro core loads it, makes its Vulkan device through the host's interface, boots, and hands over right frames;
@@ -76,6 +79,15 @@ and pedals to be adjusted (the app says how): the left stick all the way up, dow
 way, then Options. It keeps this in its backup memory (`saves/dolphin/Triforce`).
 
 `GameSettings` in the app's `dolphin-sys` holds what Dolphin sets for each Triforce game (F-Zero AX needs FPRF).
+
+## A game that stands still
+
+`dolphin_libretro.cpp` watches the fields. The log gets an account every 5 seconds (fields, frames, draw calls, the
+sound's peak, the game's CPU, faults). After 4 seconds without a field, and twice more, it gets where Dolphin's CPU and
+GPU threads are: their registers and the code addresses on their stacks, told from `dolphin_retro_run`
+(`llvm-nm build/llvm-pie.elf`, of the same build, names them). After 12 seconds the file `saves/dolphin/stood-still` is
+written: with it, this same build starts games with Dolphin's CPU and GPU on one thread, slower, but with no waits
+between the two. Another build tries both threads again; so does taking the file away.
 
 ## To try on the console
 
