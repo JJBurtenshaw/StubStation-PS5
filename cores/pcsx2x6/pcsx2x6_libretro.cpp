@@ -20,6 +20,7 @@
 #include "GSDeviceMemory.h"
 
 #include "PipelineList.h"
+#include "Resampler.h"
 #include "VulkanHost.h"
 #include "R3000A.h"
 #include "R5900.h"
@@ -235,17 +236,28 @@ std::unique_ptr<AudioStream> MakeLibretroAudioStream(u32 sample_rate)
 static void SendAudio()
 {
 	static float samples[4096 * 2];
-	static s16 out[4096 * 2];
-	u32 frames = 0;
+	static std::vector<float> sound;
+	static std::vector<s16> out;
+	static Resampler resampler;
+	u32 frames = 0, rate = SAMPLE_RATE;
 	{
 		std::lock_guard lock(s_audio_mutex);
 		if (s_audio)
+		{
 			frames = s_audio->Take(samples, 4096);
+			rate = s_audio->GetSampleRate();
+		}
 	}
-	for (u32 i = 0; i < frames * 2; i++)
-		out[i] = static_cast<s16>(std::clamp(samples[i], -1.0f, 1.0f) * 32767.0f);
-	if (frames && audio_batch_cb)
-		audio_batch_cb(out, frames);
+	if (!frames)
+		return;
+	resampler.SetRates(rate, SAMPLE_RATE);
+	sound.clear();
+	resampler.Run(samples, frames, &sound);
+	out.resize(sound.size());
+	for (size_t i = 0; i < sound.size(); i++)
+		out[i] = static_cast<s16>(std::clamp(sound[i], -1.0f, 1.0f) * 32767.0f);
+	if (!out.empty() && audio_batch_cb)
+		audio_batch_cb(out.data(), out.size() / 2);
 }
 
 // ---------------------------------------------------------------- controls
@@ -984,23 +996,29 @@ static void LogStart()
 	Say(RETRO_LOG_INFO, "%s%s", seen ? "the first picture: " : "starting: ", board);
 }
 
-// What a frame that took over 25 ms spent the time on, for the first hundred of a game
-static void LogLongFrame(std::chrono::steady_clock::duration took)
+// What a frame that took over 25 ms spent the time on, for the first hundred of a game. One that takes several of
+// retro_run's waits is logged once, as it ends: a long wait for a file is only counted then.
+static void LogLongFrame(std::chrono::steady_clock::duration took, bool finished)
 {
 	static int logged = 0;
-	const auto take = [](FrameCosts::Cost& cost, double* ms) {
-		*ms = cost.microseconds.exchange(0, std::memory_order_relaxed) / 1000.0;
+	static double ms = 0.0;
+	ms += std::chrono::duration<double, std::milli>(took).count();
+	if (!finished)
+		return;
+	const auto take = [](FrameCosts::Cost& cost, double* cost_ms) {
+		*cost_ms = cost.microseconds.exchange(0, std::memory_order_relaxed) / 1000.0;
 		return cost.count.exchange(0, std::memory_order_relaxed);
 	};
-	double code_ms, disc_ms, pipeline_ms;
+	const double frame_ms = std::exchange(ms, 0.0);
+	double code_ms, disc_ms, flash_ms, pipeline_ms;
 	const u32 blocks = take(FrameCosts::code, &code_ms), reads = take(FrameCosts::disc, &disc_ms),
-			  pipelines = take(FrameCosts::pipelines, &pipeline_ms);
-	const double ms = std::chrono::duration<double, std::milli>(took).count();
-	if (ms < 25.0 || s_core_state != CoreState::Running || !s_picture_seen || logged >= 100)
+			  flash = take(FrameCosts::flash, &flash_ms), pipelines = take(FrameCosts::pipelines, &pipeline_ms);
+	if (frame_ms < 25.0 || s_core_state != CoreState::Running || !s_picture_seen || logged >= 100)
 		return;
 	logged++;
-	Say(RETRO_LOG_INFO, "frame %llu took %.0f ms: %u blocks recompiled in %.1f ms, the disc waited for %u times in %.1f ms, %u GPU pipelines made in %.1f ms",
-		static_cast<unsigned long long>(s_frames_done), ms, blocks, code_ms, reads, disc_ms, pipelines, pipeline_ms);
+	Say(RETRO_LOG_INFO, "frame %llu took %.0f ms: %u blocks recompiled in %.1f ms, the disc waited for %u times in %.1f ms, "
+						"the flash memory's file %u times in %.1f ms, %u GPU pipelines made in %.1f ms",
+		static_cast<unsigned long long>(s_frames_done), frame_ms, blocks, code_ms, reads, disc_ms, flash, flash_ms, pipelines, pipeline_ms);
 }
 
 static void SetGeometry(int width, int height) // when it has changed
@@ -1039,7 +1057,7 @@ RETRO_API void retro_run(void)
 	ReadPads();
 	LogStart();
 	ReadOptions();
-	bool stopped;
+	bool stopped, finished;
 	const auto start = std::chrono::steady_clock::now();
 	{
 		std::unique_lock lock(s_mutex);
@@ -1050,8 +1068,9 @@ RETRO_API void retro_run(void)
 		s_cv.wait_for(lock, std::chrono::milliseconds(s_core_state == CoreState::Running ? 100 : 16),
 			[]() { return s_core_state == CoreState::Stopped || (s_core_state == CoreState::Running && s_frames_done >= s_frames_wanted); });
 		stopped = (s_core_state == CoreState::Stopped);
+		finished = (s_core_state != CoreState::Running || s_frames_done >= s_frames_wanted);
 	}
-	LogLongFrame(std::chrono::steady_clock::now() - start);
+	LogLongFrame(std::chrono::steady_clock::now() - start, finished);
 	SendAudio();
 	ShowMessage();
 	if (s_vulkan)

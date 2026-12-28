@@ -1,5 +1,5 @@
 // SystemStation - what a frame that took long was doing, for the core's log (pcsx2x6_libretro.cpp): time spent
-// recompiling, waiting for the disc and making the GPU's pipelines. Added up by the emulator's threads, taken once a
+// recompiling, waiting for the disc and for the flash memory's file, and making the GPU's pipelines. Added up by the emulator's threads, taken once a
 // frame by retro_run.
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
@@ -17,7 +17,7 @@ namespace FrameCosts
 		std::atomic<int> depth{0}; // (a VU block's compilation compiles those it leads to)
 	};
 
-	inline Cost code, disc, pipelines;
+	inline Cost code, disc, flash, pipelines;
 
 	class Timer
 	{
