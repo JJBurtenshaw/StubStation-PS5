@@ -17,6 +17,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "GSDeviceMemory.h"
 
+#include "R3000A.h"
+#include "R5900.h"
+
 #include "CDVD/zlib_indexed.h"
 
 #include "Config.h"
@@ -758,14 +761,81 @@ RETRO_API bool retro_load_game(const retro_game_info* game)
 		ShowMessage();
 		return false;
 	}
+	g_assertion_listener = [](const char* message) { Say(RETRO_LOG_ERROR, "stopped: %s", message); };
 	s_core_state = CoreState::Starting;
 	s_cpu_thread = std::thread(CPUThreadMain, std::move(acgame));
 	return true;
 }
 
+// Where the board's two processors are, for the log and a crash report. Read from other threads, as they run: a report
+// is only a sample. (A recompiled block writes its counter at its end, so "in" is close, not exact.)
+static void DescribeBoard(char* text, size_t size)
+{
+	std::snprintf(text, size, "frame %llu (asked for %llu), EE at %08x cycle %llu, IOP at %08x cycle %llu, picture %s",
+		static_cast<unsigned long long>(s_frames_done), static_cast<unsigned long long>(s_frames_wanted), cpuRegs.pc,
+		static_cast<unsigned long long>(cpuRegs.cycle), psxRegs.pc, static_cast<unsigned long long>(psxRegs.cycle),
+		s_picture_seen ? "seen" : "not yet");
+}
+
+// SystemStation's own: for the app's crash report, which part of the emulator's memory an address is in ("" when in none)
+// and where the board is. No locks and no allocation: a thread has just crashed.
+extern "C" RETRO_API void retro_system246_describe(const void* address, char* place, size_t place_size, char* board, size_t board_size)
+{
+	using namespace HostMemoryMap;
+	static constexpr struct
+	{
+		const char* name;
+		u32 offset, size;
+		bool code;
+	} areas[] = {
+		{"EE memory", EEmemOffset, EEmemSize, false},
+		{"IOP memory", IOPmemOffset, IOPmemSize, false},
+		{"VU memory", VUmemOffset, VUmemSize, false},
+		{"address tables", VTLBVirtualMapOffset, VTLBVirtualMapSize + VTLBAddressMapSize, false},
+		{"EE code", EErecOffset, EErecSize, true},
+		{"IOP code", IOPrecOffset, IOPrecSize, true},
+		{"VIF0 code", VIF0recOffset, VIF0recSize, true},
+		{"VIF1 code", VIF1recOffset, VIF1recSize, true},
+		{"VU0 code", mVU0recOffset, mVU0recSize, true},
+		{"VU1 code", mVU1recOffset, mVU1recSize, true},
+		{"VIF unpack code", VIFUnpackRecOffset, VIFUnpackRecSize, true},
+		{"GS code", SWrecOffset, SWrecSize, true},
+	};
+	*place = 0;
+	const uptr at = reinterpret_cast<uptr>(address);
+	const uptr data = reinterpret_cast<uptr>(SysMemory::GetDataPtr(0)), code = reinterpret_cast<uptr>(SysMemory::GetCodePtr(0));
+	for (const auto& area : areas)
+	{
+		const uptr start = (area.code ? code : data) + area.offset;
+		if (data && at >= start && at < start + area.size)
+			std::snprintf(place, place_size, "%s+%#llx", area.name, static_cast<unsigned long long>(at - start));
+	}
+	const uptr fastmem = vtlb_private::vtlbdata.fastmem_base;
+	if (fastmem && at >= fastmem && at < fastmem + 0x100000000ull)
+		std::snprintf(place, place_size, "fastmem, the board's %08llx", static_cast<unsigned long long>(at - fastmem));
+	DescribeBoard(board, board_size);
+}
+
+// Until the first picture, every 5 seconds: a game that stays black says where it is
+static void LogStart()
+{
+	static u32 runs = 0;
+	static bool told = false;
+	if (told || s_core_state != CoreState::Running)
+		return;
+	const bool seen = s_picture_seen;
+	if (!seen && runs++ % 300 != 0)
+		return;
+	told = seen;
+	char board[256];
+	DescribeBoard(board, sizeof(board));
+	Say(RETRO_LOG_INFO, "%s%s", seen ? "the first picture: " : "starting: ", board);
+}
+
 RETRO_API void retro_run(void)
 {
 	ReadPads();
+	LogStart();
 	bool stopped;
 	{
 		std::unique_lock lock(s_mutex);

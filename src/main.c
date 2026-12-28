@@ -2425,6 +2425,7 @@ static BlackFramePhase black_frame_phase;
 bool xbased_retro_chihiro_booting(void);
 #else
 int pcsx2x6_retro_system246_loading(float *progress); /* 0 nothing, 1 the disc is indexed (0 to 1), 2 the game starts */
+void pcsx2x6_retro_system246_describe(const void *address, char *place, size_t place_size, char *board, size_t board_size);
 #endif
 
 static void draw_core_loading(void)
@@ -6139,6 +6140,9 @@ int main(int argc, char **argv)
     SwanStationPS5_log_open(log_path);
 #if !defined(STATION_EMBEDDED) /* the host's crash report and console */
     ps5_crash_install(log_path);
+#if defined(STATION_PCSX2X6) && defined(__PROSPERO__)
+    ps5_crash_describe(pcsx2x6_retro_system246_describe);
+#endif
 #if defined(__PROSPERO__)
     /* the log's stderr lines go to klog: nc <PS5 IP> 3232 shows them live */
     extern int ps5_klog_capture_stderr(const char *prefix);

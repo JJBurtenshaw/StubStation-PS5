@@ -1,3 +1,40 @@
+diff --git a/common/Assertions.cpp b/common/Assertions.cpp
+index 2b2bdc1..36f0dbf 100644
+--- a/common/Assertions.cpp
++++ b/common/Assertions.cpp
+@@ -20,6 +20,8 @@
+ 
+ static std::mutex s_assertion_failed_mutex;
+ 
++void (*g_assertion_listener)(const char* message) = nullptr;
++
+ static inline void FreezeThreads(void** handle)
+ {
+ #if defined(_WIN32)
+@@ -87,6 +89,9 @@ void pxOnAssertFail(const char* file, int line, const char* func, const char* ms
+ 	char full_msg[512];
+ 	std::snprintf(full_msg, sizeof(full_msg), "%s:%d: assertion failed in function %s: %s\n", file, line, func, msg);
+ 
++	if (g_assertion_listener)
++		g_assertion_listener(full_msg);
++
+ #if defined(_WIN32)
+ 	HANDLE error_handle = GetStdHandle(STD_ERROR_HANDLE);
+ 	if (error_handle != INVALID_HANDLE_VALUE)
+diff --git a/common/Assertions.h b/common/Assertions.h
+index ad3f272..d56d0c9 100644
+--- a/common/Assertions.h
++++ b/common/Assertions.h
+@@ -20,6 +20,9 @@
+ // pxAssume[Msg] - assertion check in Debug/Devel builds, optimization hint in Release builds.
+ // pxFail - aborts program only in Debug/Devel builds, noop in Release.
+ 
++// Told of an assertion that stops the program, before it does (SystemStation: into the app's log)
++extern void (*g_assertion_listener)(const char* message);
++
+ extern void pxOnAssertFail(const char* file, int line, const char* func, const char* msg);
+ 
+ #define pxAssertRel(cond, msg) do { if (!(cond)) [[unlikely]] { pxOnAssertFail(__FILE__, __LINE__, __pxFUNCTION__, msg); } } while(0)
 diff --git a/common/Image.cpp b/common/Image.cpp
 index de6e510..a81079c 100644
 --- a/common/Image.cpp
@@ -188,10 +225,83 @@ index b74ba58..fc08086 100644
  #include <sys/mman.h>
  #include <sys/stat.h>
 diff --git a/pcsx2/Input/InputManager.cpp b/pcsx2/Input/InputManager.cpp
-index 2827907..af2c49c 100644
+index 2827907..252a692 100644
 --- a/pcsx2/Input/InputManager.cpp
 +++ b/pcsx2/Input/InputManager.cpp
-@@ -2062,7 +2062,9 @@ void InputManager::UpdateInputSourceState(SettingsInterface& si, std::unique_loc
+@@ -252,7 +252,7 @@ std::optional<InputBindingKey> InputManager::ParseInputBindingKey(const std::str
+ 	{
+ 		for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 		{
+-			if (s_input_sources[i]->IsInitialized())
++			if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 			{
+ 				std::optional<InputBindingKey> key = s_input_sources[i]->ParseKeyString(source, sub_binding);
+ 				if (key.has_value())
+@@ -272,7 +272,7 @@ bool InputManager::ParseBindingAndGetSource(const std::string_view binding, Inpu
+ 
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 		{
+ 			std::optional<InputBindingKey> parsed_key = s_input_sources[i]->ParseKeyString(source_string, sub_binding);
+ 			if (parsed_key.has_value())
+@@ -1483,7 +1483,8 @@ bool InputManager::PreprocessEvent(InputBindingKey key, float value, GenericInpu
+ 	}
+ 	else if (generic_key != GenericInputBinding::Unknown)
+ 	{
+-		InputLayout layout = s_input_sources[static_cast<u32>(InputSourceType::SDL)]->GetControllerLayout(key.source_index);
++		const auto& sdl = s_input_sources[static_cast<u32>(InputSourceType::SDL)];
++		InputLayout layout = sdl ? sdl->GetControllerLayout(key.source_index) : InputLayout::Unknown;
+ 		if (ImGuiManager::ProcessGenericInputEvent(generic_key, layout, value) && value != 0.0f)
+ 			return true;
+ 	}
+@@ -1882,7 +1883,7 @@ bool InputManager::ReloadDevices()
+ 
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 			changed |= s_input_sources[i]->ReloadDevices();
+ 	}
+ 
+@@ -1905,7 +1906,7 @@ void InputManager::PollSources()
+ {
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 			s_input_sources[i]->PollEvents();
+ 	}
+ 
+@@ -1925,7 +1926,7 @@ std::vector<std::pair<std::string, std::string>> InputManager::EnumerateDevices(
+ 
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 		{
+ 			std::vector<std::pair<std::string, std::string>> devs(s_input_sources[i]->EnumerateDevices());
+ 			if (ret.empty())
+@@ -1944,7 +1945,7 @@ std::vector<InputBindingKey> InputManager::EnumerateMotors()
+ 
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 		{
+ 			std::vector<InputBindingKey> devs(s_input_sources[i]->EnumerateMotors());
+ 			if (ret.empty())
+@@ -2004,7 +2005,7 @@ InputManager::GenericInputBindingMapping InputManager::GetGenericBindingMapping(
+ 	{
+ 		for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 		{
+-			if (s_input_sources[i]->IsInitialized() && s_input_sources[i]->GetGenericBindingMapping(device, &mapping))
++			if (s_input_sources[i] && s_input_sources[i]->IsInitialized() && s_input_sources[i]->GetGenericBindingMapping(device, &mapping))
+ 				break;
+ 		}
+ 	}
+@@ -2062,7 +2063,9 @@ void InputManager::UpdateInputSourceState(SettingsInterface& si, std::unique_loc
  
  void InputManager::ReloadSources(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock)
  {

@@ -93,6 +93,15 @@ variables on a PC and over no memory at all on the PS5. 0.2.1 leaves that mappin
 (`patches/0003`), with a read past another table found by building with `-fsanitize=bounds`; Tekken 4 then ran into a fight
 with that and, before, with `-fsanitize=address`, and neither reported more.
 
+The second (0.2.1) got as far as the board's first vertical blank, on recompiled code, and crashed: PCSX2 polls its SDL
+controller source there without checking that there is one, and the PS5's core has none. 0.2.2 checks. A PC build of the
+PS5's own file list, flags and `compat` parts (its `sceKernel` calls over `memfd_create` and `mmap`) crashed at the same
+place without the check, and with it played Tekken 4 for 9000 frames with `-fsanitize=null,bounds` reporting nothing: try
+a change there before a console, the usual PC build has parts the PS5's hasn't. From 0.2.2 a crash report has the calls
+that led to it (they were never found before: an app is loaded at 4 MiB, and the search began below zero), the part of
+the emulator's memory involved and where the board's processors were, and the log says where they are every 5 seconds
+until the first picture.
+
 While a zipped disc is read to index it (22 s for Tekken 4's on the PS5, once) the app shows how much is read, and a moving
 bar until the game's first picture (`retro_system246_loading`).
 
