@@ -410,7 +410,7 @@ APP_RUNTIME_MODULES ?=
 # (a game on an /nfs share is read through libnfs by the scan and by the core alike).
 APP_WRAP_SYMBOLS ?= fcntl malloc free calloc realloc reallocf memalign posix_memalign aligned_alloc malloc_usable_size \
 	fopen fclose fread fseek fseeko ftell ftello rewind feof ferror fileno fgetc getc fgets fflush setvbuf flockfile \
-	funlockfile open close read pread lseek fstat stat lstat access realpath opendir readdir closedir
+	funlockfile open close dup read pread lseek fstat stat lstat access realpath opendir readdir closedir
 APP_SOURCE_DIR ?=
 APP_PARAM ?=
 APP_SCE_SYS ?=

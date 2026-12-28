@@ -75,6 +75,7 @@ extern "C"
     void __real_funlockfile(FILE *f);
     int __real_open(const char *path, int flags, ...);
     int __real_close(int fd);
+    int __real_dup(int fd);
     ssize_t __real_read(int fd, void *buf, size_t n);
     ssize_t __real_pread(int fd, void *buf, size_t n, off_t off);
     off_t __real_lseek(int fd, off_t off, int whence);
@@ -168,6 +169,7 @@ struct File
     uint64_t mtime = 0;      // the server's, to tell a copy on the console is still this file's
     int local_fd = -1;       // read from the console's copy of the file (Keep disc copies on the console)
     std::string copy_path;   // where its copy is (or would go)
+    std::string path;        // as it was opened (dup opens it again)
 };
 
 struct DirH
@@ -1877,7 +1879,26 @@ extern "C"
             errno = e;
             return -1;
         }
+        f->path = path;
         return kFdBase + static_cast<int>(f - g_files);
+    }
+
+    /* A file opened again, at the same place: its own position from then on, where the C library's two share one (Dolphin
+     * reads its disc images from several threads, each with a descriptor of its own, by pread) */
+    int __wrap_dup(int fd)
+    {
+        File *from = file_of_fd(fd);
+        if (!from)
+            return __real_dup(fd);
+        if (from->path.empty())
+        {
+            errno = EBADF;
+            return -1;
+        }
+        const int copy = __wrap_open(from->path.c_str(), O_RDONLY);
+        if (File *to = file_of_fd(copy))
+            to->pos = from->pos;
+        return copy;
     }
 
     int __wrap_close(int fd)

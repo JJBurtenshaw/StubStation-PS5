@@ -6669,7 +6669,11 @@ resume:;
             static const int nfs_seconds[] = {5, 10, 15, 20, 30};
             static bool nfs_told;
             nfs_set_read_timeout(nfs_seconds[app.global.nfs_timeout >= 0 && app.global.nfs_timeout < 5 ? app.global.nfs_timeout : 2]);
+#if defined(STATION_DOLPHIN)
+            nfs_set_whole_file(false); /* Dolphin reads the whole disc into memory by itself */
+#else
             nfs_set_whole_file(app.global.nfs_whole_disc);
+#endif
             {
                 /* Keep disc copies on the console: <data>/cache/discs, up to the size chosen */
                 /* Keep disc copies on the console: on an extended storage drive when one is plugged in (its writes
@@ -6677,7 +6681,11 @@ resume:;
                 static const uint64_t gb[] = {0, 10, 25, 50, 100};
                 static char copies_dir[SwanStationPS5_PATH_MAX];
                 static int copies_for = -1;
+#if defined(STATION_DOLPHIN)
+                const int k = 0; /* several readers of one disc: none keeps it whole, so no copy would be made */
+#else
                 const int k = app.global.nfs_disc_copies >= 0 && app.global.nfs_disc_copies < 5 ? app.global.nfs_disc_copies : 0;
+#endif
                 if (k != copies_for && (k || !copies_dir[0])) /* (turned off: the same folder, for its copies to go) */
                 {
                     copies_for = k;

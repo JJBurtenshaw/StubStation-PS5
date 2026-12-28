@@ -88,7 +88,7 @@ mapfile -t objects < <(for source in "${sources[@]}"; do echo "$obj/$source.o"; 
 # libnfs, rcheevos and libcurl (with OpenSSL) pulled in as far as the Station uses them.
 wraps=()
 for symbol in fcntl fopen fclose fread fseek fseeko ftell ftello rewind feof ferror fileno fgetc getc fgets fflush \
-        setvbuf flockfile funlockfile open close read pread lseek fstat stat lstat access realpath opendir readdir \
+        setvbuf flockfile funlockfile open close dup read pread lseek fstat stat lstat access realpath opendir readdir \
         closedir; do
     wraps+=("--wrap=$symbol")
 done

@@ -4,7 +4,7 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.1, not run on a console yet.** What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
+**State: 0.1.2, not run on a console yet.** What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
 a small test program of our own on a made-up Triforce disc:
 
 - the libretro core loads it, makes its Vulkan device through the host's interface, boots, and hands over right frames;
@@ -12,9 +12,12 @@ a small test program of our own on a made-up Triforce disc:
 - a save state brings the game back to where it was, and the game stops cleanly;
 - a MAME-style set (a zip with a PIC and a GD-ROM CHD), encrypted with the media board's cipher, opens and boots.
 
-With a real game, on the same PC (0.1.1): **F-Zero AX (Rev E)**, a disc image, from its start-up checks through the title
-screen, a coin, the menus and into a race, the machine driven with the trigger; its wheel adjustment kept for the next
-start; a state saved in the race and loaded after starting again.
+With a real game, on the same PC (0.1.1): **F-Zero AX (Rev E)**, a disc image, from its start-up checks through the
+title screen, a coin, the menus and into a race, the machine driven with the trigger; its wheel adjustment kept for the
+next start; a state saved in the race and loaded after starting again.
+
+From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
+made-up MAME-style set, in a folder with a space in its name.
 
 The other games, the sound by ear, and everything that is the PS5's own (below) are to be tried on a console.
 
@@ -47,8 +50,8 @@ The other games, the sound by ear, and everything that is the PS5's own (below) 
 ## How a game runs
 
 The app asks for a frame each time (`retro_run`). Dolphin's own speed limit is off: its CPU thread stops at the end of
-each video field until the next `retro_run`, so the app's clock paces the game, its menu pauses it, and fast forward asks
-for more fields. The GPU thread draws meanwhile, and its last finished frame is shown.
+each video field until the next `retro_run`, so the app's clock paces the game, its menu pauses it, and fast forward
+asks for more fields. The GPU thread draws meanwhile, and its last finished frame is shown.
 
 The Vulkan device is the screen's until the app closes, so a game starts once in a process: quitting to the shelf and
 Reset start the app again (`STATION_RESTART_TO_RESET`), as in ChihiroStation. Save states load without that.
@@ -62,12 +65,15 @@ Reset start the app again (`STATION_RESTART_TO_RESET`), as in ChihiroStation. Sa
 - MAME's **Mario Kart Arcade GP**, **GP 2** and **F-Zero AX Monster Ride** sets are dumps of the board's flash memory,
   which Dolphin doesn't start: those games need a disc image.
 
+On an NFS share (Settings > System > NFS shares) they are read as in a folder of the console. Dolphin reads the whole
+disc into memory as the game starts, so the app doesn't as well: its two settings for that are left out.
+
 `segaboot.gcm` (the board's firmware) in the BIOS folder adds the test menu (Enable Test Menu in the game menu, then
 D-pad up); the games start without it.
 
 **F-Zero AX** says "Motor Initializing." for about 45 seconds at each start. The first time, it then waits for its wheel
-and pedals to be adjusted (the app says how): the left stick all the way up, down, left and right, L2 and R2 all the way,
-then Options. It keeps this in its backup memory (`saves/dolphin/Triforce`).
+and pedals to be adjusted (the app says how): the left stick all the way up, down, left and right, L2 and R2 all the
+way, then Options. It keeps this in its backup memory (`saves/dolphin/Triforce`).
 
 `GameSettings` in the app's `dolphin-sys` holds what Dolphin sets for each Triforce game (F-Zero AX needs FPRF).
 

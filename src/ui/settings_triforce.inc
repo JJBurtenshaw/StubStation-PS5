@@ -107,6 +107,8 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(SYSTEM, "Run-ahead"),
     DROP(SYSTEM, "Ask when a disc is put in"),
     DROP(SYSTEM, "Install to external memory"),
+    DROP(SYSTEM, "Load whole disc into memory"), /* Dolphin does by itself */
+    DROP(SYSTEM, "Keep disc copies on the console"),
     SWAP(SYSTEM, "Who's playing", TRIFORCE_PEOPLE),
     SWAP(ABOUT, "Version", TRIFORCE_VERSION),
     DROP(ABOUT, "BIOS"),
