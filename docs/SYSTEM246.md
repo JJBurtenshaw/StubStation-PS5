@@ -42,12 +42,12 @@ bash tools/build-pcsx2x6-probe.sh && nc -q 1 <PS5 IP> 9021 < dist/pcsx2x6-probe.
 
 On a PC (Linux, `clang -std=gnu11 -O2 cores/pcsx2x6/probe/pcsx2x6_probe.c -lpthread`) it passes its 9 checks.
 
-It hasn't been run on a PS5, and most of what it asks is known from ChihiroStation (`docs/CHIHIRO.md`), which runs there: a
+It hasn't been run on a PS5: most of what it asks is known from ChihiroStation (`docs/CHIHIRO.md`), which runs there: a
 4 GB reservation above the GPU's window, 128 MB of direct memory seen at several addresses in 16 KiB pages, direct memory
-made executable by `sceKernelMprotect`, and where the fault's registers are. What isn't: whether the console takes 40960
-mappings (PS5SX2 makes a quarter of them), how long they take, and all of it held at once. With a part of them refused
-Tekken 4 stays black (tried on a PC), so the core makes them all once before each game (`vtlb_TryFastmem`) and runs without
-fastmem when one is refused; the app's log has the answer and the time.
+made executable by `sceKernelMprotect`, and where the fault's registers are. The rest, whether the console takes 40960
+mappings (PS5SX2 makes a quarter of them) and how long they take, the first boot answered (step 3). With a part of them
+refused Tekken 4 stays black (tried on a PC), so the core makes them all once before each game (`vtlb_TryFastmem`) and runs
+without fastmem when one is refused; the app's log has the answer and the time.
 
 ## Step 2: the app
 
@@ -86,6 +86,15 @@ For the PS5 (`compat/`, `patches/0003`):
 - A `std::thread` gets a 4 MB stack (`--wrap=pthread_create` as the archive is made).
 - What needs a desktop (cubeb, SDL, curl, libpcap, a disc drive) answers that it has nothing (`pcsx2x6_ps5_absent.cpp`).
 - One game for each run of the app: it starts again after a game, as ChihiroStation does.
+
+The first boot on a PS5 (0.2.0, Tekken 4) found the BIOS, the dongle and the zipped disc, made all 40960 of fastmem's
+mappings in 205 ms, and crashed as the board's memory was set up: PCSX2X6 maps ROM1 past the end of a table, over other
+variables on a PC and over no memory at all on the PS5. 0.2.1 leaves that mapping out
+(`patches/0003`), with a read past another table found by building with `-fsanitize=bounds`; Tekken 4 then ran into a fight
+with that and, before, with `-fsanitize=address`, and neither reported more.
+
+While a zipped disc is read to index it (22 s for Tekken 4's on the PS5, once) the app shows how much is read, and a moving
+bar until the game's first picture (`retro_system246_loading`).
 
 What was seen on a PC, with the software renderer:
 

@@ -9,21 +9,21 @@
 [NaomiStation](https://github.com/JJBurtenshaw/NaomiStation-PS5) and the others), for
 [PCSX2X6](https://github.com/PS2Homebrew-arcade/pcsx2x6), the PCSX2 fork that emulates these boards.
 
-**In development.** The emulator is in, drawing in software, and hasn't been run on a PS5 yet. On a PC the same core plays
+**In development.** The emulator is in, drawing in software, and hasn't played a game on a PS5 yet. On a PC the same core plays
 Tekken 4. The plan and how far it is: [`docs/SYSTEM246.md`](docs/SYSTEM246.md).
 
 ## What you need
 
 - **A jailbroken PS5** with [etaHEN](https://github.com/etaHEN/etaHEN) and kstuff loaded.
 - **[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus)**, loaded at every boot: it puts SystemStation on the
-  home screen from `/data/homebrew/PPSA98663/`.
+  home screen from `/data/homebrew/PPSA97246/`.
 - **An FTP client**, such as etaHEN's FTP server on port 2121 with FileZilla.
 - **An arcade board's BIOS** (COH-H), dumped from a System 246 or 256. A home PS2's won't do.
 - **Your games**: each one's security dongle, dumped whole, and its CD, DVD or hard disk as a `.chd`, `.iso` or `.iso.gz`.
 
 ## Getting started
 
-1. **Install the app**: copy the `PPSA98663` folder to `/data/homebrew/` over FTP, then set its permissions to `777`
+1. **Install the app**: copy the `PPSA97246` folder to `/data/homebrew/` over FTP, then set its permissions to `777`
    (in FileZilla: right-click the folder → *File permissions* → `777`, recurse into subdirectories).
 2. **Restart ShadowMountPlus** (or the console), and start SystemStation once: it creates `/data/SystemStation/`.
 3. **Copy the BIOS** to `/data/SystemStation/bios/`, under any name.
@@ -46,7 +46,8 @@ Zipped and unzipped files mix freely:
 └── NM00004 TEF1 DVD0 (DVD-ROM).iso.gz         its DVD
 ```
 
-A `.chd` starts fastest: a `.gz` disc is read through once, the first time its game starts, to index it.
+A `.chd` starts fastest: a `.gz` disc is read through once, the first time its game starts, to index it
+(under a minute for a DVD, with a bar that shows how far it is).
 `chdman createdvd -i game.iso -o game.chd` (MAME's chdman) makes a DVD's CHD; `createcd` a CD's.
 
 ## Building from source
@@ -57,7 +58,7 @@ On Linux or WSL (Ubuntu 24.04):
 sudo apt install clang-18 lld-18 llvm-18 make ninja-build ccache pkg-config python3 python3-venv tar unzip wget curl cmake
 git submodule update --init --recursive third_party/rcheevos
 git submodule update --init third_party/swanstation      # its libretro headers
-make SYSTEM=system246              # -> dist/PPSA98663/, its zip, and SystemStation-PS5-v<version>.zip
+make SYSTEM=system246              # -> dist/PPSA97246/, its zip, and SystemStation-PS5-v<version>.zip
 ```
 
 ## Credits

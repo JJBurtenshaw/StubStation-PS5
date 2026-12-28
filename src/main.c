@@ -2417,15 +2417,26 @@ static bool speed_changed; /* fast forward or rewind: not the game's normal spee
 
 static BlackFramePhase black_frame_phase;
 
-#if defined(STATION_XBASED)
+#if defined(STATION_XBASED) || defined(STATION_PCSX2X6)
 /* ChihiroStation: from the boot until the game's first picture, a card at the bottom with a moving bar (xbased
- * says nothing of how far along it is: it reads the disc as the game asks) */
+ * says nothing of how far along it is: it reads the disc as the game asks). SystemStation: the same, and while a zipped
+ * disc is read to index it, the first time its game starts, a bar that fills. */
+#if defined(STATION_XBASED)
 bool xbased_retro_chihiro_booting(void);
+#else
+int pcsx2x6_retro_system246_loading(float *progress); /* 0 nothing, 1 the disc is indexed (0 to 1), 2 the game starts */
+#endif
 
 static void draw_core_loading(void)
 {
     static uint64_t since;
-    if (!xbased_retro_chihiro_booting())
+    float done = 0.0f;
+#if defined(STATION_XBASED)
+    const int loading = xbased_retro_chihiro_booting() ? 2 : 0;
+#else
+    const int loading = pcsx2x6_retro_system246_loading(&done);
+#endif
+    if (!loading)
     {
         since = 0;
         return;
@@ -2440,10 +2451,18 @@ static void draw_core_loading(void)
     const float w = 520, h = 96, x = plat_width() * 0.5f - w * 0.5f, y = plat_height() - h - 72;
     draw_rrect(x, y, w, h, TH_RADIUS, argb_alpha(TH_CARD_A(0xe8), a));
     char line[64];
-    snprintf(line, sizeof(line), "%s  %d s", tr("Loading the game..."), (int)t);
+    if (loading == 1)
+        snprintf(line, sizeof(line), "%s  %d%%", tr("Preparing the disc, once..."), (int)(done * 100.0f));
+    else
+        snprintf(line, sizeof(line), "%s  %d s", tr("Loading the game..."), (int)t);
     text_draw(x + 28, y + 22, 26, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_LEFT, line);
     const float bx = x + 28, by = y + h - 30, bw = w - 56, seg = bw * 0.28f;
     draw_rrect(bx, by, bw, 8, 4, argb_alpha(0x40ffffffu, a));
+    if (loading == 1)
+    {
+        draw_rrect(bx, by, fmaxf(bw * done, 8.0f), 8, 4, argb_alpha(TH_FOCUS | 0xff000000u, a));
+        return;
+    }
     const float phase = fmodf(t * 0.6f, 1.0f), sx = bx - seg + (bw + seg) * phase;
     const float l = fmaxf(sx, bx), r = fminf(sx + seg, bx + bw);
     if (r > l)
@@ -2527,7 +2546,7 @@ void app_draw_game(uint8_t dim)
         controls_draw_maracas(&app.settings);
 #endif
         draw_timer();
-#if defined(STATION_XBASED)
+#if defined(STATION_XBASED) || defined(STATION_PCSX2X6)
         draw_core_loading();
 #endif
     }

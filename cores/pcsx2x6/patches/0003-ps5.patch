@@ -122,6 +122,45 @@ index 466c832..3007199 100644
  
  static constexpr u32 CacheSize = 1U << CACHE_SIZE;
  static SectorInfo Cache[CacheSize];
+diff --git a/pcsx2/CDVD/GzippedFileReader.cpp b/pcsx2/CDVD/GzippedFileReader.cpp
+index 2fb077c..c01c4b2 100644
+--- a/pcsx2/CDVD/GzippedFileReader.cpp
++++ b/pcsx2/CDVD/GzippedFileReader.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "fmt/format.h"
+ 
++bool (*GzipIndexProgress)(s64 done) = nullptr;
++
+ #define GZIP_ID "PCSX2.index.gzip.v1|"
+ #define GZIP_ID_LEN (sizeof(GZIP_ID) - 1) /* sizeof includes the \0 terminator */
+ 
+diff --git a/pcsx2/CDVD/zlib_indexed.h b/pcsx2/CDVD/zlib_indexed.h
+index 2d7a3fd..6cdd218 100644
+--- a/pcsx2/CDVD/zlib_indexed.h
++++ b/pcsx2/CDVD/zlib_indexed.h
+@@ -217,6 +217,9 @@ static inline struct access* addpoint(struct access* index, int bits,
+    returns the number of access points on success (>= 1), Z_MEM_ERROR for out
+    of memory, Z_DATA_ERROR for an error in the input file, or Z_ERRNO for a
+    file read error.  On success, *built points to the resulting index. */
++/* SystemStation: told how much of the file is read as its index is made, from the thread that makes it; false stops it */
++extern bool (*GzipIndexProgress)(s64 done);
++
+ static inline int build_index(FILE* in, s64 span, struct access** built)
+ {
+ 	int ret;
+@@ -305,6 +308,11 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+ 				last = totout;
+ 			}
+ 		} while (strm.avail_in != 0);
++		if (GzipIndexProgress && !GzipIndexProgress(totin))
++		{
++			ret = Z_ERRNO;
++			goto build_index_error;
++		}
+ 		if (totin / (50 * 1024 * 1024) != totPrinted / (50 * 1024 * 1024))
+ 		{
+ 			printf("%dMB ", (int)(totin / (1024 * 1024)));
 diff --git a/pcsx2/DEV9/ACJV.h b/pcsx2/DEV9/ACJV.h
 index 4d1ebe4..5b399c4 100644
 --- a/pcsx2/DEV9/ACJV.h
@@ -162,6 +201,21 @@ index 2827907..af2c49c 100644
  #ifdef _WIN32
  	UpdateInputSourceState<DInputSource>(si, settings_lock, InputSourceType::DInput);
  	UpdateInputSourceState<XInputSource>(si, settings_lock, InputSourceType::XInput);
+diff --git a/pcsx2/Memory.cpp b/pcsx2/Memory.cpp
+index f1adc5a..32e0744 100644
+--- a/pcsx2/Memory.cpp
++++ b/pcsx2/Memory.cpp
+@@ -413,7 +413,9 @@ void memMapPhy()
+ 
+ 	// Various ROMs (all read-only)
+ 	vtlb_MapBlock(eeMem->ROM,	0x1fc00000, Ps2MemSize::Rom);
+-	vtlb_MapBlock(eeMem->ROM1,	0xB0000000, Ps2MemSize::Rom1); // on a COH-H model, rom1: is declared by rom0:ACDEV. https://github.com/ps2dev/ps2sdk/blob/566ed82da2c57ed0e86dfbec5b69a8f1d0ecb76b/iop/arcade/acdev/src/acdev.c#L39-L56
++	// (SystemStation: ROM1 isn't mapped here. PCSX2X6 maps it at 0xB0000000, which is past the end of the 512 MB table: it
++	// was never seen by the EE, and its 1024 entries were written over other variables, or to no memory at all on a PS5.
++	// The IOP, which reads it, has its own map: IopMem.cpp.)
+ 	vtlb_MapBlock(eeMem->ROM2,	0x1e400000, Ps2MemSize::Rom2);
+ 
+ 	// IOP memory
 diff --git a/pcsx2/Memory.h b/pcsx2/Memory.h
 index 4efb4db..450844e 100644
 --- a/pcsx2/Memory.h
@@ -223,7 +277,7 @@ index 4efb4db..450844e 100644
  	// Overall size.
  	static constexpr u32 CodeSize = SWrecOffset + SWrecSize; // 305 mb
 diff --git a/pcsx2/vtlb.cpp b/pcsx2/vtlb.cpp
-index 36e7d47..e2da693 100644
+index 36e7d47..4b42eec 100644
 --- a/pcsx2/vtlb.cpp
 +++ b/pcsx2/vtlb.cpp
 @@ -1107,6 +1107,27 @@ void vtlb_AddLoadStoreInfo(uptr code_address, u32 code_size, u32 guest_pc, u32 g
@@ -254,6 +308,15 @@ index 36e7d47..e2da693 100644
  bool vtlb_BackpatchLoadStore(uptr code_address, uptr fault_address)
  {
  	uptr fastmem_start = (uptr)vtlbdata.fastmem_base;
+@@ -1502,7 +1523,7 @@ PageFaultHandler::HandlerResult PageFaultHandler::HandlePageFault(void* exceptio
+ 
+ 		uptr ptr = (uptr)PSM(vaddr);
+ 		uptr offset = (ptr - (uptr)eeMem->Main);
+-		if (ptr && m_PageProtectInfo[offset >> __pageshift].Mode == ProtMode_Write)
++		if (ptr && offset < Ps2MemSize::ExposedRam && m_PageProtectInfo[offset >> __pageshift].Mode == ProtMode_Write)
+ 		{
+ 			// fprintf(stderr, "Not backpatching code write at %08X\n", vaddr);
+ 			mmap_ClearCpuBlock(offset);
 diff --git a/pcsx2/vtlb.h b/pcsx2/vtlb.h
 index 8f32170..b6e9aa3 100644
 --- a/pcsx2/vtlb.h

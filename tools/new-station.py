@@ -32,8 +32,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
+# (PPSA98663 is RingStation's, which isn't in this repository, PPSA97246 SystemStation's. Not every app is here: look at
+# /data/homebrew on the console too before taking one)
 USED_IDS = {"PPSA98642", "PPSA98643", "PPSA98644", "PPSA98645", "PPSA98646", "PPSA98647", "PPSA98648", "PPSA98649", "PPSA98660", "PPSA98661", "PPSA98638", "PPSA98720",
-            "PPSA98662", "PPSA98663"}
+            "PPSA98662", "PPSA98663", "PPSA98665", "PPSA97246"}
 
 
 def fail(message):

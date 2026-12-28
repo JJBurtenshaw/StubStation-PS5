@@ -17,6 +17,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "GSDeviceMemory.h"
 
+#include "CDVD/zlib_indexed.h"
+
 #include "Config.h"
 #include "DEV9/ACJV.h"
 #include "Host.h"
@@ -92,6 +94,11 @@ static std::mutex s_picture_mutex;
 static std::vector<u32> s_picture; // XRGB8888
 static int s_picture_width = 640, s_picture_height = 448;
 static bool s_picture_new = false;
+static bool s_picture_seen = false; // one that isn't black
+
+// for the host's loading card (retro_system246_loading)
+static std::atomic<s64> s_index_done{0}, s_index_total{0};
+static std::atomic<bool> s_unloading{false};
 
 static std::mutex s_audio_mutex;
 static class LibretroAudioStream* s_audio = nullptr;
@@ -156,6 +163,8 @@ void GSDeviceMemoryPresent(const u32* pixels, int width, int height, int pitch)
 		s_picture.assign(static_cast<size_t>(s_picture_width) * s_picture_height, 0);
 	}
 	s_picture_new = true;
+	for (size_t i = 0; !s_picture_seen && i < s_picture.size(); i += 7)
+		s_picture_seen = (s_picture[i] & 0xf0f0f0) != 0;
 }
 
 // ---------------------------------------------------------------- sound
@@ -533,7 +542,14 @@ static bool WriteGame(const std::string& dongle, std::string* acgame, std::strin
 		s_settings.SetStringValue("EmuCore", "GzipIsoIndexTemplate", Path::Combine(indexes, prefix + "$(f).pindex").c_str());
 		const std::string index = Path::Combine(indexes, prefix + std::string(Path::GetFileName(media)) + ".pindex");
 		if (!FileSystem::FileExists(index.c_str()))
-			Tell("Reading the zipped disc for the first time. This takes a while, once.");
+		{
+			Say(RETRO_LOG_INFO, "reading the zipped disc to index it, once: %s", media.c_str());
+			s_index_total = FileSystem::GetPathFileSize(media.c_str());
+			GzipIndexProgress = [](s64 done) {
+				s_index_done = done;
+				return !s_unloading;
+			};
+		}
 	}
 	*acgame = Path::Combine(root, number + ".acgame");
 	const std::string text = "[game]\ngameid=" + number + "\n\n[data]\nelf=boot.elf\ndongle=" + number + ".ps2\nmediasrc=" + media + "\n";
@@ -551,6 +567,7 @@ static bool Configure(const std::string& bios, std::string* error)
 	EmuFolders::AppRoot = s_assets_dir;
 	EmuFolders::Resources = s_assets_dir;
 	EmuFolders::DataRoot = root;
+	EmuFolders::Settings = root;
 
 	const char* unsupported = nullptr;
 	if (!VMManager::PerformEarlyHardwareChecks(&unsupported))
@@ -788,12 +805,31 @@ RETRO_API void retro_run(void)
 
 RETRO_API void retro_unload_game(void)
 {
+	s_unloading = true;
 	Host::RequestVMShutdown(false, false, false);
 	if (s_cpu_thread.joinable())
 		s_cpu_thread.join();
 }
 
 RETRO_API void retro_deinit(void) {}
+
+// SystemStation's own: what the host's loading card shows. 0: nothing, the game has shown a picture; 1: the zipped disc
+// is read to index it, *progress from 0 to 1; 2: the game starts. (A game that stays black is let be after a minute.)
+extern "C" RETRO_API int retro_system246_loading(float* progress)
+{
+	const s64 done = s_index_done, total = s_index_total;
+	*progress = 0.0f;
+	std::scoped_lock lock(s_mutex, s_picture_mutex);
+	if (s_core_state == CoreState::Starting && done > 0 && done < total)
+	{
+		*progress = static_cast<float>(static_cast<double>(done) / static_cast<double>(total));
+		return 1;
+	}
+	if (s_core_state == CoreState::Starting)
+		return 2;
+	return (s_core_state == CoreState::Running && !s_picture_seen && s_frames_done < 3600) ? 2 : 0;
+}
+
 RETRO_API void retro_reset(void)
 {
 	Host::RunOnCPUThread([]() { VMManager::Reset(); });
