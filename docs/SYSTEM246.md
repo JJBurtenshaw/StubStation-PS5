@@ -160,7 +160,8 @@ Tekken 5 (NM00019) boots and plays on the PS5 (0.3.0), at full speed. 0.3.2 deal
   plays 48000, so it threw a quarter of the sound away in pieces. The core converts it (`Resampler.h`).
 - One frame took about 9 seconds as the game started, and the log didn't say why. The likely cause is the board's flash
   memory file, filled 2 KB at a time to 138 MB in one go at a game's first start: it is now written 4 MB at a time, and the
-  log of a long frame says how long the flash file took. Not confirmed on a console.
+  log of a long frame says how long the flash file took. On the PS5 with 0.3.4 the sound is right and those writes take
+  about half a second in all.
 
 Super System 256 (Time Crisis 4) hasn't been tried.
 
@@ -212,8 +213,15 @@ Ridge Racer V's (NM00001) as `.cue` and `.bin`, named by its title, is whole: al
 coins. Steering, gas, brake (by how far they are pressed), gears and view work; the wheel or R1 picks manual on the
 transmission screen, and Start or Square confirms. A state loaded into a game just started stopped at "MOTOR ERROR 20", as
 PCSX2X6's states leave out the arcade boards' registers; from 0.3.4 they are in the state, and older states still load.
-The cars show specks with the PC's software Vulkan driver (not with the software renderer): the game draws each car twice at
-the same depth and the second loses some pixels. Whether the PS5 shows them is not known.
+
+On the PS5 (0.3.4) it plays at full speed, and showed two faults, dealt with in 0.3.5:
+
+- Signs changed brightness from frame to frame, and cars had specks. One pass lays a reflection of the sky over them, with
+  texture coordinates thousands of texels out of range where a surface has none to show; a flat sign got one texel picked at
+  random. PCSX2's `rewriteLargeSTCoords` (its GameDB has it for the PS2's game), newer than PCSX2X6's PCSX2, is brought over.
+  Seen to cure the cars on a PC; the signs of the user's video weren't reached there.
+- One frame of about 170 ms, in Tekken 5 too: glslang sets itself up for the first shader that isn't in the cache. The core now
+  has it compile a small one as the game loads. The app also comes with this game's list of pipelines (790).
 
 ## Step 8: save states
 
