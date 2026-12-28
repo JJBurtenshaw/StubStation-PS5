@@ -143,7 +143,7 @@ one cabinet, for two players. Of the board's games, Lethal Enforcers II,
 Fantastic Journey, Dragoon Might, Run and Gun 2, Versus Net Soccer and Winning Spike run well on the console, and Salamander 2 and Sexy Parodius
 have been played on a PC; the others are as MAME has them.
 
-On the other boards, NBA Play By Play, Teraburst, Operation Thunder Hurricane, Wave Shark, Battle Tryst and Heat of Eleven '98
+On the other boards, Winding Heat, NBA Play By Play, Teraburst, Operation Thunder Hurricane, Wave Shark, Battle Tryst and Heat of Eleven '98
 are among the games that run well on the console.
 
 Of the 2D games of 1989 to 1993, The Simpsons, Turtles in Time, X-Men, Escape Kids and Bells & Whistles run on the console,
