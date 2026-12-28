@@ -49,6 +49,9 @@ These are the games Dolphin knows; how well each plays is Dolphin's.
    ```
 4. Start TriforceStation again.
 
+Several copies of a game (its regions, by the names of their files: `(USA)`, `(Japan)`) are one game on the shelf, which
+shows the USA's when there is one. Starting it offers the others.
+
 ## Controls
 
 | Pad | Cabinet |

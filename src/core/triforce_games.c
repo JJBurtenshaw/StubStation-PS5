@@ -6,6 +6,7 @@
 #include "../SwanStationPS5.h"
 #if defined(STATION_TRIFORCE)
 #include "../arcade.h"
+#include "../library.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -106,7 +107,10 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     str_copy(out->version, sizeof(out->version), image ? "Disc image" : g->version);
     str_copy(out->maker, sizeof(out->maker), g->maker);
     out->year = g->year;
-    out->rank = image ? -1 : g != first ? 1 : 0;
+    /* the shelf's copy of a game: a disc image before MAME's sets (some don't start), the USA's before the others */
+    const char *slash = strrchr(path, '/');
+    const bool usa = image && library_name_region(slash ? slash + 1 : path) == 1;
+    out->rank = usa ? -2 : image ? -1 : g != first ? 1 : 0;
     str_copy(out->board, sizeof(out->board), "Triforce");
     str_copy(out->media, sizeof(out->media), image ? "" : g->media);
     str_copy(out->controls, sizeof(out->controls), g->controls);

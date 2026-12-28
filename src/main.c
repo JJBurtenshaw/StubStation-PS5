@@ -459,7 +459,7 @@ void *tdefl_write_image_to_png_file_in_memory(const void *image, int w, int h, i
 void mz_free(void *p);
 
 /* The game as the shelf shows it: the set played can be a version hidden behind the shelf's own (Mario Kart Arcade GP 2's
- * USA disc behind the Japanese one), and pictures are kept by region */
+ * Japanese disc behind the USA one), and pictures are kept by region */
 static const Game *shelf_game(const Game *g)
 {
 #if defined(STATION_ARCADE_SHELF)
