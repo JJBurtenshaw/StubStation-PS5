@@ -4,7 +4,7 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.6. On a console, F-Zero AX (Rev E) plays since 0.1.4, and Mario Kart Arcade GP (USA) since 0.1.5**, the
+**State: 0.1.7. On a console, F-Zero AX (Rev E) plays since 0.1.4, and Mario Kart Arcade GP (USA) since 0.1.5**, the
 latter at full speed at 4x resolution (about 5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
 picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
 memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
@@ -25,7 +25,14 @@ next start; a state saved in the race and loaded after starting again.
 driving in a race, sound, and a state saved in the menus and loaded after starting again. The game stops at "CAMERA
 ERROR" without the cabinet's camera, so it is started with the board's first switch on
 (`HW/Triforce/MarioKartGP.cpp`), which skips its device check: no camera, and no card reader either. It then looks for
-other cabinets for 60 of its seconds at each start. Mario Kart Arcade GP 2 hasn't been tried.
+other cabinets for 60 of its seconds at each start.
+
+**Mario Kart Arcade GP 2 (USA)**, a disc image, on the same PC (0.1.7): its logos and demo, a coin, a new card, the name,
+class, character, photo (no picture) and course screens, driving in a race, sound, and a state saved in the race and
+loaded after starting again. It stopped at "CAMERA ERROR" as the first game did. Dolphin's codes "Skip Boot Check" and
+"Skip Link Check" are applied by themselves (`SkipMarioKartGP2BootCheck` in `HW/Triforce/MarioKartGP.cpp`), so it doesn't
+count 60 seconds looking for other cabinets either. They are for the revisions of 2007/02/07 (USA) and 2007/02/06
+(Japan, not tried): another gets the board's switch instead, which hasn't been tried with this game, and the log says so.
 
 From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
 made-up MAME-style set, in a folder with a space in its name.

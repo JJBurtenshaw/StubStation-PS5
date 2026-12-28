@@ -926,7 +926,7 @@ index 6317a2a0ee..19ca8817fc 100644
  #define BACKEND_OPENSLES "OpenSLES"
  #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
 diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
-index 0b3475ac31..215830ac0f 100644
+index 0b3475ac31..7cba42aad2 100644
 --- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 +++ b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 @@ -14,6 +14,7 @@
@@ -971,7 +971,18 @@ index 0b3475ac31..215830ac0f 100644
  
    if (!s_netcfg.IsOpen())
      PanicAlertFmt("Failed to open/create: {}", base_path + "trinetcfg.bin");
-@@ -1350,15 +1351,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
+@@ -858,7 +859,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
+ 
+   DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: {}({})", host_socket, int(guest_socket));
+ 
+-  if (res < 0 && err == WSAEWOULDBLOCK)
++  // TriforceStation: DoState makes a loaded state's sockets again without listening on them (EINVAL). The game asks for
++  // connections each field, so that is taken as nobody connecting rather than logged each time.
++  if (res < 0 && (err == WSAEWOULDBLOCK || err == EINVAL))
+   {
+     // Timeout.
+     DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: Timeout.");
+@@ -1350,15 +1353,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
      s_game_modified_ip_address = parse_result->first.ip_address;
  }
  
@@ -989,7 +1000,7 @@ index 0b3475ac31..215830ac0f 100644
    }
    else
    {
-@@ -1367,13 +1367,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
+@@ -1367,13 +1369,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
    }
  }
  
@@ -1005,7 +1016,7 @@ index 0b3475ac31..215830ac0f 100644
      file->ReadBytes(span.data(), length);
    }
    else
-@@ -1556,7 +1556,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1556,7 +1558,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
          u8 config[0x80] = {};
          if (s_netcfg.IsOpen())
          {
@@ -1224,18 +1235,103 @@ index 18688336e2..3b9ad4f85e 100644
  class FZeroAXSteeringWheel final : public SerialDevice
  {
 diff --git a/Source/Core/Core/HW/Triforce/MarioKartGP.cpp b/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
-index 9b7d2cb0ef..15ba442766 100644
+index 9b7d2cb0ef..8aaaf2867a 100644
 --- a/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
 +++ b/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
-@@ -10,6 +10,7 @@
+@@ -3,6 +3,8 @@
+ 
+ #include "Core/HW/Triforce/MarioKartGP.h"
+ 
++#include <mutex>
++
+ #include <fmt/ranges.h>
+ 
+ #include "Common/BitUtils.h"
+@@ -10,7 +12,12 @@
  #include "Common/Logging/Log.h"
  #include "Common/Swap.h"
  
++#include "Core/Core.h"
 +#include "Core/HW/DVD/AMMediaboard.h"
  #include "Core/HW/GCPad.h"
++#include "Core/PowerPC/MMU.h"
++#include "Core/PowerPC/PowerPC.h"
++#include "Core/System.h"
  
  #include "InputCommon/GCPadStatus.h"
-@@ -29,8 +30,11 @@ void MarioKartGPCommon_IOAdapter::Update()
+ 
+@@ -19,18 +26,87 @@ namespace
+ constexpr std::array<u8, 3> ACK_NO_ERROR{'E', '0', '0'};
+ constexpr std::array<u8, 3> ACK_POWER_ON{'C', '0', '1'};
+ constexpr std::array<u8, 3> ACK_POWER_OFF{'C', '0', '6'};
++
++// The calls that Data/Sys/GameSettings/GNLE82.ini and GNLJ82.ini take out for "Skip Boot Check", in the revisions of
++// 2007/02/07 and 2007/02/06, and as far after them in both, the ones for "Skip Link Check", which looks for other
++// cabinets for a minute. A disc with a call at both places is taken for that revision, since the revision itself can't
++// be read from the disc.
++constexpr std::array<u32, 2> GP2_BOOT_CHECKS{0x8002E858, 0x8002E8B8};
++constexpr u32 GP2_LINK_CHECK_OFFSET = 0x314;
++constexpr u32 PPC_NOP = 0x60000000;
++
++// bl
++constexpr bool IsCall(u32 instruction)
++{
++  return (instruction & 0xFC000003) == 0x48000001;
++}
++
++std::mutex s_gp2_boot_check_mutex;
++Triforce::MarioKartGP2BootCheck s_gp2_boot_check;
+ }  // namespace
+ 
+ namespace Triforce
+ {
+ 
++MarioKartGP2BootCheck GetMarioKartGP2BootCheck()
++{
++  std::lock_guard lock(s_gp2_boot_check_mutex);
++  return s_gp2_boot_check;
++}
++
++void SkipMarioKartGP2BootCheck(const Core::CPUThreadGuard& guard)
++{
++  if (AMMediaboard::GetGameType() != AMMediaboard::MarioKartGP2)
++    return;
++
++  std::lock_guard lock(s_gp2_boot_check_mutex);
++
++  // Looked at each field: a loaded state brings back the code it was saved with.
++  for (const u32 boot_check : GP2_BOOT_CHECKS)
++  {
++    const u32 link_check = boot_check + GP2_LINK_CHECK_OFFSET;
++    if (!PowerPC::MMU::HostIsRAMAddress(guard, boot_check) ||
++        !PowerPC::MMU::HostIsRAMAddress(guard, link_check))
++    {
++      continue;
++    }
++
++    const u32 boot_call = PowerPC::MMU::HostRead<u32>(guard, boot_check);
++    const u32 link_call = PowerPC::MMU::HostRead<u32>(guard, link_check);
++    const bool skipped = boot_call == PPC_NOP && link_call == PPC_NOP;
++    if (!skipped && !(IsCall(boot_call) && IsCall(link_call)))
++      continue;
++
++    if (!skipped)
++    {
++      for (const u32 address : {boot_check, link_check})
++      {
++        PowerPC::MMU::HostWrite<u32>(guard, PPC_NOP, address);
++        guard.GetSystem().GetPowerPC().ScheduleInvalidateCacheThreadSafe(address);
++      }
++    }
++    s_gp2_boot_check = {MarioKartGP2BootCheck::Way::Code, boot_check};
++    return;
++  }
++
++  s_gp2_boot_check = {MarioKartGP2BootCheck::Way::Switch, 0};
++}
++
+ void MarioKartGPCommon_IOAdapter::Update()
+ {
    auto* const io_ports = GetIOPorts();
  
    // TODO: Devices (e.g. Camera, Networking) can be disabled but it's not yet fully figured out.
@@ -1243,12 +1339,60 @@ index 9b7d2cb0ef..15ba442766 100644
 -  io_ports->GetStatusSwitches()[0] &= DISABLE_DEVICES;
 +  // TriforceStation: with the first switch on, Mario Kart Arcade GP starts without its device check, which stops at
 +  // "CAMERA ERROR" where there is no camera (namcam2). The game then has no card reader either.
-+  // Mario Kart Arcade GP 2 hasn't been tried with it.
-+  if (AMMediaboard::GetGameType() == AMMediaboard::MarioKartGP)
++  // Mario Kart Arcade GP 2 gets it only when SkipMarioKartGP2BootCheck doesn't know the disc's revision.
++  const auto game_type = AMMediaboard::GetGameType();
++  if (game_type == AMMediaboard::MarioKartGP ||
++      (game_type == AMMediaboard::MarioKartGP2 &&
++       GetMarioKartGP2BootCheck().way == MarioKartGP2BootCheck::Way::Switch))
++  {
 +    io_ports->GetStatusSwitches()[0] &= ~0x01u;
++  }
  
    const GCPadStatus pad_status = Pad::GetStatus(0);
  
+diff --git a/Source/Core/Core/HW/Triforce/MarioKartGP.h b/Source/Core/Core/HW/Triforce/MarioKartGP.h
+index 163bfbb61b..d3f7e23bcf 100644
+--- a/Source/Core/Core/HW/Triforce/MarioKartGP.h
++++ b/Source/Core/Core/HW/Triforce/MarioKartGP.h
+@@ -3,12 +3,38 @@
+ 
+ #pragma once
+ 
++#include "Common/CommonTypes.h"
++
+ #include "Core/HW/Triforce/IOPorts.h"
+ #include "Core/HW/Triforce/SerialDevice.h"
+ 
++namespace Core
++{
++class CPUThreadGuard;
++}
++
+ namespace Triforce
+ {
+ 
++// TriforceStation: how Mario Kart Arcade GP 2 is taken past its boot check, which stops at "CAMERA ERROR" without the
++// cabinet's camera (namcam2), and past its link check, which looks for other cabinets for a minute.
++struct MarioKartGP2BootCheck
++{
++  enum class Way : u8
++  {
++    Unknown,  // no field has run yet
++    Code,     // its call, and the link check's, are taken out of the game's code
++    Switch,   // a disc of another revision: the board's first switch, as in the first game
++  };
++  Way way = Way::Unknown;
++  u32 address = 0;  // Code: the call's
++};
++
++MarioKartGP2BootCheck GetMarioKartGP2BootCheck();
++
++// Called each field on the CPU thread, with address translation on.
++void SkipMarioKartGP2BootCheck(const Core::CPUThreadGuard& guard);
++
+ // FFB wheel used by MarioKartGP and MarioKartGP2.
+ class MarioKartGPSteeringWheel final : public SerialDevice
+ {
 diff --git a/Source/Core/Core/MemTools.cpp b/Source/Core/Core/MemTools.cpp
 index a7919fbef2..79e9aa590b 100644
 --- a/Source/Core/Core/MemTools.cpp
@@ -1383,6 +1527,26 @@ index e71f2bb2f9..900c5934a4 100644
 +};
 +FaultCounts GetFaultCounts();
  }  // namespace EMM
+diff --git a/Source/Core/Core/PatchEngine.cpp b/Source/Core/Core/PatchEngine.cpp
+index e162b6e0b3..0c731ce040 100644
+--- a/Source/Core/Core/PatchEngine.cpp
++++ b/Source/Core/Core/PatchEngine.cpp
+@@ -32,6 +32,7 @@
+ #include "Core/Debugger/PPCDebugInterface.h"
+ #include "Core/GeckoCode.h"
+ #include "Core/GeckoCodeConfig.h"
++#include "Core/HW/Triforce/MarioKartGP.h"
+ #include "Core/PowerPC/MMU.h"
+ #include "Core/PowerPC/PowerPC.h"
+ #include "Core/System.h"
+@@ -345,6 +346,7 @@ bool ApplyFramePatches(Core::System& system)
+ 
+   ApplyPatches(guard, s_on_frame);
+   ApplyMemoryPatches(guard, s_on_frame_memory);
++  Triforce::SkipMarioKartGP2BootCheck(guard);
+ 
+   // Run the Gecko code handler
+   Gecko::RunCodeHandler(guard);
 diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
 index a58ce7420a..ec58a9fc18 100644
 --- a/Source/Core/Core/State.cpp

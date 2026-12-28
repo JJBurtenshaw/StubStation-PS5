@@ -11,7 +11,8 @@ Sega, Namco and Nintendo made from the GameCube, drawn with Vulkan and opening o
 interface the Station apps share ([StubStation-PS5](https://github.com/JJBurtenshaw/StubStation-PS5), after
 [SwanStationPS5](https://github.com/darkxex/SwanStationPS5) by AngelXex).
 
-> **An early version**: F-Zero AX and Mario Kart Arcade GP play on a PS5; the other games haven't been tried.
+> **An early version**: F-Zero AX and Mario Kart Arcade GP play on a PS5, Mario Kart Arcade GP 2 so far on a PC;
+> the others haven't been tried.
 > [`docs/TRIFORCE.md`](docs/TRIFORCE.md) says what has been checked and what hasn't.
 
 > **No games are included.** You need your own dumps of games you own.

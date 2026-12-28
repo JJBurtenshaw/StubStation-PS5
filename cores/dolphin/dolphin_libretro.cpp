@@ -62,8 +62,10 @@
 #include "Core/Core.h"
 #include "Core/HW/DVD/AMMediaboard.h"
 #include "Core/HW/GCPad.h"
+#include "Core/HW/Memmap.h"
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/Triforce/FZeroAX.h"
+#include "Core/HW/Triforce/MarioKartGP.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/Host.h"
 #include "Core/MemTools.h"
@@ -604,6 +606,25 @@ void play_sound()
 
 /* Every 5 seconds in its first 3 minutes, then once a minute: a black picture's log says whether the game stands still
  * (no fields; where its CPU is), draws nothing, or hands over frames that aren't seen */
+/* Mario Kart Arcade GP 2: how its checks were skipped, told once and whenever it changes */
+void tell_boot_check()
+{
+  static Triforce::MarioKartGP2BootCheck told;
+
+  const Triforce::MarioKartGP2BootCheck check = Triforce::GetMarioKartGP2BootCheck();
+  if (AMMediaboard::GetGameType() != AMMediaboard::MarioKartGP2 || check.way == told.way)
+    return;
+  told = check;
+  if (check.way == Triforce::MarioKartGP2BootCheck::Way::Code)
+  {
+    say("Mario Kart Arcade GP 2: boot and link checks skipped, from %08x", check.address);
+    return;
+  }
+  const auto& memory = system_().GetMemory();
+  say("Mario Kart Arcade GP 2: a revision Dolphin has no code for (%08x %08x, %08x %08x): the board's switch instead",
+      memory.Read_U32(0x2E858), memory.Read_U32(0x2EB6C), memory.Read_U32(0x2E8B8), memory.Read_U32(0x2EBCC));
+}
+
 void account()
 {
   static Clock::time_point next;
@@ -824,6 +845,8 @@ void adjustment_field()
 constexpr auto CHECKS_TIME = std::chrono::milliseconds(11); /* of a frame's 16.7 */
 constexpr u64 CHECKS_MOST_FIELDS = 6000;
 constexpr unsigned CHECKS_DRAWS = 20; /* (Mario Kart's checks draw 5 at most, the game itself a hundred) */
+constexpr int CHECKS_DRAWN = 10; /* this many pictures in a row: GP 2 draws 178 for three before its countdown */
+int g_checks_drawn;
 bool g_checks = true;
 
 bool in_checks()
@@ -837,7 +860,9 @@ bool in_checks()
     g_checks = !Triforce::IsFZeroAXWheelReady();
     break;
   case AMMediaboard::MarioKartGP:
-    g_checks = g_draws < CHECKS_DRAWS;
+  case AMMediaboard::MarioKartGP2:
+    g_checks_drawn = g_draws < CHECKS_DRAWS ? 0 : g_checks_drawn + 1;
+    g_checks = g_checks_drawn < CHECKS_DRAWN;
     break;
   default:
     g_checks = false;
@@ -1211,6 +1236,7 @@ void retro_run(void)
     finished = g_gate.run_field(std::chrono::milliseconds(50));
   }
   show_frame();
+  tell_boot_check();
   account();
   watch_stall(finished);
   if (finished)
