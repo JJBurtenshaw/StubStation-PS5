@@ -4,7 +4,8 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.6. F-Zero AX (Rev E) plays on a console since 0.1.4.** 0.1.1 to 0.1.3 crawled there after its second
+**State: 0.1.6. On a console, F-Zero AX (Rev E) plays since 0.1.4, and Mario Kart Arcade GP (USA) since 0.1.5**, the
+latter at full speed at 4x resolution (about 5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
 picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
 memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
 (10 ms more per write gives the same log on a PC). They are now kept in RAM and saved in the background
