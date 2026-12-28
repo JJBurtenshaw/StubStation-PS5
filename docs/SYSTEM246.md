@@ -105,6 +105,9 @@ until the first picture.
 While a zipped disc is read to index it (22 s for Tekken 4's on the PS5, once) the app shows how much is read, and a moving
 bar until the game's first picture (`retro_system246_loading`).
 
+0.2.2 boots Tekken 4 on the PS5 and plays its intro video. Start and the attack buttons don't skip that video, on a PC either: a coin
+does (the touchpad), then Start.
+
 What was seen on a PC, with the software renderer:
 
 - **Tekken 4** (NM00004, TEF1 Ver.D, its DVD as `.iso`, a System 256 BIOS): the attract film with sound, coins, character

@@ -4940,7 +4940,7 @@ static void game_screen(PadState *pads)
         if (touch_of[i])
             pads[i].buttons &= ~(BIT(BTN_L3) | BIT(BTN_R3));
         pads[i].buttons &= ~BIT(BTN_L3);
-#if defined(STATION_NAOMI)
+#if defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
         /* nor R3: it is the core's Service, which some games take as a credit or a new game (Love and Berry), and it is
          * half of the menu's L3 + R3, pressed on the way to opening the menu. Service comes from the D-pad (below) */
         pads[i].buttons &= ~BIT(BTN_R3);
