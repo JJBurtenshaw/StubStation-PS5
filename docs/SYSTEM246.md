@@ -249,6 +249,9 @@ Time Crisis 3 (NM00012), with its files on a PC:
 - **Time Crisis 3's films (0.3.8)**: whole 448-line pictures that hold two moments, the even lines first. PCSX2 joined them only
   when a stale value of the display circuit that is off happened to say so, and by the texture's lines, which does nothing above
   1x. `GameIndex.yaml` sets `deinterlace: 8` for the game, and the motion adaptive shader works by the picture's own lines.
+  From 0.3.9 a film is joined at its own 640x448, its missing lines filled along the edges that pass through them
+  (`between_lines` in `interlace.glsl`), and enlarged along its edges (`ps_main5`): 0.3.8's edges came out in steps. The game
+  itself, which shows half frames (FFMD), is drawn as before.
 - **Leaving a game (0.3.8)**: the title was started again with the screen, sound and pads still open; once, after Time Crisis 3,
   the screen stayed black. They are closed first (`restart_after_release` in `main.c`), with a watch that asks for the restart
   anyway after 6 s, and each step is in the log. The cause of that black screen isn't proven.
