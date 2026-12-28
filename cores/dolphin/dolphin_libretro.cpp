@@ -63,6 +63,7 @@
 #include "Core/HW/DVD/AMMediaboard.h"
 #include "Core/HW/GCPad.h"
 #include "Core/HW/ProcessorInterface.h"
+#include "Core/HW/Triforce/FZeroAX.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/Host.h"
 #include "Core/MemTools.h"
@@ -816,6 +817,41 @@ void adjustment_field()
   }
 }
 
+/* ---------------------------------------------------------------- the machines' own checks, at full speed */
+
+/* F-Zero AX turns its wheel's motor for 45 seconds at each start, and Mario Kart Arcade GP looks for other cabinets for
+ * 60: until the game itself begins, as many fields are run in a frame of the app as there is time for */
+constexpr auto CHECKS_TIME = std::chrono::milliseconds(11); /* of a frame's 16.7 */
+constexpr u64 CHECKS_MOST_FIELDS = 6000;
+constexpr unsigned CHECKS_DRAWS = 20; /* (Mario Kart's checks draw 5 at most, the game itself a hundred) */
+bool g_checks = true;
+
+bool in_checks()
+{
+  if (!g_checks)
+    return false;
+  switch (AMMediaboard::GetGameType())
+  {
+  case AMMediaboard::FZeroAX:
+  case AMMediaboard::FZeroAXMonster:
+    g_checks = !Triforce::IsFZeroAXWheelReady();
+    break;
+  case AMMediaboard::MarioKartGP:
+    g_checks = g_draws < CHECKS_DRAWS;
+    break;
+  default:
+    g_checks = false;
+    return false;
+  }
+  if (g_gate.fields() > CHECKS_MOST_FIELDS)
+    g_checks = false;
+  if (!g_checks)
+    say("the machine's checks took %.1f s, %llu fields",
+        std::chrono::duration<double>(Clock::now() - g_boot_time).count(),
+        static_cast<unsigned long long>(g_gate.fields()));
+  return g_checks;
+}
+
 /* ---------------------------------------------------------------- the start and the end */
 
 /* The board's firmware (segaboot.gcm: the test menu), from the app's BIOS folder to where Dolphin looks for it */
@@ -1167,7 +1203,13 @@ void retro_run(void)
   if (!is_running() && !g_failed)
     std::this_thread::sleep_for(std::chrono::milliseconds(5)); /* (Dolphin's threads are starting) */
   /* a slow field (the game's loading, a shader) doesn't hold the app's own screen for longer than this */
-  const bool finished = is_running() && g_gate.run_field(std::chrono::milliseconds(50));
+  const auto start = Clock::now();
+  bool finished = is_running() && g_gate.run_field(std::chrono::milliseconds(50));
+  while (finished && in_checks() && Clock::now() - start < CHECKS_TIME)
+  {
+    adjustment_field();
+    finished = g_gate.run_field(std::chrono::milliseconds(50));
+  }
   show_frame();
   account();
   watch_stall(finished);

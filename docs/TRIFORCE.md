@@ -4,10 +4,10 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.5; the fix 0.1.4 brought is to be tried on a console.** There, 0.1.1 to 0.1.3 started F-Zero AX and crawled after its
-second picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media
-board's memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is
-slow at (10 ms more per write gives the same log on a PC). They are now kept in RAM and saved in the background
+**State: 0.1.6. F-Zero AX (Rev E) plays on a console since 0.1.4.** 0.1.1 to 0.1.3 crawled there after its second
+picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
+memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
+(10 ms more per write gives the same log on a PC). They are now kept in RAM and saved in the background
 (`Common/BufferedFile.h`). What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
 a small test program of our own on a made-up Triforce disc:
 
@@ -24,7 +24,7 @@ next start; a state saved in the race and loaded after starting again.
 driving in a race, sound, and a state saved in the menus and loaded after starting again. The game stops at "CAMERA
 ERROR" without the cabinet's camera, so it is started with the board's first switch on
 (`HW/Triforce/MarioKartGP.cpp`), which skips its device check: no camera, and no card reader either. It then looks for
-other cabinets for 60 seconds at each start. Mario Kart Arcade GP 2 hasn't been tried.
+other cabinets for 60 of its seconds at each start. Mario Kart Arcade GP 2 hasn't been tried.
 
 From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
 made-up MAME-style set, in a folder with a space in its name.
@@ -88,6 +88,13 @@ and pedals to be adjusted (the app says how): the left stick all the way up, dow
 way, then Options. It keeps this in its backup memory (`saves/dolphin/Triforce`).
 
 `GameSettings` in the app's `dolphin-sys` holds what Dolphin sets for each Triforce game (F-Zero AX needs FPRF).
+
+## The machines' own checks
+
+F-Zero AX turns its wheel's motor for 45 seconds at each start ("Motor Initializing."), and Mario Kart Arcade GP counts
+60 down while it looks for other cabinets. `dolphin_libretro.cpp` (`in_checks`) runs these at full speed, as many fields
+in a frame of the app as fit: until F-Zero AX gives its wheel back to the player (command 7,
+`HW/Triforce/FZeroAX.cpp`), and until Mario Kart draws more than its checks do. The log says how long they took.
 
 ## A game that stands still
 
