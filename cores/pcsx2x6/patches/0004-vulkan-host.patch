@@ -91,6 +91,82 @@ index 0780a77..7510039 100644
  					UserHacks_DrawBuffering : 1,
  					FXAA : 1,
  					ShadeBoost : 1,
+diff --git a/pcsx2/DEV9/ACATA.cpp b/pcsx2/DEV9/ACATA.cpp
+index 8929053..9192e67 100644
+--- a/pcsx2/DEV9/ACATA.cpp
++++ b/pcsx2/DEV9/ACATA.cpp
+@@ -455,3 +455,16 @@ u16 ACATA::R_STATUS;
+ u16 ACATA::R_COMMAND;
+ u16 ACATA::R_STATUS_ALT;
+ u16 ACATA::R_CONTROL;
++
++template <typename T>
++static std::span<u8> ata_bytes(T& value) { return {reinterpret_cast<u8*>(&value), sizeof(value)}; }
++
++std::vector<std::span<u8>> ACATA::TransferState() {
++    std::vector<std::span<u8>> parts = {ata_bytes(last_read), ata_bytes(last_write), ata_bytes(cmd_handled),
++        ata_bytes(cmd_handledc), ata_bytes(ata_c_packet), ata_bytes(R_DATA), ata_bytes(R_FEATURE), ata_bytes(R_ERROR),
++        ata_bytes(R_NSECTOR), ata_bytes(R_SECTOR), ata_bytes(R_LCYL), ata_bytes(R_HCYL), ata_bytes(R_SELECT),
++        ata_bytes(R_STATUS), ata_bytes(R_COMMAND), ata_bytes(R_STATUS_ALT), ata_bytes(R_CONTROL),
++        ata_bytes(TH::nsector), ata_bytes(TH::LBA), ata_bytes(ata_pio_buf), ata_bytes(ata_pio_len), ata_bytes(ata_pio_pos)};
++    ACATAPI::AddTransferState(parts);
++    return parts;
++}
+diff --git a/pcsx2/DEV9/ACATA.h b/pcsx2/DEV9/ACATA.h
+index 5b3b77b..a559701 100644
+--- a/pcsx2/DEV9/ACATA.h
++++ b/pcsx2/DEV9/ACATA.h
+@@ -75,6 +75,7 @@ namespace ACATA
+     void handle_dataW(u32 addr, u16 val); // handle writes to 0x16000000 while ATA command
+     void handle_cmd(u16 val);   // handle writes to 0x16070000, usually: ATA command requests
+     extern ACMEDIATYPE MediaType;
++    std::vector<std::span<u8>> TransferState(); // the drive's registers and a command under way, for save states
+     namespace TH { //dedicated namespace for thread related code
+         
+ 	    extern std::mutex ioMutex;
+diff --git a/pcsx2/DEV9/ACATAPI.cpp b/pcsx2/DEV9/ACATAPI.cpp
+index 62c4451..58bc538 100644
+--- a/pcsx2/DEV9/ACATAPI.cpp
++++ b/pcsx2/DEV9/ACATAPI.cpp
+@@ -48,6 +48,16 @@ static bool atapi_read_sectors(u32 lba, u32 nsec, u8* dst) {
+     return true;
+ }
+ 
++template <typename T>
++static std::span<u8> atapi_bytes(T& value) { return {reinterpret_cast<u8*>(&value), sizeof(value)}; }
++
++void ACATAPI::AddTransferState(std::vector<std::span<u8>>& parts) {
++    parts.insert(parts.end(), {atapi_bytes(atapi_pio_buf), atapi_bytes(atapi_pio_len), atapi_bytes(atapi_pio_pos),
++        atapi_bytes(atapi_pio_chunk), atapi_bytes(atapi_pio_chunk_busy), atapi_bytes(atapi_pio_write_buf),
++        atapi_bytes(atapi_pio_write_len), atapi_bytes(atapi_pio_write_pos), atapi_bytes(atapi_dma_buf),
++        atapi_bytes(atapi_dma_len), atapi_bytes(mode_page_01), atapi_bytes(mode_page_01_set)});
++}
++
+ void ACATAPI::Reset() { mode_page_01_set = false; }
+ 
+ static void atapi_pio_write_setup(u32 len) {
+diff --git a/pcsx2/DEV9/ACATAPI.h b/pcsx2/DEV9/ACATAPI.h
+index 52f8969..cce770c 100644
+--- a/pcsx2/DEV9/ACATAPI.h
++++ b/pcsx2/DEV9/ACATAPI.h
+@@ -9,6 +9,9 @@
+ #include "common/Pcsx2Types.h"
+ #include "common/Pcsx2Defs.h"
+ 
++#include <span>
++#include <vector>
++
+ #define ATAPI_PKT_GETLBA(P) ((P.raw8[2] << 24) | (P.raw8[3] << 16) | (P.raw8[4] << 8) | (P.raw8[5]))
+ #define ATAPI_PKT_GETLEN(P) ((P.raw8[7] << 8) | P.raw8[8])
+ typedef union {
+@@ -39,6 +42,7 @@ namespace ACATAPI
+     void pio_write_word(u16 val);
+     bool has_pio_write();
+     bool dma_read(u32* pMem, int size);
++    void AddTransferState(std::vector<std::span<u8>>& parts); // a command under way, for save states
+ 
+     enum CONSTANTS {
+         DVD_SECTORSIZE = 0x800,
 diff --git a/pcsx2/DEV9/ACATA_IO.cpp b/pcsx2/DEV9/ACATA_IO.cpp
 index 01499c0..5d85cc9 100644
 --- a/pcsx2/DEV9/ACATA_IO.cpp
@@ -1454,7 +1530,7 @@ index 9a7619e..562e7d6 100644
  	UserHacks_TCOffsetX = 0;
  	UserHacks_TCOffsetY = 0;
 diff --git a/pcsx2/SaveState.cpp b/pcsx2/SaveState.cpp
-index dd2d3ad..be7df38 100644
+index dd2d3ad..cadec61 100644
 --- a/pcsx2/SaveState.cpp
 +++ b/pcsx2/SaveState.cpp
 @@ -43,6 +43,7 @@
@@ -1465,7 +1541,32 @@ index dd2d3ad..be7df38 100644
  
  using namespace R5900;
  
-@@ -469,6 +470,7 @@ public:
+@@ -68,14 +69,19 @@ static void PostLoadPrep()
+ {
+ 	resetCache();
+ //	WriteCP0Status(cpuRegs.CP0.n.Status.val);
++	// All the old mappings go before a new one is made, as they may cover the same addresses. The board's memory past
++	// 32 MB is mapped as the game's program starts (eeloadHook): a game that has only just been switched on isn't there
++	// yet, and Time Crisis 3, say, has its stack in it.
+ 	for (int i = 0; i < 48; i++)
++		UnmapTLB(s_tlb_backup[i], i);
++	if (CHECK_EXTRAMEM && VMManager::Internal::HasBootedELF())
+ 	{
+-		if (std::memcmp(&s_tlb_backup[i], &tlb[i], sizeof(tlbs)) != 0)
+-		{
+-			UnmapTLB(s_tlb_backup[i], i);
+-			MapTLB(tlb[i], i);
+-		}
++		vtlb_VMap(Ps2MemSize::MainRam, Ps2MemSize::MainRam, Ps2MemSize::ExtraRam);
++		vtlb_VMap(0x20000000 | Ps2MemSize::MainRam, Ps2MemSize::MainRam, Ps2MemSize::ExtraRam);
++		vtlb_VMap(0x30000000 | Ps2MemSize::MainRam, Ps2MemSize::MainRam, Ps2MemSize::ExtraRam);
+ 	}
++	for (int i = 0; i < 48; i++)
++		MapTLB(tlb[i], i);
+ 
+ 	if (EmuConfig.Gamefixes.GoemonTlbHack) GoemonPreloadTlb();
+ 	CBreakPoints::SetSkipFirst(BREAKPOINT_EE, 0);
+@@ -469,6 +475,7 @@ public:
  	virtual bool FreezeIn(zip_file_t* zf) const = 0;
  	virtual bool FreezeOut(SaveStateBase& writer) const = 0;
  	virtual bool IsRequired() const = 0;
@@ -1473,7 +1574,7 @@ index dd2d3ad..be7df38 100644
  };
  
  class MemorySavestateEntry : public BaseSavestateEntry
-@@ -481,6 +483,7 @@ public:
+@@ -481,6 +488,7 @@ public:
  	virtual bool FreezeIn(zip_file_t* zf) const;
  	virtual bool FreezeOut(SaveStateBase& writer) const;
  	virtual bool IsRequired() const { return true; }
@@ -1481,7 +1582,7 @@ index dd2d3ad..be7df38 100644
  
  protected:
  	virtual u8* GetDataPtr() const = 0;
-@@ -495,6 +498,7 @@ bool MemorySavestateEntry::FreezeIn(zip_file_t* zf) const
+@@ -495,6 +503,7 @@ bool MemorySavestateEntry::FreezeIn(zip_file_t* zf) const
  	{
  		Console.WriteLn(Color_Yellow, " '%s' is incomplete (expected 0x%x bytes, loading only 0x%x bytes)",
  			GetFilename(), expectedSize, static_cast<u32>(bytesRead));
@@ -1489,10 +1590,11 @@ index dd2d3ad..be7df38 100644
  	}
  
  	return true;
-@@ -573,6 +577,68 @@ public:
+@@ -573,6 +582,99 @@ public:
  	uint GetDataSize() const override { return sizeof(ACJV::coin); }
  };
  
++#include "DEV9/ACATA.h"
 +#include "DEV9/ACRAM.h"
 +#include "DEV9/ACUART.h"
 +extern u16 INTR_REG; // ACCORE.cpp
@@ -1555,18 +1657,49 @@ index dd2d3ad..be7df38 100644
 +	}
 +};
 +
++// The disc or hard disk drive. Without it a state made while the game reads, as Time Crisis 3 does through its films and
++// stages, waits for ever for data that never comes. States from before this don't have the part.
++class SavestateEntry_ArcadeDrive final : public BaseSavestateEntry
++{
++public:
++	~SavestateEntry_ArcadeDrive() override = default;
++
++	const char* GetFilename() const override { return "arcade_drive.bin"; }
++	bool IsRequired() const override { return false; }
++
++	bool FreezeIn(zip_file_t* zf) const override
++	{
++		if (!zf)
++			return true;
++		for (const std::span<u8>& part : ACATA::TransferState())
++		{
++			if (zip_fread(zf, part.data(), part.size()) != static_cast<zip_int64_t>(part.size()))
++				return false;
++		}
++		return true;
++	}
++
++	bool FreezeOut(SaveStateBase& writer) const override
++	{
++		for (const std::span<u8>& part : ACATA::TransferState())
++			writer.FreezeMem(part.data(), static_cast<int>(part.size()));
++		return writer.IsOkay();
++	}
++};
++
  class SavestateEntry_HwRegs final : public MemorySavestateEntry
  {
  public:
-@@ -732,6 +798,7 @@ static const std::unique_ptr<BaseSavestateEntry> SavestateEntries[] = {
+@@ -732,6 +834,8 @@ static const std::unique_ptr<BaseSavestateEntry> SavestateEntries[] = {
  	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ACRAM),
  	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ACSRAM),
  	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_JVSSTATE),
 +	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ArcadeRegs),
++	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ArcadeDrive),
  	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_HwRegs),
  	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_IopHwRegs),
  	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_Scratchpad),
-@@ -791,6 +858,70 @@ std::unique_ptr<ArchiveEntryList> SaveState_DownloadState(Error* error)
+@@ -791,6 +895,70 @@ std::unique_ptr<ArchiveEntryList> SaveState_DownloadState(Error* error)
  	return destlist;
  }
  
@@ -1637,7 +1770,7 @@ index dd2d3ad..be7df38 100644
  std::unique_ptr<SaveStateScreenshotData> SaveState_SaveScreenshot()
  {
  	static constexpr u32 SCREENSHOT_WIDTH = 640;
-@@ -1198,8 +1329,16 @@ static bool LoadInternalStructuresState(zip_t* zf, s64 index, Error* error)
+@@ -1198,8 +1366,16 @@ static bool LoadInternalStructuresState(zip_t* zf, s64 index, Error* error)
  	return true;
  }
  
@@ -1654,7 +1787,7 @@ index dd2d3ad..be7df38 100644
  	zip_error_t ze = {};
  	auto zf = zip_open_managed(filename.c_str(), ZIP_RDONLY, &ze);
  	if (!zf)
-@@ -1239,6 +1378,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+@@ -1239,6 +1415,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
  		return false;
  	}
  
@@ -1662,7 +1795,7 @@ index dd2d3ad..be7df38 100644
  	PreLoadPrep();
  
  	if (!LoadInternalStructuresState(zf.get(), internal_index, error))
-@@ -1246,7 +1386,6 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+@@ -1246,7 +1423,6 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
  		if (!error->IsValid())
  			Error::SetString(error, "Save state corruption in internal structures.");
  
@@ -1670,7 +1803,7 @@ index dd2d3ad..be7df38 100644
  		return false;
  	}
  
-@@ -1262,8 +1401,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+@@ -1262,8 +1438,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
  		if (!zff || !SavestateEntries[i]->FreezeIn(zff.get()))
  		{
  			Error::SetString(error, fmt::format("Save state corruption in {}.", SavestateEntries[i]->GetFilename()));

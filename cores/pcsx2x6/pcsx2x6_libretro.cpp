@@ -18,6 +18,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "FrameCosts.h"
 #include "GSDeviceMemory.h"
+#include "GunCalibration.h"
 
 #include "PipelineList.h"
 #include "GameDatabase.h"
@@ -409,6 +410,8 @@ static void DrumControls(const PadState (&pads)[2])
 		ACJV::SetDrumHit(drums[i].bind_index, (pads[i / 4].buttons & SENSORS[i % 4]) != 0);
 }
 
+static bool s_state_loaded = false; // since the last frame (the CPU thread's)
+
 static void ApplyControls(const PadState (&pads)[2]) // on the CPU thread, before each frame
 {
 	static u32 before[2];
@@ -423,6 +426,9 @@ static void ApplyControls(const PadState (&pads)[2]) // on the CPU thread, befor
 	{
 		kept = ACJV::GetGunMapping().sensor;
 		GunControls(pads, masks);
+		if (ACJV::GetGunMapping().board == GunBoardModel::TwoTierTC3)
+			GunCalibration::Update(s_state_loaded);
+		s_state_loaded = false;
 	}
 	else if (mode == JVS_MODE::TWINSTICK)
 	{
@@ -1251,6 +1257,7 @@ static bool LoadStateNow(const std::string& path) // on the CPU thread, between 
 	Error error;
 	if (SaveState_UnzipFromDisk(path, &error))
 	{
+		s_state_loaded = true;
 		Say(RETRO_LOG_INFO, "state: %s loaded in %.0f ms", path.c_str(), timer.GetTimeMilliseconds());
 		return true;
 	}

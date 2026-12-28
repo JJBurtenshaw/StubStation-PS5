@@ -229,8 +229,19 @@ Both boot and play on the PS5. Fate/unlimited codes' (NM00048) sound was choppy 
 in the attract film or in fights, so the likely cause is GPU pipelines made during play: 0.3.6 comes with its list
 (`cores/pcsx2x6/lists/`: 153, from the attract film and fights with six picks at the character select).
 
-Time Crisis 3's (NM00012) shots landed far off on a first run with a blank SRAM, and the picture went black after the intro
-while the game ran on. The game probably wants its guns calibrated in its test menu first. Neither is settled.
+Time Crisis 3 (NM00012), with its files on a PC:
+
+- The shots landed far off. The game works out where they land from five raw gun positions in its settings, and until it is
+  calibrated it has a real cabinet's, for a camera beside the screen. 0.3.7 puts ours in their place (`GunCalibration.h`): in the
+  game's table, its settings and the board's saved memory. A shot at each of five places then lands on it. Values someone has
+  calibrated in the test menu stay.
+- The black screen after the intro wasn't seen on a PC, in eight games of random shooting and with the film skipped at seven
+  moments. The game itself is black for up to six seconds between its tutorial, its film and its stage. The PS5's log shows no more
+  than some ten seconds of play after its last new pipeline before the game menu came up.
+- Its saved states loaded to a black screen for good when made while it read the disc, as it does through its films and stages: the
+  drive's registers and transfer weren't in them. From 0.3.7 they are (`arcade_drive.bin`). A state loaded in a game's first second
+  could also crash it, as the memory past 32 MB wasn't mapped yet.
+- Its list of pipelines has 328, from the attract film and the first stage's first areas.
 
 ## Step 8: save states
 
