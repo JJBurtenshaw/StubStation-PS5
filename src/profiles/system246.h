@@ -32,8 +32,8 @@
 #define STATION_NO_QUICK_RESUME 1                      /* Quick resume off at first: a state will hold the board's 128 MB */
 
 /* What kind of system it is (the shared code's switches; leave one out to get YmirStation's way) */
-#define STATION_ROM_EXTENSIONS "ps2;bin" /* a game is its dongle's dump, named by its NM number (NM00004.ps2), its CHD
-                                          * beside it: src/core/system246_games.c says which files are */
+#define STATION_ROM_EXTENSIONS "ps2;bin;gz" /* a game is its dongle's dump, named by its NM number (NM00004.ps2), its disc
+                                             * beside it: src/core/system246_games.c says which files are */
 #define STATION_NAME_REGIONS 1         /* no serials: a game's region comes from its file name, "(USA)" or "(JP)" */
 #define STATION_SAV_SAVES 1            /* the Saves screen lists <saves>/<game>.sav (src/ui/sav_saves.inc) */
 #define STATION_NO_SAVES_SCREEN 1      /* ...but it isn't offered: the board's memory is PCSX2X6's to keep */
@@ -54,7 +54,7 @@
 #define STATION_BEZEL_FOLDER ""
 
 /* The empty shelf's lines (src/ui/coverflow.c) */
-#define STATION_SHELF_TIP "Copy your games (each dongle's dump and its disc's .chd, both named by the NM number) over FTP, or add NFS shares in Settings > System."
+#define STATION_SHELF_TIP "Copy your games (each dongle's dump and its disc's .chd, .iso or .iso.gz, both named by the NM number) over FTP, or add NFS shares in Settings > System."
 #define STATION_DRIVES_TIP "Also: SystemStation or system246 folders in /mnt/usb0, /mnt/ext1"
 #define STATION_BIOS_TIP "The games need an arcade (COH-H) BIOS, under any name: %s/"
 

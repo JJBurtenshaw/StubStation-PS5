@@ -1,0 +1,124 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index b0c394591..7651266f6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -42,6 +42,11 @@ include(SearchForStuff)
+ get_git_version_info()
+ write_svnrev_h()
+ 
++if(PCSX2X6_LIBRETRO_DIR)
++	add_compile_definitions(PCSX2X6_LIBRETRO)
++	include_directories("${PCSX2X6_LIBRETRO_DIR}")
++endif()
++
+ # make common
+ add_subdirectory(common)
+ 
+@@ -63,6 +68,11 @@ if(ENABLE_TESTS)
+ 	add_subdirectory(tests/ctest)
+ endif()
+ 
++# SystemStation's libretro core
++if(PCSX2X6_LIBRETRO_DIR)
++	add_subdirectory("${PCSX2X6_LIBRETRO_DIR}" libretro)
++endif()
++
+ # gsrunner
+ if(ENABLE_GSRUNNER)
+ 	add_subdirectory(pcsx2-gsrunner)
+diff --git a/pcsx2/GS/GS.cpp b/pcsx2/GS/GS.cpp
+index ec9e3fc32..b74ba583d 100644
+--- a/pcsx2/GS/GS.cpp
++++ b/pcsx2/GS/GS.cpp
+@@ -30,6 +30,10 @@
+ #include "GS/Renderers/Metal/GSMetalCPPAccessible.h"
+ #endif
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "GSDeviceMemory.h"
++#endif
++
+ #ifdef ENABLE_VULKAN
+ #include "GS/Renderers/Vulkan/GSDeviceVK.h"
+ #endif
+@@ -77,6 +81,12 @@ std::string GetDefaultAdapter()
+ 
+ static RenderAPI GetAPIForRenderer(GSRendererType renderer)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	// The software renderer needs no GPU: its output goes to a device in memory
++	if (renderer == GSRendererType::SW)
++		return RenderAPI::None;
++#endif
++
+ 	switch (renderer)
+ 	{
+ 		case GSRendererType::OGL:
+@@ -152,6 +162,12 @@ static bool OpenGSDevice(GSRendererType renderer, bool clear_state_on_fail, bool
+ 			break;
+ #endif
+ 
++#ifdef PCSX2X6_LIBRETRO
++		case RenderAPI::None:
++			g_gs_device = MakeGSDeviceMemory();
++			break;
++#endif
++
+ 		default:
+ 			Console.Error("Unsupported render API %s", GSDevice::RenderAPIToString(new_api));
+ 			return false;
+diff --git a/pcsx2/Host/AudioStream.cpp b/pcsx2/Host/AudioStream.cpp
+index 522c1d9a0..e09a92d65 100644
+--- a/pcsx2/Host/AudioStream.cpp
++++ b/pcsx2/Host/AudioStream.cpp
+@@ -61,8 +61,16 @@ AudioStream::~AudioStream()
+ 	DestroyBuffer();
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++std::unique_ptr<AudioStream> MakeLibretroAudioStream(u32 sample_rate); // the libretro core's: retro_run reads it
++#endif
++
+ std::unique_ptr<AudioStream> AudioStream::CreateNullStream(u32 sample_rate, u32 buffer_ms)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	return MakeLibretroAudioStream(sample_rate);
++#endif
++
+ 	// no point stretching with no output
+ 	AudioStreamParameters params;
+ 	params.expansion_mode = AudioExpansionMode::Disabled;
+diff --git a/pcsx2/Host/AudioStream.h b/pcsx2/Host/AudioStream.h
+index 73ecd2e25..42c5df62b 100644
+--- a/pcsx2/Host/AudioStream.h
++++ b/pcsx2/Host/AudioStream.h
+@@ -123,6 +123,7 @@ protected:
+ 	static u32 GetFrameCountForMS(u32 sample_rate, u32 milliseconds);
+ 
+ 	void ReadFrames(SampleType* samples, u32 num_frames);
++	u32 GetBufferedFramesRelaxed() const;
+ 
+ 	template <AudioExpansionMode mode, ReadChannel c0 = READ_CHANNEL_NONE, ReadChannel c1 = READ_CHANNEL_NONE,
+ 		ReadChannel c2 = READ_CHANNEL_NONE, ReadChannel c3 = READ_CHANNEL_NONE, ReadChannel c4 = READ_CHANNEL_NONE,
+@@ -158,8 +159,6 @@ private:
+ 	void AllocateBuffer();
+ 	void DestroyBuffer();
+ 	static u32 GetAlignedBufferSize(u32 size);
+-	u32 GetBufferedFramesRelaxed() const;
+-
+ 	void InternalWriteFrames(const SampleType* samples, u32 num_frames);
+ 
+ 	void ExpandAllocate();
+diff --git a/pcsx2/ps2/BiosTools.cpp b/pcsx2/ps2/BiosTools.cpp
+index a031cfa71..e1dfbc093 100644
+--- a/pcsx2/ps2/BiosTools.cpp
++++ b/pcsx2/ps2/BiosTools.cpp
+@@ -13,7 +13,7 @@
+ #include "BiosTools.h"
+ #include "Config.h"
+ 
+-static constexpr u32 MIN_BIOS_SIZE = 4 * _1mb;
++static constexpr u32 MIN_BIOS_SIZE = 2 * _1mb; // System 246 rack C boards have a 2 MB ROM
+ static constexpr u32 MAX_BIOS_SIZE = 8 * _1mb;
+ static constexpr u32 DIRENTRY_SIZE = 16;
+ 

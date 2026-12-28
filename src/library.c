@@ -65,7 +65,7 @@ static int image_rank(const char *name)
 {
 #if defined(STATION_SYSTEM246)
     /* SystemStation: a game is its dongle's dump, named by its NM number (src/core/system246_games.c); its disc's or hard
-     * disk's CHD beside it, or another file, is no game of its own */
+     * disk's image beside it, or another file, is no game of its own */
     return system246_game(name) ? 4 : 0;
 #endif
 #if defined(STATION_STEREO)

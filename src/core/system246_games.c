@@ -1,7 +1,8 @@
 /*
  * SystemStation's game list: every Namco System 246, 256 and Super System 256 game that PCSX2X6 knows, by its NM number
  * (system246_games.inc, made by tools/make-system246-games.py). A game on the shelf is its dongle's dump, whose name
- * starts with that number; its CD, DVD or hard disk is a CHD beside it. The rest of the dongle's name is its version,
+ * starts with that number, as it is or gzipped (.bin.gz); its CD, DVD or hard disk is a .chd, .iso or .iso.gz beside it,
+ * in any mix. The rest of the dongle's name is its version,
  * and a game's dongles (its regions and revisions) are one game on the shelf.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -30,12 +31,27 @@ static const char *name_of(const char *path)
     return slash ? slash + 1 : path;
 }
 
+/* Where a dongle's name ends and its extension starts (.ps2 or .bin, or either gzipped); NULL for another file, a
+ * disc's .iso.gz among them */
+static const char *dongle_extension(const char *name)
+{
+    static const char *const EXTENSIONS[] = {".ps2", ".bin", ".ps2.gz", ".bin.gz"};
+    const size_t len = strlen(name);
+    for (size_t i = 0; i < sizeof(EXTENSIONS) / sizeof(EXTENSIONS[0]); ++i)
+    {
+        const size_t n = strlen(EXTENSIONS[i]);
+        if (len > n && !strcasecmp(name + len - n, EXTENSIONS[i]))
+            return name + len - n;
+    }
+    return NULL;
+}
+
 const System246Game *system246_game(const char *path)
 {
     if (!path)
         return NULL;
-    const char *name = name_of(path), *dot = strrchr(name, '.');
-    if (!dot || (strcasecmp(dot, ".ps2") && strcasecmp(dot, ".bin")))
+    const char *name = name_of(path);
+    if (!dongle_extension(name))
         return NULL;
     for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]); ++i)
         if (!strncasecmp(name, GAMES[i].number, NUMBER_LEN) && !isdigit((unsigned char)name[NUMBER_LEN]))
@@ -48,7 +64,7 @@ const System246Game *system246_game(const char *path)
 static void version_of(const char *path, char *out, size_t size)
 {
     const char *name = name_of(path) + NUMBER_LEN;
-    const char *dot = strrchr(name, '.');
+    const char *dot = dongle_extension(name);
     size_t n = dot ? (size_t)(dot - name) : strlen(name);
     char text[256];
     if (n >= sizeof(text))

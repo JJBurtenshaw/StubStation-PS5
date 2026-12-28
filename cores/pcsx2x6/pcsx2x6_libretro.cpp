@@ -1,0 +1,789 @@
+// SystemStation - PCSX2X6's Namco System 246 and 256 as a libretro core (tools/build-pcsx2x6.sh; docs/SYSTEM246.md).
+//
+// The game is its dongle's dump, NM00004.ps2 or "NM00004 TEF1, Ver.D ....bin", as it is or gzipped (.bin.gz); its disc
+// or hard disk image is the .chd, .iso or .iso.gz beside it whose name starts with the same NM number. PCSX2X6 starts games from an .acgame file, written here
+// in the save folder:
+//   <saves>/pcsx2x6/NM00004.acgame, NM00004/boot.elf (Proverb, the open boot loader for the arcade boards, from the
+//   resources) and NM00004/sram.bin (the board's battery memory), memcards/NM00004.ps2 (the dongle, copied again at
+//   each start: the board's own software writes to it, and the player's dump must stay as it is).
+// The arcade (COH-H) BIOS is found by its contents in the system folder or in its pcsx2x6 folder.
+//
+// The emulator runs on threads of its own (the EE and IOP on one, the GS on another with the software renderer's
+// workers) and is held at each vertical blank until retro_run asks for the next frame: the host paces it, and it
+// stops when the host stops asking. The picture is GSDeviceMemory.cpp's; the sound is taken from the SPU2's stream.
+//
+// The controls: each game's switches take the buttons PCSX2X6 gives them (its binding tables), Select is a coin,
+// L3 the Test switch, R3 Service.
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "GSDeviceMemory.h"
+
+#include "Config.h"
+#include "DEV9/ACJV.h"
+#include "Host.h"
+#include "Host/AudioStream.h"
+#include "MTGS.h"
+#include "VMManager.h"
+#include "common/Error.h"
+#include "common/FileSystem.h"
+#include "common/MemorySettingsInterface.h"
+#include "common/Path.h"
+#include "common/StringUtil.h"
+#include "ps2/BiosTools.h"
+
+#include "ImGui/ImGuiManager.h"
+#include "Input/InputManager.h"
+
+#include <libretro.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdarg>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <optional>
+#include <thread>
+#include <vector>
+
+#include <zlib.h>
+
+static retro_environment_t environ_cb;
+static retro_video_refresh_t video_cb;
+static retro_audio_sample_batch_t audio_batch_cb;
+static retro_input_poll_t input_poll_cb;
+static retro_input_state_t input_state_cb;
+static retro_log_printf_t log_cb;
+
+static constexpr u32 SAMPLE_RATE = 48000;
+static constexpr int MAX_WIDTH = 1024, MAX_HEIGHT = 1024;
+static constexpr double FRAME_RATE = 60000.0 / 1001.0;
+
+static MemorySettingsInterface s_settings;
+static std::thread s_cpu_thread;
+
+// ---------------------------------------------------------------- the emulator's threads and retro_run
+enum class CoreState
+{
+	Idle,
+	Starting,
+	Running,
+	Stopped
+};
+
+struct PadState
+{
+	u32 buttons = 0; // bits by RETRO_DEVICE_ID_JOYPAD_*
+	s16 axis[4] = {}; // left x, left y, right x, right y
+};
+
+static std::mutex s_mutex;
+static std::condition_variable s_cv;
+static CoreState s_core_state = CoreState::Idle;
+static u64 s_frames_wanted = 0; // by retro_run
+static u64 s_frames_done = 0; // reached by the emulator
+static bool s_stop = false;
+static std::deque<std::function<void()>> s_cpu_functions;
+static PadState s_pads[2];
+
+static std::mutex s_picture_mutex;
+static std::vector<u32> s_picture; // XRGB8888
+static int s_picture_width = 640, s_picture_height = 448;
+static bool s_picture_new = false;
+
+static std::mutex s_audio_mutex;
+static class LibretroAudioStream* s_audio = nullptr;
+
+static void Say(retro_log_level level, const char* format, ...)
+{
+	char line[1024];
+	std::va_list ap;
+	va_start(ap, format);
+	std::vsnprintf(line, sizeof(line), format, ap);
+	va_end(ap);
+	if (log_cb)
+		log_cb(level, "pcsx2x6: %s\n", line);
+	else
+		std::fprintf(stderr, "pcsx2x6: %s\n", line);
+}
+
+static std::mutex s_message_mutex;
+static std::string s_message;
+
+static void Tell(const std::string& message) // to the player, from any thread
+{
+	Say(RETRO_LOG_INFO, "%s", message.c_str());
+	std::lock_guard lock(s_message_mutex);
+	s_message = message;
+}
+
+static void ShowMessage() // on the host's thread
+{
+	static std::string shown; // (the host may keep the pointer until the next one)
+	{
+		std::lock_guard lock(s_message_mutex);
+		if (s_message.empty())
+			return;
+		shown = std::exchange(s_message, {});
+	}
+	retro_message msg = {shown.c_str(), 600};
+	environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &msg);
+}
+
+// ---------------------------------------------------------------- picture
+void GSDeviceMemoryPresent(const u32* pixels, int width, int height, int pitch)
+{
+	std::lock_guard lock(s_picture_mutex);
+	if (pixels)
+	{
+		width = std::min(width, MAX_WIDTH);
+		height = std::min(height, MAX_HEIGHT);
+		s_picture_width = width;
+		s_picture_height = height;
+		s_picture.resize(static_cast<size_t>(width) * height);
+		for (int y = 0; y < height; y++)
+		{
+			const u32* src = pixels + static_cast<size_t>(y) * pitch;
+			u32* dst = s_picture.data() + static_cast<size_t>(y) * width;
+			for (int x = 0; x < width; x++)
+				dst[x] = ((src[x] & 0xff) << 16) | (src[x] & 0xff00) | ((src[x] >> 16) & 0xff);
+		}
+	}
+	else
+	{
+		s_picture.assign(static_cast<size_t>(s_picture_width) * s_picture_height, 0);
+	}
+	s_picture_new = true;
+}
+
+// ---------------------------------------------------------------- sound
+// The SPU2's stream, read by retro_run: only what is there, so that it never stretches or fills
+class LibretroAudioStream final : public AudioStream
+{
+public:
+	LibretroAudioStream(u32 sample_rate, const AudioStreamParameters& parameters)
+		: AudioStream(sample_rate, parameters)
+	{
+		BaseInitialize(&StereoSampleReaderImpl, AudioSynchronizationMode::Disabled);
+		std::lock_guard lock(s_audio_mutex);
+		s_audio = this;
+	}
+
+	~LibretroAudioStream() override
+	{
+		std::lock_guard lock(s_audio_mutex);
+		if (s_audio == this)
+			s_audio = nullptr;
+	}
+
+	u32 Take(float* out, u32 max_frames)
+	{
+		const u32 frames = std::min(GetBufferedFramesRelaxed(), max_frames);
+		if (frames)
+			ReadFrames(out, frames);
+		return frames;
+	}
+};
+
+// (AudioStream::CreateNullStream, cores/pcsx2x6/patches)
+std::unique_ptr<AudioStream> MakeLibretroAudioStream(u32 sample_rate)
+{
+	AudioStreamParameters parameters;
+	parameters.expansion_mode = AudioExpansionMode::Disabled;
+	parameters.buffer_ms = 200;
+	return std::make_unique<LibretroAudioStream>(sample_rate, parameters);
+}
+
+static void SendAudio()
+{
+	static float samples[4096 * 2];
+	static s16 out[4096 * 2];
+	u32 frames = 0;
+	{
+		std::lock_guard lock(s_audio_mutex);
+		if (s_audio)
+			frames = s_audio->Take(samples, 4096);
+	}
+	for (u32 i = 0; i < frames * 2; i++)
+		out[i] = static_cast<s16>(std::clamp(samples[i], -1.0f, 1.0f) * 32767.0f);
+	if (frames && audio_batch_cb)
+		audio_batch_cb(out, frames);
+}
+
+// ---------------------------------------------------------------- controls
+static float PadValue(const PadState& pad, GenericInputBinding what)
+{
+	const auto button = [&pad](unsigned id) { return (pad.buttons >> id) & 1 ? 1.0f : 0.0f; };
+	const auto axis = [&pad](int index, float sign) { return std::clamp(pad.axis[index] * sign / 32767.0f, 0.0f, 1.0f); };
+	switch (what)
+	{
+		// the D-pad's directions are the left stick's too: the cabinet has one lever
+		case GenericInputBinding::DPadUp: return std::max(button(RETRO_DEVICE_ID_JOYPAD_UP), axis(1, -1.0f));
+		case GenericInputBinding::DPadDown: return std::max(button(RETRO_DEVICE_ID_JOYPAD_DOWN), axis(1, 1.0f));
+		case GenericInputBinding::DPadLeft: return std::max(button(RETRO_DEVICE_ID_JOYPAD_LEFT), axis(0, -1.0f));
+		case GenericInputBinding::DPadRight: return std::max(button(RETRO_DEVICE_ID_JOYPAD_RIGHT), axis(0, 1.0f));
+		case GenericInputBinding::LeftStickUp: return axis(1, -1.0f);
+		case GenericInputBinding::LeftStickDown: return axis(1, 1.0f);
+		case GenericInputBinding::LeftStickLeft: return axis(0, -1.0f);
+		case GenericInputBinding::LeftStickRight: return axis(0, 1.0f);
+		case GenericInputBinding::RightStickUp: return axis(3, -1.0f);
+		case GenericInputBinding::RightStickDown: return axis(3, 1.0f);
+		case GenericInputBinding::RightStickLeft: return axis(2, -1.0f);
+		case GenericInputBinding::RightStickRight: return axis(2, 1.0f);
+		case GenericInputBinding::Cross: return button(RETRO_DEVICE_ID_JOYPAD_B);
+		case GenericInputBinding::Circle: return button(RETRO_DEVICE_ID_JOYPAD_A);
+		case GenericInputBinding::Square: return button(RETRO_DEVICE_ID_JOYPAD_Y);
+		case GenericInputBinding::Triangle: return button(RETRO_DEVICE_ID_JOYPAD_X);
+		case GenericInputBinding::L1: return button(RETRO_DEVICE_ID_JOYPAD_L);
+		case GenericInputBinding::R1: return button(RETRO_DEVICE_ID_JOYPAD_R);
+		case GenericInputBinding::L2: return button(RETRO_DEVICE_ID_JOYPAD_L2);
+		case GenericInputBinding::R2: return button(RETRO_DEVICE_ID_JOYPAD_R2);
+		case GenericInputBinding::Start: return button(RETRO_DEVICE_ID_JOYPAD_START);
+		default: return 0.0f; // Select, L3 and R3 are the cabinet's (ApplyControls)
+	}
+}
+
+static u16 SwitchMask(const PadState& pad, std::span<const InputBindingInfo> bindings)
+{
+	u16 mask = 0;
+	for (const InputBindingInfo& bind : bindings)
+	{
+		if (PadValue(pad, bind.generic_mapping) > 0.5f)
+			mask |= bind.bind_index;
+	}
+	return mask;
+}
+
+static void ApplyControls(const PadState (&pads)[2]) // on the CPU thread, before each frame
+{
+	static u32 before[2];
+	static constexpr u16 LEVER = JVS_BTN_UP | JVS_BTN_DOWN | JVS_BTN_LEFT | JVS_BTN_RIGHT | JVS_BTN_START;
+	const JVS_MODE mode = ACJV::GetMode();
+	const std::span<const InputBindingInfo> own = (mode == JVS_MODE::FIGHTING) ? ACJV::GetFightingButtons() :
+	                                              (mode == JVS_MODE::DRIVE)    ? ACJV::GetRacingButtons() :
+	                                                                             ACJV::GetStandardButtons();
+	for (u32 player = 0; player < 2; player++)
+	{
+		const PadState& pad = pads[player];
+		const u32 pressed = pad.buttons & ~before[player];
+		before[player] = pad.buttons;
+
+		u16 mask;
+		if (mode == JVS_MODE::TWINSTICK)
+		{
+			mask = (player == 0) ? SwitchMask(pad, ACJV::GetTwinstickBindings()) : 0;
+		}
+		else
+		{
+			const u16 general = SwitchMask(pad, ACJV::GetButtonBindings());
+			mask = own.empty() ? general : ((general & LEVER) | SwitchMask(pad, own));
+		}
+		if ((pad.buttons >> RETRO_DEVICE_ID_JOYPAD_R3) & 1)
+			mask |= JVS_BTN_SERVICE;
+		ACJV::SetButtonState(player, mask, true);
+		ACJV::SetButtonState(player, static_cast<u16>(~mask), false);
+
+		if ((pressed >> RETRO_DEVICE_ID_JOYPAD_SELECT) & 1)
+			ACJV::InsertCoin(player);
+		if (player == 0 && ((pressed >> RETRO_DEVICE_ID_JOYPAD_L3) & 1))
+			ACJV::ToggleDIPSwitchState(0); // the Test switch stays where it is put, as on the board
+	}
+	if (mode == JVS_MODE::DRIVE)
+	{
+		for (const InputBindingInfo& bind : ACJV::GetWheelBindings())
+			ACJV::SetWheelAxis(bind.bind_index, PadValue(pads[0], bind.generic_mapping));
+	}
+}
+
+static void ReadPads()
+{
+	PadState pads[2];
+	if (input_poll_cb)
+		input_poll_cb();
+	if (input_state_cb)
+	{
+		for (unsigned port = 0; port < 2; port++)
+		{
+			for (unsigned id = 0; id <= RETRO_DEVICE_ID_JOYPAD_R3; id++)
+			{
+				if (input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id))
+					pads[port].buttons |= 1u << id;
+			}
+			for (unsigned i = 0; i < 4; i++)
+				pads[port].axis[i] = input_state_cb(port, RETRO_DEVICE_ANALOG, i / 2, i % 2);
+		}
+	}
+	std::lock_guard lock(s_mutex);
+	std::copy(std::begin(pads), std::end(pads), std::begin(s_pads));
+}
+
+// ---------------------------------------------------------------- what PCSX2X6 asks of its host
+void Host::ReportInfoAsync(const std::string_view title, const std::string_view message)
+{
+	Say(RETRO_LOG_INFO, "%.*s: %.*s", static_cast<int>(title.size()), title.data(), static_cast<int>(message.size()), message.data());
+}
+
+void Host::ReportErrorAsync(const std::string_view title, const std::string_view message)
+{
+	Tell(std::string(message.empty() ? title : message));
+}
+
+std::optional<WindowInfo> Host::GetTopLevelWindowInfo()
+{
+	return AcquireRenderWindow(false);
+}
+
+std::optional<WindowInfo> Host::AcquireRenderWindow(bool)
+{
+	WindowInfo wi;
+	wi.type = WindowInfo::Type::Surfaceless;
+	wi.surface_width = 640;
+	wi.surface_height = 480;
+	return wi;
+}
+
+void Host::RunOnGSThread(std::function<void()> function)
+{
+	MTGS::RunOnGSThread(std::move(function));
+}
+
+void Host::RunOnCPUThread(std::function<void()> function, bool block)
+{
+	if (std::this_thread::get_id() == s_cpu_thread.get_id())
+	{
+		function();
+		return;
+	}
+	std::shared_ptr<std::atomic_bool> done = std::make_shared<std::atomic_bool>(false);
+	std::unique_lock lock(s_mutex);
+	s_cpu_functions.push_back([function = std::move(function), done]() {
+		function();
+		*done = true;
+	});
+	s_cv.notify_all();
+	if (block)
+		s_cv.wait(lock, [&done]() { return done->load() || s_core_state == CoreState::Stopped; });
+}
+
+void Host::RequestVMShutdown(bool, bool, bool)
+{
+	std::lock_guard lock(s_mutex);
+	s_stop = true;
+	s_cv.notify_all();
+}
+
+// Once each frame, on the CPU thread: the frame is done, and the next waits for retro_run
+void Host::PumpMessagesOnCPUThread()
+{
+	PadState pads[2];
+	bool stop;
+	{
+		std::unique_lock lock(s_mutex);
+		s_frames_done++;
+		s_cv.notify_all();
+		for (;;)
+		{
+			while (!s_cpu_functions.empty())
+			{
+				const std::function<void()> function = std::move(s_cpu_functions.front());
+				s_cpu_functions.pop_front();
+				lock.unlock();
+				function();
+				lock.lock();
+				s_cv.notify_all();
+			}
+			if (s_stop || s_frames_done < s_frames_wanted)
+				break;
+			s_cv.wait(lock);
+		}
+		stop = s_stop;
+		std::copy(std::begin(s_pads), std::end(s_pads), std::begin(pads));
+	}
+	if (stop)
+		VMManager::SetState(VMState::Stopping);
+	else
+		ApplyControls(pads);
+}
+
+// ---------------------------------------------------------------- starting a game
+static std::string s_system_dir, s_save_dir, s_assets_dir;
+
+static std::string GameNumber(const std::string_view name) // "NM00004" from a file's name, or nothing
+{
+	if (name.size() < 7 || (name[0] != 'N' && name[0] != 'n') || (name[1] != 'M' && name[1] != 'm'))
+		return {};
+	for (size_t i = 2; i < 7; i++)
+	{
+		if (name[i] < '0' || name[i] > '9')
+			return {};
+	}
+	if (name.size() > 7 && name[7] >= '0' && name[7] <= '9')
+		return {};
+	return "NM" + std::string(name.substr(2, 5));
+}
+
+// The game's disc or hard disk image beside its dongle: a CHD before an ISO, and an ISO before a gzipped one
+static std::string FindMedia(const std::string& folder, const std::string& number)
+{
+	std::string found;
+	for (const char* extension : {".chd", ".iso", ".iso.gz"})
+	{
+		FileSystem::FindResultsArray results;
+		FileSystem::FindFiles(folder.c_str(), "*", FILESYSTEM_FIND_FILES, &results);
+		for (const FILESYSTEM_FIND_DATA& file : results)
+		{
+			const std::string_view name = Path::GetFileName(file.FileName);
+			if (GameNumber(name) == number && StringUtil::EndsWithNoCase(name, extension) && (found.empty() || file.FileName < found))
+				found = file.FileName;
+		}
+		if (!found.empty())
+			break;
+	}
+	return found;
+}
+
+// The arcade BIOS to start with: a System 246's or 256's by its own name, the larger dumps first, then by file name. The
+// early boards' (COH-H31000, which names no system) only when there is no other: games crash on it as they start.
+static std::string FindBios()
+{
+	std::string early;
+	for (const std::string& folder : {Path::Combine(s_system_dir, "pcsx2x6"), s_system_dir})
+	{
+		FileSystem::FindResultsArray results;
+		if (!FileSystem::FindFiles(folder.c_str(), "*", FILESYSTEM_FIND_FILES, &results))
+			continue;
+		std::sort(results.begin(), results.end(), [](const FILESYSTEM_FIND_DATA& a, const FILESYSTEM_FIND_DATA& b) {
+			return a.Size != b.Size ? a.Size > b.Size : a.FileName < b.FileName;
+		});
+		for (const FILESYSTEM_FIND_DATA& file : results)
+		{
+			u32 version, region;
+			std::string description, zone;
+			if (file.Size < 2 * _1mb || file.Size > 8 * _1mb || !IsBIOS(file.FileName.c_str(), version, description, region, zone))
+				continue;
+			Say(RETRO_LOG_INFO, "BIOS %s: %s", file.FileName.c_str(), description.c_str());
+			if (!zone.starts_with("COH-H") && description.find("COH-H") == std::string::npos)
+				continue;
+			if (description.find("System") != std::string::npos)
+				return file.FileName;
+			if (early.empty())
+				early = file.FileName;
+		}
+	}
+	return early;
+}
+
+// The dongle's dump, unzipped if it is a .gz (gzread reads both), as the memory card the board writes to
+static bool CopyDongle(const std::string& from, const std::string& to)
+{
+	static constexpr size_t MAX_SIZE = 64 * _1mb; // the largest PS2 memory card PCSX2 takes
+	const gzFile in = gzopen(from.c_str(), "rb");
+	if (!in)
+		return false;
+	std::vector<u8> data;
+	u8 block[65536];
+	int got;
+	while ((got = gzread(in, block, sizeof(block))) > 0 && data.size() <= MAX_SIZE)
+		data.insert(data.end(), block, block + got);
+	const bool whole = (gzclose(in) == Z_OK && got == 0 && !data.empty());
+	return whole && FileSystem::WriteBinaryFile(to.c_str(), data.data(), data.size());
+}
+
+static bool WriteGame(const std::string& dongle, std::string* acgame, std::string* error)
+{
+	const std::string number = GameNumber(Path::GetFileName(dongle));
+	if (number.empty())
+	{
+		*error = "The file's name must start with the game's number, such as NM00004.";
+		return false;
+	}
+	const std::string media = FindMedia(std::string(Path::GetDirectory(dongle)), number);
+	if (media.empty())
+	{
+		*error = number + ": its disc or hard disk image (.chd, .iso or .iso.gz) isn't beside the dongle's file.";
+		return false;
+	}
+	const std::string root = Path::Combine(s_save_dir, "pcsx2x6");
+	const std::string folder = Path::Combine(root, number);
+	const std::string cards = Path::Combine(root, "memcards");
+	const std::string boot = Path::Combine(s_assets_dir, "boot/" + number + "/boot.elf");
+	if (!FileSystem::EnsureDirectoryExists(folder.c_str(), true) || !FileSystem::EnsureDirectoryExists(cards.c_str(), true))
+	{
+		*error = "Can't write to the save folder " + root + ".";
+		return false;
+	}
+	if (!CopyDongle(dongle, Path::Combine(cards, number + ".ps2")))
+	{
+		*error = "Can't read the dongle's file, or copy it to " + cards + ".";
+		return false;
+	}
+	if (!FileSystem::CopyFilePath(boot.c_str(), Path::Combine(folder, "boot.elf").c_str(), true))
+	{
+		*error = number + " has no boot loader: " + boot + " is missing.";
+		return false;
+	}
+	if (StringUtil::EndsWithNoCase(media, ".gz"))
+	{
+		// PCSX2 reads a gzipped image through an index, made once; named by the size too, for a file replaced by another
+		const std::string indexes = Path::Combine(root, "gzindex");
+		FileSystem::EnsureDirectoryExists(indexes.c_str(), true);
+		const std::string prefix = std::to_string(FileSystem::GetPathFileSize(media.c_str())) + "-";
+		s_settings.SetStringValue("EmuCore", "GzipIsoIndexTemplate", Path::Combine(indexes, prefix + "$(f).pindex").c_str());
+		const std::string index = Path::Combine(indexes, prefix + std::string(Path::GetFileName(media)) + ".pindex");
+		if (!FileSystem::FileExists(index.c_str()))
+			Tell("Reading the zipped disc for the first time. This takes a while, once.");
+	}
+	*acgame = Path::Combine(root, number + ".acgame");
+	const std::string text = "[game]\ngameid=" + number + "\n\n[data]\nelf=boot.elf\ndongle=" + number + ".ps2\nmediasrc=" + media + "\n";
+	if (!FileSystem::WriteStringToFile(acgame->c_str(), text))
+	{
+		*error = "Can't write " + *acgame + ".";
+		return false;
+	}
+	return true;
+}
+
+static bool Configure(const std::string& bios, std::string* error)
+{
+	const std::string root = Path::Combine(s_save_dir, "pcsx2x6");
+	EmuFolders::AppRoot = s_assets_dir;
+	EmuFolders::Resources = s_assets_dir;
+	EmuFolders::DataRoot = root;
+
+	const char* unsupported = nullptr;
+	if (!VMManager::PerformEarlyHardwareChecks(&unsupported))
+	{
+		*error = unsupported ? unsupported : "This CPU can't run PCSX2X6.";
+		return false;
+	}
+
+	// the font its own messages are measured with (they aren't drawn)
+	const std::string font = Path::Combine(s_assets_dir, "fonts/Roboto-Regular.ttf");
+	static std::optional<std::vector<u8>> font_data;
+	font_data = FileSystem::ReadBinaryFile(font.c_str());
+	if (!font_data.has_value())
+	{
+		*error = "PCSX2X6's files are missing: " + font;
+		return false;
+	}
+	ImGuiManager::FontInfo info{};
+	info.data = std::span<const u8>(font_data->data(), font_data->size());
+	ImGuiManager::SetFonts({info});
+
+	MemorySettingsInterface& si = s_settings;
+	Host::Internal::SetBaseSettingsLayer(&si);
+
+	si.SetStringValue("Folders", "Bios", std::string(Path::GetDirectory(bios)).c_str());
+	si.SetStringValue("Filenames", "BIOS", std::string(Path::GetFileName(bios)).c_str());
+	si.SetStringValue("Folders", "MemoryCards", Path::Combine(root, "memcards").c_str());
+	si.SetBoolValue("MemoryCards", "Slot1_Enable", true);
+	si.SetBoolValue("MemoryCards", "Slot2_Enable", true);
+
+	si.SetIntValue("EmuCore/GS", "Renderer", static_cast<int>(GSRendererType::SW));
+	si.SetBoolValue("EmuCore/GS", "SkipDuplicateFrames", false);
+	si.SetIntValue("EmuCore/GS", "OsdMessagesPos", 0);
+	si.SetIntValue("EmuCore/GS", "OsdPerformancePos", 0);
+	const unsigned cores = std::thread::hardware_concurrency();
+	si.SetIntValue("EmuCore/GS", "extrathreads", std::clamp<int>(static_cast<int>(cores) - 3, 2, 6));
+
+	si.SetStringValue("SPU2/Output", "Backend", "Null"); // MakeLibretroAudioStream's
+	si.SetStringValue("SPU2/Output", "SyncMode", "Disabled");
+	si.SetIntValue("SPU2/Output", "StandardVolume", 100);
+	si.SetIntValue("SPU2/Output", "FastForwardVolume", 100);
+
+	si.SetBoolValue("EmuCore", "EnableDiscordPresence", false);
+	si.SetBoolValue("EmuCore", "InhibitScreensaver", false);
+	si.SetBoolValue("InputSources", "SDL", false);
+	si.ClearSection("Hotkeys");
+	si.SetBoolValue("Logging", "EnableSystemConsole", std::getenv("PCSX2X6_CONSOLE") != nullptr);
+	si.SetBoolValue("Logging", "EnableFileLogging", true); // <saves>/pcsx2x6/logs/emulog.txt
+	VMManager::Internal::LoadStartupSettings();
+	return true;
+}
+
+static void SetCoreState(CoreState state)
+{
+	std::lock_guard lock(s_mutex);
+	s_core_state = state;
+	s_cv.notify_all();
+}
+
+static void CPUThreadMain(std::string acgame)
+{
+	if (VMManager::Internal::CPUThreadInitialize())
+	{
+		VMManager::ApplySettings();
+		VMBootParameters params;
+		params.filename = std::move(acgame);
+		params.start_unlimited = true; // retro_run is the clock
+		Error error;
+		if (VMManager::Initialize(params, &error) == VMBootResult::StartupSuccess)
+		{
+			SetCoreState(CoreState::Running);
+			VMManager::SetState(VMState::Running);
+			for (;;)
+			{
+				const VMState state = VMManager::GetState();
+				if (state == VMState::Stopping || state == VMState::Shutdown)
+					break;
+				if (state == VMState::Paused) // it does so by itself only when the board's program has crashed
+				{
+					Tell("The game crashed. PCSX2X6's log, logs/emulog.txt in its save folder, says where.");
+					break;
+				}
+				VMManager::Execute();
+			}
+			VMManager::Shutdown(false);
+		}
+		else
+		{
+			Tell("The game can't start: " + error.GetDescription());
+		}
+	}
+	else
+	{
+		Tell("PCSX2X6 couldn't reserve the memory it needs.");
+	}
+	VMManager::Internal::CPUThreadShutdown();
+	SetCoreState(CoreState::Stopped);
+}
+
+// ---------------------------------------------------------------- libretro
+RETRO_API unsigned retro_api_version(void) { return RETRO_API_VERSION; }
+
+RETRO_API void retro_set_environment(retro_environment_t cb)
+{
+	environ_cb = cb;
+	retro_log_callback log;
+	if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &log))
+		log_cb = log.log;
+}
+
+RETRO_API void retro_set_video_refresh(retro_video_refresh_t cb) { video_cb = cb; }
+RETRO_API void retro_set_audio_sample(retro_audio_sample_t) {}
+RETRO_API void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
+RETRO_API void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
+RETRO_API void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
+RETRO_API void retro_set_controller_port_device(unsigned, unsigned) {}
+RETRO_API void retro_init(void) {}
+
+RETRO_API void retro_get_system_info(retro_system_info* info)
+{
+	std::memset(info, 0, sizeof(*info));
+	info->library_name = "PCSX2X6";
+	info->library_version = "0.4.2";
+	info->valid_extensions = "ps2|bin|gz";
+	info->need_fullpath = true;
+	info->block_extract = true;
+}
+
+RETRO_API void retro_get_system_av_info(retro_system_av_info* info)
+{
+	std::memset(info, 0, sizeof(*info));
+	info->geometry.base_width = 640;
+	info->geometry.base_height = 448;
+	info->geometry.max_width = MAX_WIDTH;
+	info->geometry.max_height = MAX_HEIGHT;
+	info->geometry.aspect_ratio = 4.0f / 3.0f;
+	info->timing.fps = FRAME_RATE;
+	info->timing.sample_rate = SAMPLE_RATE;
+}
+
+RETRO_API bool retro_load_game(const retro_game_info* game)
+{
+	if (!game || !game->path || s_core_state != CoreState::Idle)
+		return false;
+	const char* folder = nullptr;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &folder) && folder)
+		s_system_dir = folder;
+	folder = nullptr;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &folder) && folder)
+		s_save_dir = folder;
+	folder = nullptr;
+	if (environ_cb(RETRO_ENVIRONMENT_GET_CORE_ASSETS_DIRECTORY, &folder) && folder && *folder)
+		s_assets_dir = folder;
+	else
+		s_assets_dir = Path::Combine(s_system_dir, "pcsx2x6/resources");
+
+	retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
+		return false;
+
+	std::string error, acgame;
+	const std::string bios = FindBios();
+	if (bios.empty())
+		error = "No arcade BIOS (COH-H) in " + s_system_dir + ".";
+	VMManager::SetDefaultSettings(s_settings, true, true, true, true, true);
+	if (!error.empty() || !WriteGame(game->path, &acgame, &error) || !Configure(bios, &error))
+	{
+		Tell(error);
+		ShowMessage();
+		return false;
+	}
+	s_core_state = CoreState::Starting;
+	s_cpu_thread = std::thread(CPUThreadMain, std::move(acgame));
+	return true;
+}
+
+RETRO_API void retro_run(void)
+{
+	ReadPads();
+	bool stopped;
+	{
+		std::unique_lock lock(s_mutex);
+		if (s_core_state == CoreState::Running)
+			s_frames_wanted = s_frames_done + 1;
+		s_cv.notify_all();
+		// while it starts, and through a frame that takes long, the host keeps running
+		s_cv.wait_for(lock, std::chrono::milliseconds(s_core_state == CoreState::Running ? 100 : 16),
+			[]() { return s_core_state == CoreState::Stopped || (s_core_state == CoreState::Running && s_frames_done >= s_frames_wanted); });
+		stopped = (s_core_state == CoreState::Stopped);
+	}
+	SendAudio();
+	ShowMessage();
+	{
+		std::lock_guard lock(s_picture_mutex);
+		static int shown_width = 640, shown_height = 448;
+		if (s_picture_new && (s_picture_width != shown_width || s_picture_height != shown_height))
+		{
+			shown_width = s_picture_width;
+			shown_height = s_picture_height;
+			retro_game_geometry geometry = {};
+			geometry.base_width = shown_width;
+			geometry.base_height = shown_height;
+			geometry.max_width = MAX_WIDTH;
+			geometry.max_height = MAX_HEIGHT;
+			geometry.aspect_ratio = 4.0f / 3.0f;
+			environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geometry);
+		}
+		if (s_picture.empty())
+			s_picture.assign(static_cast<size_t>(s_picture_width) * s_picture_height, 0);
+		video_cb(s_picture.data(), s_picture_width, s_picture_height, static_cast<size_t>(s_picture_width) * 4);
+		s_picture_new = false;
+	}
+	if (stopped)
+		environ_cb(RETRO_ENVIRONMENT_SHUTDOWN, nullptr);
+}
+
+RETRO_API void retro_unload_game(void)
+{
+	Host::RequestVMShutdown(false, false, false);
+	if (s_cpu_thread.joinable())
+		s_cpu_thread.join();
+}
+
+RETRO_API void retro_deinit(void) {}
+RETRO_API void retro_reset(void)
+{
+	Host::RunOnCPUThread([]() { VMManager::Reset(); });
+}
+RETRO_API unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
+RETRO_API size_t retro_serialize_size(void) { return 0; } // save states: docs/SYSTEM246.md, step 8
+RETRO_API bool retro_serialize(void*, size_t) { return false; }
+RETRO_API bool retro_unserialize(const void*, size_t) { return false; }
+RETRO_API void* retro_get_memory_data(unsigned) { return nullptr; }
+RETRO_API size_t retro_get_memory_size(unsigned) { return 0; }
+RETRO_API void retro_cheat_reset(void) {}
+RETRO_API void retro_cheat_set(unsigned, bool, const char*) {}
+RETRO_API bool retro_load_game_special(unsigned, const retro_game_info*, size_t) { return false; }

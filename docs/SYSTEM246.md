@@ -12,7 +12,7 @@ again after each game. The PS5's side of PCSX2 (its memory map, fault handler, c
 1. **The probe** (in; to be run on a PS5): everything PCSX2X6 asks of the console's memory, held at once and at its sizes
    (`cores/pcsx2x6/probe/pcsx2x6_probe.c`).
 2. **The app** (in): `make SYSTEM=system246`, with the test core.
-3. **The core as one archive** (`tools/build-pcsx2x6.sh`, as `tools/build-xbased.sh`), a PC build of it first.
+3. **The core**: a PC build (in, `tools/build-pcsx2x6.sh`), then one archive for the PS5, as `tools/build-xbased.sh` makes.
 4. **A first boot** with the software renderer, Tekken 4 (NM00004): memory, dongle, disc and recompilers before the GPU.
 5. **Vulkan**, through the host's device.
 6. **System 256** (Tekken 5) and **Super System 256** (Time Crisis 4): faster EE clocks.
@@ -47,11 +47,32 @@ On a PC (Linux, `clang -std=gnu11 -O2 cores/pcsx2x6/probe/pcsx2x6_probe.c -lpthr
 
 - `src/profiles/system246.h`: ChihiroStation's arcade shelf, a coin on the touchpad, Test and Service on the D-pad.
 - `src/core/system246_games.c` and `.inc`: the 54 games PCSX2X6 knows (`tools/make-system246-games.py`, from its
-  `GameIndex.yaml` and MAME's `namcops2.cpp`). A game is its dongle's dump, `.ps2` or `.bin`, its name starting with its NM
-  number; its CHD, starting with the same number, is found beside it by the core (step 4) and isn't on the shelf. A game's
+  `GameIndex.yaml` and MAME's `namcops2.cpp`). A game is its dongle's dump, `.ps2` or `.bin`, gzipped or not, its name starting with
+  its NM number; its disc, starting with the same number, is found beside it by the core (step 3) and isn't on the shelf. A game's
   dongles are its versions.
 - The BIOS: any file in the BIOS folder whose ROMVER is an arcade board's (`T`, `Z`), as PCSX2X6 looks for. Dumps of 2 MB
-  (a System 246C's) are found too, but PCSX2X6 refuses a BIOS under 4 MB (`MIN_BIOS_SIZE`, `pcsx2/ps2/BiosTools.cpp`): the
-  core has to allow for that.
+  (a System 246C's) are found too: PCSX2X6 refuses a BIOS under 4 MB, and the core's patch lets it through.
 - No title screens are downloaded: MAME doesn't run these games, so ArcadeDB has none. Pictures come from the NFS shares
   and the console.
+
+## Step 3: the core
+
+`cores/pcsx2x6/`, built inside PCSX2X6's own CMake project by `tools/build-pcsx2x6.sh` (Linux; the PS5's archive is to
+come):
+
+- `pcsx2x6_libretro.cpp`: the core. PCSX2X6 runs on its own threads and is held at each vertical blank until `retro_run`
+  asks for the next frame. It writes the `.acgame` file PCSX2X6 starts from, copies the dongle to the save folder (the
+  board writes to it) and finds the disc beside it: `.chd`, then `.iso`, then `.iso.gz`.
+- `GSDeviceMemory.cpp`: the software renderer's output, merged and deinterlaced on the CPU, so the first boots need no
+  GPU. Step 5 replaces it with Vulkan.
+- `patches/0001`: the build's hooks, the memory device, the sound, a 2 MB BIOS. `patches/0002`: arcade discs read from a
+  `.gz`, through PCSX2's own index of it, kept in `<saves>/pcsx2x6/gzindex/`.
+- The boot loader is [Proverb](https://github.com/PS2Homebrew-arcade/proverb) (AFL-3.0), the open one PCSX2X6's own setup
+  uses, one build for each game: `boot/<number>/boot.elf` in the core's assets.
+
+On a PC, Smash Court Pro Tournament (NM00006) starts from its dongle, finds the board and draws its loading screen, with the
+dongle zipped or not and the disc as `.iso.gz` or `.chd`, on a System 246C (2 MB) and a
+System 256 (4 MB) BIOS. With a COH-H31000 BIOS the board's program crashes at once, so the core takes another when there is
+one. It has not been seen past that: the
+only disc tried was a damaged dump (each 2048-byte sector holds an 8-byte CD header and has lost its last 8 bytes). PCSX2X6
+refuses such a disc, and the test ran on a copy with the lost bytes as zeros. A game with a good disc comes next.

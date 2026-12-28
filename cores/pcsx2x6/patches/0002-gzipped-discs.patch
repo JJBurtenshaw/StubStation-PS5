@@ -1,0 +1,266 @@
+diff --git a/pcsx2/DEV9/ACATA.cpp b/pcsx2/DEV9/ACATA.cpp
+index cf5e6898c..892905391 100644
+--- a/pcsx2/DEV9/ACATA.cpp
++++ b/pcsx2/DEV9/ACATA.cpp
+@@ -33,7 +33,7 @@ static void ata_build_identify()
+ 	ata_identify_buf[47] = 0x8010;
+ 	ata_identify_buf[49] = 0x0300;
+ 	ata_identify_buf[53] = 0x0007;
+-	if (ACATA::TH::IMAGE) {
++	if (ACATA::TH::HasImage()) {
+ 		if (ACATA::TH::IMAGESIZE > 0) {
+ 			ata_total_sectors = (u32)(ACATA::TH::IMAGESIZE / ATA_SECTORSIZE);
+ 			ata_identify_buf[60] = ata_total_sectors & 0xFFFF;
+@@ -258,16 +258,14 @@ void ACATA::handle_cmd(u16 val) {
+         u32 count = R_NSECTOR ? R_NSECTOR : 256;
+         u32 total = count * ATA_SECTORSIZE;
+         ACATA_LOG("CMD:ATA_C_READ_SECTOR lba:%08X sectors:%02X", lba, count);
+-        if (!ACATA::TH::IMAGE || total > sizeof(ata_pio_buf)) {
++        if (!ACATA::TH::HasImage() || total > sizeof(ata_pio_buf)) {
+             R_STATUS |= ATA_STAT_ERR;
+             R_ERROR = ATA_ERR_ABORT;
+             ACCORE::intr(ACCORE::INTRN_ATA);
+             break;
+         }
+-        FileSystem::FSeek64(ACATA::TH::IMAGE, (s64)lba * ATA_SECTORSIZE, SEEK_SET);
+-        size_t rd = fread(ata_pio_buf, 1, total, ACATA::TH::IMAGE);
+-        if (rd != total) {
+-            Console.Error("ATA_C_READ_SECTOR: short read (%zu/%u) at LBA %u", rd, total, lba);
++        if (!ACATA::TH::ReadImage((s64)lba * ATA_SECTORSIZE, ata_pio_buf, total)) {
++            Console.Error("ATA_C_READ_SECTOR: short read (%u) at LBA %u", total, lba);
+             R_STATUS |= ATA_STAT_ERR;
+             R_ERROR = ATA_ERR_ABORT;
+             ACCORE::intr(ACCORE::INTRN_ATA);
+diff --git a/pcsx2/DEV9/ACATA.h b/pcsx2/DEV9/ACATA.h
+index 27bb1dd97..5b3b77bdc 100644
+--- a/pcsx2/DEV9/ACATA.h
++++ b/pcsx2/DEV9/ACATA.h
+@@ -96,6 +96,9 @@ namespace ACATA
+         void IO_Write(u32* addr, u32 size);
+         int IO_OpenImage();
+         int IO_CloseImage();
++        // A plain image file or a gzipped one (not a CHD): whether one is open, and its bytes
++        bool HasImage();
++        bool ReadImage(s64 pos, void* dst, size_t len);
+     }
+     void SetEnv(std::string ata_img_path, std::string ata_img_filename, std::string Media);
+     void SetImgPath(const char* S);
+diff --git a/pcsx2/DEV9/ACATAPI.cpp b/pcsx2/DEV9/ACATAPI.cpp
+index ec46afde8..62c445199 100644
+--- a/pcsx2/DEV9/ACATAPI.cpp
++++ b/pcsx2/DEV9/ACATAPI.cpp
+@@ -38,13 +38,11 @@ static bool atapi_read_sectors(u32 lba, u32 nsec, u8* dst) {
+     if (ACATA::TH::unitbytes == 0) {
+         s64 offset = (s64)lba * secsize;
+         size_t expected = (size_t)nsec * secsize;
+-        FileSystem::FSeek64(ACATA::TH::IMAGE, offset, SEEK_SET);
+-        return fread(dst, 1, expected, ACATA::TH::IMAGE) == expected;
++        return ACATA::TH::ReadImage(offset, dst, expected);
+     }
+     for (u32 i = 0; i < nsec; i++) {
+         s64 offset = (s64)(lba + i) * ACATA::TH::unitbytes + ACATA::TH::unitdataoff;
+-        FileSystem::FSeek64(ACATA::TH::IMAGE, offset, SEEK_SET);
+-        if (fread(dst + (size_t)i * secsize, 1, secsize, ACATA::TH::IMAGE) != secsize)
++        if (!ACATA::TH::ReadImage(offset, dst + (size_t)i * secsize, secsize))
+             return false;
+     }
+     return true;
+@@ -213,7 +211,7 @@ void ACATAPI::handle_cmd(atapi_packet_t P) {
+     }
+ 
+     case ATAPICMD::READ_CAPACITY: {
+-        if ((ACATA::TH::IMAGE || ACATA::TH::isCHD) && ACATA::TH::IMAGESIZE > 0) {
++        if ((ACATA::TH::HasImage() || ACATA::TH::isCHD) && ACATA::TH::IMAGESIZE > 0) {
+             u32 last_lba = (u32)(ACATA::TH::IMAGESIZE / ACATAPI::CONSTANTS::DVD_SECTORSIZE) - 1;
+             u32 block_len = ACATAPI::CONSTANTS::DVD_SECTORSIZE;
+             atapi_pio_buf[0] = (last_lba >> 24) & 0xFF;
+@@ -267,7 +265,7 @@ void ACATAPI::handle_cmd(atapi_packet_t P) {
+     }
+ 
+     case ATAPICMD::READ_10: {
+-        if ((!ACATA::TH::IMAGE && !ACATA::TH::isCHD) || nsec == 0) {
++        if ((!ACATA::TH::HasImage() && !ACATA::TH::isCHD) || nsec == 0) {
+             if (nsec == 0) {
+                 // Not an error per the ATAPI spec; CD games spam it while streaming, so log only the first few.
+                 static int nsec0_count = 0;
+diff --git a/pcsx2/DEV9/ACATA_IO.cpp b/pcsx2/DEV9/ACATA_IO.cpp
+index 5496daa45..01499c03f 100644
+--- a/pcsx2/DEV9/ACATA_IO.cpp
++++ b/pcsx2/DEV9/ACATA_IO.cpp
+@@ -9,8 +9,14 @@
+ 
+ #include "ACATA.h"
+ #include "ACATA_IO_CHD.h"
++#include "CDVD/GzippedFileReader.h"
++#include "common/Error.h"
++#include "common/StringUtil.h"
+ 
+ #include <cstring>
++#include <memory>
++#include <utility>
++#include <vector>
+ 
+ #if __POSIX__
+ #define INVALID_HANDLE_VALUE -1
+@@ -35,6 +41,34 @@ s64 ACATA::TH::LBA;
+ 
+ ChdImage CHD;
+ 
++// A gzipped image, read through PCSX2's index of it (made the first time it is opened). Never written to.
++static std::unique_ptr<GzippedFileReader> s_gz;
++static std::mutex s_gz_mutex; // the I/O thread and the CPU thread both read
++static constexpr u32 GZ_BLOCK = 16; // what sector units of every layout are a multiple of, and a DVD's offset fits in
++
++bool ACATA::TH::HasImage() {
++	return IMAGE != nullptr || s_gz != nullptr;
++}
++
++bool ACATA::TH::ReadImage(s64 pos, void* dst, size_t len) {
++	if (!s_gz)
++		return IMAGE && FileSystem::FSeek64(IMAGE, pos, SEEK_SET) == 0 && std::fread(dst, 1, len, IMAGE) == len;
++
++	std::lock_guard lock(s_gz_mutex);
++	const u32 lead = static_cast<u32>(pos % GZ_BLOCK);
++	const u32 first = static_cast<u32>(pos / GZ_BLOCK);
++	const u32 count = static_cast<u32>((lead + len + GZ_BLOCK - 1) / GZ_BLOCK);
++	if (static_cast<u64>(pos) + len > static_cast<u64>(s_gz->GetBlockCount()) * GZ_BLOCK)
++		return false;
++	if (lead == 0 && len % GZ_BLOCK == 0)
++		return s_gz->ReadSync(dst, first, count) == static_cast<int>(len);
++	std::vector<u8> blocks(static_cast<size_t>(count) * GZ_BLOCK);
++	if (s_gz->ReadSync(blocks.data(), first, count) < static_cast<int>(lead + len))
++		return false;
++	std::memcpy(dst, blocks.data() + lead, len);
++	return true;
++}
++
+ 
+ void ACATA::TH::IO_Read(u32* addr, u32 size) {
+ 	const s64 lba = LBA;
+@@ -55,13 +89,7 @@ void ACATA::TH::IO_Read(u32* addr, u32 size) {
+ 
+ 	} else {
+ 		//Console.WriteLn("%s: from %08X, len %08x", __FUNCTION__, pos, (size2));
+-		if (FileSystem::FSeek64(IMAGE, pos, SEEK_SET) != 0) {
+-			Console.ErrorFmt("ACATA:IO_Read: failed to seek pos:{}", pos);
+-			pxAssert(false);
+-			abort();
+-		}
+-
+-		if (std::fread(addr, sectorsize, nsector, IMAGE) != static_cast<size_t>(nsector)) {
++		if (!ReadImage(pos, addr, size2)) {
+ 			Console.ErrorFmt("ACATA:IO_Read: size:{} at:{} failed", size2, pos);
+ 			pxAssert(false);
+ 			abort();
+@@ -74,7 +102,7 @@ void ACATA::TH::IO_Read(u32* addr, u32 size) {
+ }
+ 
+ void ACATA::TH::IO_Write(u32* addr, u32 size) {
+-	if (!isCHD) {
++	if (IMAGE) {
+ 		const s64 lba = ACATA::TH::LBA;
+ 		const u64 pos = lba * ACATA::TH::sectorsize;
+ 		u64 size2 = (u64)sectorsize * nsector;
+@@ -89,18 +117,16 @@ void ACATA::TH::IO_Write(u32* addr, u32 size) {
+ 			return;
+ 		}
+ 		std::fflush(IMAGE);
+-	} else Console.ErrorFmt("{}: skipping write due to CHD media", __FUNCTION__);
++	} else Console.ErrorFmt("{}: skipping write due to compressed media", __FUNCTION__);
+ }
+ 
+-static bool probe_at(FILE* f, s64 pos, u8* dst, u32 len) {
+-	if (FileSystem::FSeek64(f, pos, SEEK_SET) != 0)
+-		return false;
+-	return std::fread(dst, 1, len, f) == len;
++static bool probe_at(s64 pos, u8* dst, u32 len) {
++	return ACATA::TH::ReadImage(pos, dst, len);
+ }
+ 
+-static bool pvd_at(FILE* f, s64 pos) { //ISO9660 primary volume descriptor magic
++static bool pvd_at(s64 pos) { //ISO9660 primary volume descriptor magic
+ 	u8 b[6];
+-	return probe_at(f, pos, b, 6) && std::memcmp(b, "\x01" "CD001", 6) == 0;
++	return probe_at(pos, b, 6) && std::memcmp(b, "\x01" "CD001", 6) == 0;
+ }
+ 
+ static const u8 CD_SYNC[12] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
+@@ -114,30 +140,29 @@ static void apply_disc_layout(u32 stride, u32 dataoff) { //IMAGESIZE becomes log
+ 
+ // Find where the 2048-byte payload sits in a CD/DVD image; false = corrupted dump.
+ static bool DetectDiscImageLayout() {
+-	FILE* f = ACATA::TH::IMAGE;
+ 	u8 hdr[16];
+-	if (!probe_at(f, 0, hdr, 16))
++	if (!probe_at(0, hdr, 16))
+ 		return true;
+ 	if (std::memcmp(hdr, CD_SYNC, 12) == 0) { //raw CD frames; MODE2 has an 8-byte subheader before the payload
+ 		for (u32 stride : {2352u, 2448u}) {
+ 			u8 next_sync[12];
+-			if (probe_at(f, stride, next_sync, 12) && std::memcmp(next_sync, CD_SYNC, 12) == 0) {
++			if (probe_at(stride, next_sync, 12) && std::memcmp(next_sync, CD_SYNC, 12) == 0) {
+ 				apply_disc_layout(stride, (hdr[15] == 2) ? 24 : 16);
+ 				return true;
+ 			}
+ 		}
+ 	}
+-	if (pvd_at(f, 16 * 2048)) //plain cooked 2048 iso: the default path already fits
++	if (pvd_at(16 * 2048)) //plain cooked 2048 iso: the default path already fits
+ 		return true;
+-	if ((ACATA::TH::IMAGESIZE % 2336) == 0 && pvd_at(f, 16 * 2336 + 8)) { //2336 Mode2 CD dump: subheader kept
++	if ((ACATA::TH::IMAGESIZE % 2336) == 0 && pvd_at(16 * 2336 + 8)) { //2336 Mode2 CD dump: subheader kept
+ 		apply_disc_layout(2336, 8);
+ 		return true;
+ 	}
+-	if ((ACATA::TH::IMAGESIZE % 2064) == 0 && pvd_at(f, 16 * 2064 + 12)) { //raw DVD sectors: 12-byte ID/IED/CPR header
++	if ((ACATA::TH::IMAGESIZE % 2064) == 0 && pvd_at(16 * 2064 + 12)) { //raw DVD sectors: 12-byte ID/IED/CPR header
+ 		apply_disc_layout(2064, 12);
+ 		return true;
+ 	}
+-	if (pvd_at(f, 16 * 2048 + 8)) {
++	if (pvd_at(16 * 2048 + 8)) {
+ 		ACATA::TH::open_error = "This disc image is a corrupted dump (truncated sectors). A clean dump of this disc is required.";
+ 		Console.Error("ACATA: this disc image is a corrupted dump (truncated sectors), a clean dump of this disc is required.");
+ 		return false;
+@@ -160,6 +185,23 @@ int ACATA::TH::IO_OpenImage() {
+ 			ACATA::TH::IMAGESIZE = (CHD.GetSectorCount() * sectorsize);
+ 		} else return EIO;
+ 		Console.WriteLn("%s: CHD image opened ok", __FUNCTION__);
++	} else if (StringUtil::EndsWithNoCase(ACATA::imgpath, ".gz")) {
++		Error error;
++		std::unique_ptr<GzippedFileReader> gz = std::make_unique<GzippedFileReader>();
++		gz->SetBlockSize(GZ_BLOCK);
++		if (!gz->Open(ACATA::imgpath, &error)) {
++			Console.ErrorFmt("ACATA: can't open gzipped image '{}': {}", ACATA::imgpath, error.GetDescription());
++			open_error = "This .gz disc image can't be read: " + error.GetDescription();
++			return EIO;
++		}
++		s_gz = std::move(gz);
++		IMAGESIZE = static_cast<s64>(s_gz->GetBlockCount()) * GZ_BLOCK;
++		if ((ACATA::MediaType == ACMEDIATYPE::ACCD || ACATA::MediaType == ACMEDIATYPE::ACDVD) && !DetectDiscImageLayout()) {
++			s_gz->Close();
++			s_gz.reset();
++			return EIO;
++		}
++		Console.WriteLn("%s: gzipped image opened ok", __FUNCTION__);
+ 	} else {
+     	ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "r+b");
+ 
+@@ -193,9 +235,15 @@ int ACATA::TH::IO_CloseImage() {
+ 		CHD.Close();
+ 		isCHD = false;
+ 		return 0;
++	} else if (s_gz) {
++		std::lock_guard lock(s_gz_mutex);
++		s_gz->Close();
++		s_gz.reset();
++		return 0;
+ 	} else if (ACATA::TH::IMAGE) {
+ 		Console.WriteLn("%s", __FUNCTION__);
+-		return std::fclose(ACATA::TH::IMAGE);
++		std::FILE* const image = std::exchange(ACATA::TH::IMAGE, nullptr);
++		return std::fclose(image);
+ 	}
+ 	return EINVAL;
+ }
+\ No newline at end of file

@@ -20,7 +20,7 @@ is: [`docs/SYSTEM246.md`](docs/SYSTEM246.md).
   home screen from `/data/homebrew/PPSA98663/`.
 - **An FTP client**, such as etaHEN's FTP server on port 2121 with FileZilla.
 - **An arcade board's BIOS** (COH-H), dumped from a System 246 or 256. A home PS2's won't do.
-- **Your games**: each one's security dongle, dumped whole, and its CD, DVD or hard disk as a CHD.
+- **Your games**: each one's security dongle, dumped whole, and its CD, DVD or hard disk as a `.chd`, `.iso` or `.iso.gz`.
 
 ## Getting started
 
@@ -35,17 +35,19 @@ report is `/data/SystemStation/pcsx2x6-probe-app.log`. Deleting the report runs 
 
 ### A game's files
 
-A game is its dongle's dump, unzipped, `.ps2` or `.bin`, its name starting with the game's NM number. The rest of the
+A game is its dongle's dump, `.ps2` or `.bin`, as it is or gzipped (`.bin.gz`), its name starting with the game's NM number. The rest of the
 name is its version: a game with several dongles is one game on the shelf, and asks which as it starts. Its disc or hard
-disk is a `.chd` beside it, its name starting with the same number, and isn't on the shelf itself:
+disk is a `.chd`, `.iso` or `.iso.gz` beside it, its name starting with the same number, and isn't on the shelf itself.
+Zipped and unzipped files mix freely:
 
 ```text
 /data/SystemStation/games/
-├── NM00004 TEF1, Ver.D a025671225212a.bin   Tekken 4, version "TEF1, Ver.D"
-├── NM00004 TEF1, Ver.C a025671226896a.bin   Tekken 4, version "TEF1, Ver.C"
-└── NM00004 TEF1 DVD0 (DVD-ROM).chd          its DVD
+├── NM00004 TEF1, Ver.D a025671225212a.bin     Tekken 4, version "TEF1, Ver.D"
+├── NM00004 TEF1, Ver.C a025671226896a.bin.gz  Tekken 4, version "TEF1, Ver.C"
+└── NM00004 TEF1 DVD0 (DVD-ROM).iso.gz         its DVD
 ```
 
+A `.chd` starts fastest: a `.gz` disc is read through once, the first time its game starts, to index it.
 `chdman createdvd -i game.iso -o game.chd` (MAME's chdman) makes a DVD's CHD; `createcd` a CD's.
 
 ## Building from source
