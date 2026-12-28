@@ -159,6 +159,13 @@ bool state_save_request(const char *path, const char *directory, bool background
         return false;
     if (!background)
         state_save_flush();
+#if defined(STATION_PCSX2X6)
+    /* PCSX2X6 writes its states itself, and the game stands still meanwhile: only when the player leaves it */
+    if (background)
+        return false;
+    make_dirs(directory);
+    return host_save_state(path);
+#endif
     size_t size = host_state_size();
     StateWrite *job = size ? calloc(1, sizeof(*job)) : NULL;
     if (!job)

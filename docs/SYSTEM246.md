@@ -182,6 +182,17 @@ No game of the first three kinds was at hand. On a PC the I/O board was asked, a
 channels and gun positions while a test frontend aimed and pressed: Time Crisis 3 and 4, Vampire Night, Cobra, a Taiko, THE
 IDOLM@STER and Battle Gear 3 each got the values PCSX2X6's code says the game expects. The games themselves are untested.
 
+## Step 8: save states
+
+The game menu's Save and Load, and Quick resume (Settings > System, off at first), from 0.3.2. A state is PCSX2's own
+compressed file, about 60 MB for Tekken 4, written straight from the board's memory (`SaveState_WriteToDisk`,
+`patches/0004`) as the game stands still; on a PC a save takes 0.45 s and a load 0.3 s. A damaged file is refused, and starts
+the board again if it was half loaded. There is no Auto-save, which would stop the game each time. PCSX2X6 keeps no state for
+the flash memory, the hard disk or the card readers, so a state taken while a game writes to one may not load well.
+
+On a PC, Tekken 4 was saved in a fight and loaded in the same run, in a new one before its first picture, and with either
+renderer; the validation layers reported nothing. Not tried on a console.
+
 What was seen on a PC, with the software renderer:
 
 - **Tekken 4** (NM00004, TEF1 Ver.D, its DVD as `.iso`, a System 256 BIOS): the attract film with sound, coins, character

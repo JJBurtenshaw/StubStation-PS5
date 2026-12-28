@@ -33,12 +33,14 @@
 #include "Host/AudioStream.h"
 #include "MTGS.h"
 #include "Memory.h"
+#include "SaveState.h"
 #include "VMManager.h"
 #include "common/Error.h"
 #include "common/FileSystem.h"
 #include "common/MemorySettingsInterface.h"
 #include "common/Path.h"
 #include "common/StringUtil.h"
+#include "common/Timer.h"
 #include "ps2/BiosTools.h"
 
 #include "ImGui/ImGuiManager.h"
@@ -558,6 +560,9 @@ void Host::RequestVMShutdown(bool, bool, bool)
 	s_cv.notify_all();
 }
 
+static std::string s_state_waiting; // a save state to load once the board runs (a game resumed from the shelf)
+static bool LoadStateNow(const std::string& path);
+
 // Once each frame, on the CPU thread: the frame is done, and the next waits for retro_run
 void Host::PumpMessagesOnCPUThread()
 {
@@ -581,6 +586,13 @@ void Host::PumpMessagesOnCPUThread()
 			if (s_stop || s_restart || s_frames_done < s_frames_wanted)
 				break;
 			s_cv.wait(lock);
+		}
+		if (!s_state_waiting.empty() && !s_stop && !s_restart)
+		{
+			const std::string path = std::exchange(s_state_waiting, {});
+			lock.unlock();
+			LoadStateNow(path);
+			lock.lock();
 		}
 		stop = s_stop || s_restart;
 		std::copy(std::begin(s_pads), std::end(s_pads), std::begin(pads));
@@ -1274,7 +1286,62 @@ RETRO_API void retro_reset(void)
 	s_cv.notify_all();
 }
 RETRO_API unsigned retro_get_region(void) { return RETRO_REGION_NTSC; }
-RETRO_API size_t retro_serialize_size(void) { return 0; } // save states: docs/SYSTEM246.md, step 8
+
+// ---------------------------------------------------------------- save states
+static bool LoadStateNow(const std::string& path) // on the CPU thread, between two frames
+{
+	Common::Timer timer;
+	Error error;
+	if (SaveState_UnzipFromDisk(path, &error))
+	{
+		Say(RETRO_LOG_INFO, "state: %s loaded in %.0f ms", path.c_str(), timer.GetTimeMilliseconds());
+		return true;
+	}
+	Say(RETRO_LOG_ERROR, "state: %s not loaded: %s", path.c_str(), error.GetDescription().c_str());
+	if (SaveState_LoadStarted())
+	{
+		// half a state: the board is switched off and on again
+		std::lock_guard lock(s_mutex);
+		s_restart = true;
+	}
+	return false;
+}
+
+// SystemStation's own, in place of retro_serialize: PCSX2's state is a compressed file, written and read where it is
+// kept, and as a buffer it would take the board's memory twice over. Called between frames, and waits for the CPU thread.
+extern "C" RETRO_API bool retro_system246_state(const char* path, bool save)
+{
+	const std::string name(path);
+	{
+		std::lock_guard lock(s_mutex);
+		const bool running = s_core_state == CoreState::Running && s_frames_done > 0;
+		if (!save && !running && (s_core_state == CoreState::Starting || s_core_state == CoreState::Running))
+		{
+			s_state_waiting = name;
+			return true;
+		}
+		if (!running || s_restart)
+			return false;
+	}
+	bool ok = false;
+	Host::RunOnCPUThread([&]() {
+		if (!save)
+		{
+			ok = LoadStateNow(name);
+			return;
+		}
+		Common::Timer timer;
+		Error error;
+		ok = SaveState_WriteToDisk(name.c_str(), &error);
+		if (ok)
+			Say(RETRO_LOG_INFO, "state: %s saved in %.0f ms", name.c_str(), timer.GetTimeMilliseconds());
+		else
+			Say(RETRO_LOG_ERROR, "state: %s not saved: %s", name.c_str(), error.GetDescription().c_str());
+	}, true);
+	return ok;
+}
+
+RETRO_API size_t retro_serialize_size(void) { return 0; } // (retro_system246_state)
 RETRO_API bool retro_serialize(void*, size_t) { return false; }
 RETRO_API bool retro_unserialize(const void*, size_t) { return false; }
 RETRO_API void* retro_get_memory_data(unsigned) { return nullptr; }

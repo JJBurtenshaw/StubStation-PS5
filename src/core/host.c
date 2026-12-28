@@ -5383,6 +5383,11 @@ const char *xbased_retro_chihiro_state_compat(const char *path);
 void app_restart_into_state(const char *state_path);
 #endif
 
+#if defined(STATION_PCSX2X6)
+/* PCSX2X6 writes and reads its states itself: compressed files (cores/pcsx2x6/pcsx2x6_libretro.cpp) */
+bool pcsx2x6_retro_system246_state(const char *path, bool save);
+#endif
+
 bool host_save_state(const char *path)
 {
 #if defined(STATION_EMBEDDED)
@@ -5392,6 +5397,17 @@ bool host_save_state(const char *path)
 #if defined(STATION_XBASED)
     emu_sync();
     return loaded && xbased_retro_chihiro_state_save(path);
+#endif
+#if defined(STATION_PCSX2X6)
+    emu_sync();
+    {
+        char temp[SwanStationPS5_PATH_MAX];
+        snprintf(temp, sizeof(temp), "%s.tmp", path);
+        const bool ok = loaded && pcsx2x6_retro_system246_state(temp, true) && rename(temp, path) == 0;
+        if (!ok)
+            remove(temp);
+        return ok;
+    }
 #endif
     size_t size = host_state_size();
     if (size == 0)
@@ -5547,6 +5563,14 @@ bool host_load_state(const char *path)
         app_restart_into_state(path);
         return false;
     }
+#endif
+#if defined(STATION_PCSX2X6)
+    emu_sync();
+    if (!loaded || !path_exists(path) || !pcsx2x6_retro_system246_state(path, false))
+        return false;
+    plat_audio_clear();
+    ra_clear_indicators();
+    return true;
 #endif
     emu_sync();
     if (!loaded)

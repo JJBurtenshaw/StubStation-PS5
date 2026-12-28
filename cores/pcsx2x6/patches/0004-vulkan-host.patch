@@ -799,6 +799,171 @@ index 5a3a851..d4a58e8 100644
  };
  
  extern std::unique_ptr<VKShaderCache> g_vulkan_shader_cache;
+diff --git a/pcsx2/SaveState.cpp b/pcsx2/SaveState.cpp
+index dd2d3ad..2836643 100644
+--- a/pcsx2/SaveState.cpp
++++ b/pcsx2/SaveState.cpp
+@@ -43,6 +43,7 @@
+ 
+ #include <csetjmp>
+ #include <png.h>
++#include <span>
+ 
+ using namespace R5900;
+ 
+@@ -469,6 +470,7 @@ public:
+ 	virtual bool FreezeIn(zip_file_t* zf) const = 0;
+ 	virtual bool FreezeOut(SaveStateBase& writer) const = 0;
+ 	virtual bool IsRequired() const = 0;
++	virtual std::span<u8> InPlace() const { return {}; } // the part's own memory, when that is all it is
+ };
+ 
+ class MemorySavestateEntry : public BaseSavestateEntry
+@@ -481,6 +483,7 @@ public:
+ 	virtual bool FreezeIn(zip_file_t* zf) const;
+ 	virtual bool FreezeOut(SaveStateBase& writer) const;
+ 	virtual bool IsRequired() const { return true; }
++	std::span<u8> InPlace() const override { return {GetDataPtr(), GetDataSize()}; }
+ 
+ protected:
+ 	virtual u8* GetDataPtr() const = 0;
+@@ -495,6 +498,7 @@ bool MemorySavestateEntry::FreezeIn(zip_file_t* zf) const
+ 	{
+ 		Console.WriteLn(Color_Yellow, " '%s' is incomplete (expected 0x%x bytes, loading only 0x%x bytes)",
+ 			GetFilename(), expectedSize, static_cast<u32>(bytesRead));
++		return false; // a damaged file: the board is started again rather than run on what is left
+ 	}
+ 
+ 	return true;
+@@ -791,6 +795,70 @@ std::unique_ptr<ArchiveEntryList> SaveState_DownloadState(Error* error)
+ 	return destlist;
+ }
+ 
++static bool SaveState_AddToZip(zip_t* zf, ArchiveEntryList* srclist, SaveStateScreenshotData* screenshot);
++
++bool SaveState_WriteToDisk(const char* filename, Error* error)
++{
++	ArchiveEntryList list;
++	list.GetBuffer().resize(1024 * 1024 * 16);
++	memSavingState saveme(list.GetBuffer());
++	if (!saveme.FreezeBios() || !saveme.FreezeInternals(error))
++	{
++		if (!error->IsValid())
++			Error::SetString(error, "The board's state couldn't be read.");
++		return false;
++	}
++	list.Add(ArchiveEntry(EntryFilename_InternalStructures).SetDataIndex(0).SetDataSize(saveme.GetCurrentPos()));
++
++	for (const std::unique_ptr<BaseSavestateEntry>& entry : SavestateEntries)
++	{
++		if (!entry->InPlace().empty())
++			continue;
++		const uint start = saveme.GetCurrentPos();
++		if (!entry->FreezeOut(saveme))
++		{
++			Error::SetString(error, fmt::format("FreezeOut() failed for {}.", entry->GetFilename()));
++			return false;
++		}
++		list.Add(ArchiveEntry(entry->GetFilename()).SetDataIndex(start).SetDataSize(saveme.GetCurrentPos() - start));
++	}
++
++	zip_error_t ze = {};
++	zip_source_t* const file = zip_source_file_create(filename, 0, 0, &ze);
++	zip_t* const zf = file ? zip_open_from_source(file, ZIP_CREATE | ZIP_TRUNCATE, &ze) : nullptr;
++	if (!zf)
++	{
++		Error::SetString(error, fmt::format("Failed to open '{}': {}.", filename, zip_error_strerror(&ze)));
++		if (file)
++			zip_source_free(file);
++		return false;
++	}
++	bool ok = SaveState_AddToZip(zf, &list, nullptr);
++	for (const std::unique_ptr<BaseSavestateEntry>& entry : SavestateEntries)
++	{
++		const std::span<u8> memory = entry->InPlace();
++		if (memory.empty() || !ok)
++			continue;
++		zip_source_t* const zs = zip_source_buffer(zf, memory.data(), memory.size(), 0);
++		const s64 index = zs ? zip_file_add(zf, entry->GetFilename(), zs, ZIP_FL_ENC_UTF_8) : -1;
++		if (index < 0)
++		{
++			if (zs)
++				zip_source_free(zs);
++			ok = false;
++			continue;
++		}
++		zip_set_file_compression(zf, index, ZIP_CM_ZSTD, 1);
++	}
++	if (!ok || zip_close(zf) != 0) // (closing compresses and writes it all)
++	{
++		Error::SetString(error, fmt::format("Failed to write '{}': {}.", filename, zip_strerror(zf)));
++		zip_discard(zf);
++		return false;
++	}
++	return true;
++}
++
+ std::unique_ptr<SaveStateScreenshotData> SaveState_SaveScreenshot()
+ {
+ 	static constexpr u32 SCREENSHOT_WIDTH = 640;
+@@ -1198,8 +1266,16 @@ static bool LoadInternalStructuresState(zip_t* zf, s64 index, Error* error)
+ 	return true;
+ }
+ 
++static bool s_load_started = false;
++
++bool SaveState_LoadStarted()
++{
++	return s_load_started;
++}
++
+ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+ {
++	s_load_started = false;
+ 	zip_error_t ze = {};
+ 	auto zf = zip_open_managed(filename.c_str(), ZIP_RDONLY, &ze);
+ 	if (!zf)
+@@ -1239,6 +1315,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+ 		return false;
+ 	}
+ 
++	s_load_started = true;
+ 	PreLoadPrep();
+ 
+ 	if (!LoadInternalStructuresState(zf.get(), internal_index, error))
+@@ -1246,7 +1323,6 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+ 		if (!error->IsValid())
+ 			Error::SetString(error, "Save state corruption in internal structures.");
+ 
+-		VMManager::Reset();
+ 		return false;
+ 	}
+ 
+@@ -1262,8 +1338,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+ 		if (!zff || !SavestateEntries[i]->FreezeIn(zff.get()))
+ 		{
+ 			Error::SetString(error, fmt::format("Save state corruption in {}.", SavestateEntries[i]->GetFilename()));
+-			VMManager::Reset();
+-			return false;
++				return false;
+ 		}
+ 	}
+ 
+diff --git a/pcsx2/SaveState.h b/pcsx2/SaveState.h
+index b24870c..90e93a1 100644
+--- a/pcsx2/SaveState.h
++++ b/pcsx2/SaveState.h
+@@ -59,6 +59,10 @@ extern bool SaveState_ZipToDisk(
+ 	const char* filename, Error* error);
+ extern bool SaveState_ReadScreenshot(const std::string& filename, u32* out_width, u32* out_height, std::vector<u32>* out_pixels);
+ extern bool SaveState_UnzipFromDisk(const std::string& filename, Error* error);
++extern bool SaveState_LoadStarted(); // whether the last of those got as far as changing the board, which a failure leaves half loaded
++// SaveState_DownloadState and SaveState_ZipToDisk in one, for a host that waits for it: the board's memory (more than
++// 160 MB) is compressed from where it is rather than from a copy
++extern bool SaveState_WriteToDisk(const char* filename, Error* error);
+ 
+ // --------------------------------------------------------------------------------------
+ //  SaveStateBase class
 diff --git a/pcsx2/x86/iR3000A.cpp b/pcsx2/x86/iR3000A.cpp
 index 9be5fe0..acfcd31 100644
 --- a/pcsx2/x86/iR3000A.cpp

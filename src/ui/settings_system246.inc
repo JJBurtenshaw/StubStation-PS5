@@ -113,6 +113,7 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(SYSTEM, "PS1 startup intro"),
     DROP(SYSTEM, "Known game fixes"),
     DROP(SYSTEM, "Rewind"),
+    DROP(SYSTEM, "Auto-save"), /* a state takes a second or so to write, the game standing still: the menu's are by hand */
     DROP(SYSTEM, "Run-ahead"),
     DROP(SYSTEM, "Ask when a disc is put in"),
     DROP(SYSTEM, "Install to external memory"),
