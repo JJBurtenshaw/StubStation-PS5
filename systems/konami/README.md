@@ -172,6 +172,12 @@ until the game draws its picture, a button is pressed, or two minutes of the gam
 A System GX game's demo can stay mostly black: its fast part also ends once the picture keeps moving, or after 40 seconds
 of its time.
 
+## Save states
+
+The game menu saves and loads states in every game. MAME doesn't promise them on most of these boards, but 33 games of
+them were saved, loaded and compared on a PC, and carry on where they were. A 3D game's state is 25 to 50 MB, a 2D game's
+1 to 3 MB. Rewind is for the 2D games only: it keeps 40 states in memory. A state may not load in a later version.
+
 ## The speed on screen
 
 Settings > Display > Show FPS is on at first: `57.5 FPS | speed 100% | could reach 310% | 5.6 ms a frame` says how fast the

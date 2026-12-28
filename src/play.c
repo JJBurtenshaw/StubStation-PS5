@@ -348,6 +348,15 @@ void play_rewind_record(void)
     if (!ring)
     {
         state_size = host_state_size();
+#if defined(STATION_KONAMI)
+        /* the 3D boards' states are 25 to 50 MB: 40 of them are up to 2 GB, and each takes longer than a frame. Rewind is
+         * for the 2D games (1 to 3 MB); the setting stays as it is */
+        if (state_size > 8u << 20)
+        {
+            counter = -(1 << 30);
+            return;
+        }
+#endif
         ring = state_size ? malloc(state_size * SLOTS) : NULL;
         if (!ring)
         {

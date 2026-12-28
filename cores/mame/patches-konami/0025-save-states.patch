@@ -1,0 +1,321 @@
+KonamiStation: save states that carry on where they were
+
+  PowerPC: the current mode wasn't saved, and the translated code outlived the program it came from (Heat of Eleven '98's
+  system stopped). SHARC: a state loaded in the middle of a loop never found its end (Silent Scope). K001604 and K037122:
+  the tiles weren't decoded again (Operation Thunder Hurricane, GTI Club). Voodoo: a load emptied the queue of commands.
+  The M2's drawing chip, its CD drive's transfers and the interface's lines weren't saved in full. What is still being
+  drawn ends before a state is saved or loaded.
+
+--- a/src/devices/bus/ata/ataintf.cpp
++++ b/src/devices/bus/ata/ataintf.cpp
+@@ -241,6 +241,11 @@
+ 		if (dev)
+ 			dev->write_csel(i);
+ 	}
++
++	save_item(NAME(m_irq)); // KonamiStation
++	save_item(NAME(m_dmarq));
++	save_item(NAME(m_dasp));
++	save_item(NAME(m_pdiag));
+ }
+ 
+ 
+--- a/src/devices/bus/ata/atapihle.cpp
++++ b/src/devices/bus/ata/atapihle.cpp
+@@ -14,6 +14,8 @@
+ void atapi_hle_device::device_start()
+ {
+ 	t10_start(*this);
++	save_item(NAME(m_packet)); // KonamiStation
++	save_item(NAME(m_data_size));
+ 	ata_hle_device_base::device_start();
+ }
+ 
+--- a/src/devices/cpu/dspp/dspp.cpp
++++ b/src/devices/cpu/dspp/dspp.cpp
+@@ -275,6 +275,7 @@
+ 	save_item(NAME(m_core->m_flag_sleep));
+ 
+ 	save_item(NAME(m_outputs));
++	save_item(NAME(m_output_fifo)); // KonamiStation
+ 	save_item(NAME(m_output_fifo_start));
+ 	save_item(NAME(m_output_fifo_count));
+ 
+--- a/src/devices/cpu/powerpc/ppc.h
++++ b/src/devices/cpu/powerpc/ppc.h
+@@ -288,6 +288,7 @@
+ 	virtual void device_start() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
+ 	virtual void device_stop() override ATTR_COLD;
++	virtual void device_post_load() override ATTR_COLD; // KonamiStation
+ 
+ 	// device_execute_interface overrides
+ 	virtual uint32_t execute_min_cycles() const noexcept override { return 1; }
+--- a/src/devices/cpu/powerpc/ppccom.cpp
++++ b/src/devices/cpu/powerpc/ppccom.cpp
+@@ -803,6 +803,7 @@
+ 		save_item(NAME(m_core->mmu603_r));
+ 	}
+ 	save_item(NAME(m_core->irq_pending));
++	save_item(NAME(m_core->mode)); // KonamiStation
+ 	save_item(NAME(m_tb_zero_cycles));
+ 	save_item(NAME(m_dec_zero_cycles));
+ 
+@@ -1299,6 +1300,13 @@
+ 	m_cache_dirty = true;
+ }
+ 
++// KonamiStation: the memory may hold another program after a state is loaded
++void ppc_device::device_post_load()
++{
++	cpu_device::device_post_load();
++	m_cache_dirty = true;
++}
++
+ 
+ /*-------------------------------------------------
+     ppccom_dasm - handle disassembly for a
+--- a/src/devices/cpu/sharc/sharc.cpp
++++ b/src/devices/cpu/sharc/sharc.cpp
+@@ -1066,6 +1066,10 @@
+ {
+ 	cpu_device::device_post_load();
+ 
++	// KonamiStation: the memory may hold another program now
++	if (m_enable_drc)
++		m_core->cache_dirty = 1;
++
+ 	for (auto &pcstk : m_core->pcstack)
+ 		pcstk &= 0x00ffffff;
+ 
+@@ -1111,6 +1115,17 @@
+ 	m_core->astat_drc.unpack(m_core->astat);
+ 	m_core->astat_drc_copy.unpack(m_core->astat_old);
+ 	m_core->astat_delay_copy.unpack(m_core->astat_old_old);
++
++	// KonamiStation: the loops under way
++	if (m_enable_drc)
++	{
++		m_drcfe->flush();
++		for (unsigned i = 0; i < std::min<unsigned>(m_core->lstkp, 6); i++)
++		{
++			uint32_t const entry = m_core->lastack[i];
++			m_drcfe->resume_loop(entry & 0xffffff, (entry >> 24) & 0x1f, (entry >> 30) == 0, m_core->pcstack, std::min<unsigned>(m_core->pcstkp, 30));
++		}
++	}
+ }
+ 
+ 
+--- a/src/devices/cpu/sharc/sharcfe.cpp
++++ b/src/devices/cpu/sharc/sharcfe.cpp
+@@ -168,6 +168,32 @@
+ 		m_loopmap[i].clear();
+ }
+ 
++// KonamiStation: a state may be loaded in the middle of a loop, whose start won't be compiled. Note its end from the loop
++// stack. Its start is on the PC stack, after a DO that ends at the same place.
++void adsp21062_device::frontend::resume_loop(uint32_t end_pc, int condition, bool conditional, const uint32_t *pcstack, unsigned depth)
++{
++	if ((end_pc >> 17) != 0x1)
++		return;
++
++	LOOP_DESCRIPTOR loop;
++	loop.start_pc = end_pc;
++	loop.end_pc = end_pc;
++	loop.type = conditional ? LOOP_TYPE_CONDITIONAL : LOOP_TYPE_COUNTER;
++	loop.condition = condition;
++	for (unsigned i = 0; i < depth; i++)
++	{
++		uint32_t const start = pcstack[i];
++		if (((start - 1) >> 17) != 0x1 || start > end_pc)
++			continue;
++		uint64_t const opcode = m_sharc->pm_read48(start - 1);
++		uint32_t const op = (opcode >> 40) & 0xff;
++		if (op >= 0x0c && op <= 0x0e && (start - 1 + util::sext(opcode & 0xffffff, 24)) == end_pc)
++			loop.start_pc = start;
++	}
++	loop.astat_check_pc = conditional ? end_pc - std::min<uint32_t>(end_pc - loop.start_pc, 2) : 0xffffffff;
++	insert_loop(loop);
++}
++
+ void adsp21062_device::frontend::add_loop_entry(uint32_t pc, uint8_t type, opcode_desc::extra_flags const &userflags)
+ {
+ 	uint32_t const l2 = pc >> 17;
+--- a/src/devices/cpu/sharc/sharcfe.h
++++ b/src/devices/cpu/sharc/sharcfe.h
+@@ -256,6 +256,7 @@
+ 	opcode_desc const *describe_code(offs_t startpc);
+ 
+ 	void flush();
++	void resume_loop(uint32_t end_pc, int condition, bool conditional, const uint32_t *pcstack, unsigned depth); // KonamiStation
+ 
+ private:
+ 	enum UREG_ACCESS
+--- a/src/devices/video/voodoo.cpp
++++ b/src/devices/video/voodoo.cpp
+@@ -1064,7 +1064,20 @@
+ 
+ 	// recompute FBI memory FIFO to get the base pointer set
+ 	if (m_fbmem_fifo.configured())
++	{
++		// KonamiStation: with what waits in it
++		voodoo::memory_fifo const saved = m_fbmem_fifo;
+ 		recompute_fbmem_fifo();
++		m_fbmem_fifo.restore(saved);
++	}
++	m_video_changed = true;
++}
++
++
++// KonamiStation: a state has the finished picture, not one that is still being drawn
++void voodoo_1_device::device_pre_save()
++{
++	m_renderer->wait("device_pre_save");
+ }
+ 
+ 
+@@ -1095,6 +1108,7 @@
+ 	// PCI state/FIFOs
+ 	save.save_item(NAME(m_init_enable));
+ 	save.save_item(NAME(m_stall_state));
++	save.save_item(NAME(m_stall_trigger)); // KonamiStation
+ 	save.save_item(NAME(m_operation_end));
+ 	save.save_class(NAME(m_pci_fifo));
+ 	save.save_class(NAME(m_fbmem_fifo));
+--- a/src/devices/video/voodoo.h
++++ b/src/devices/video/voodoo.h
+@@ -229,6 +229,9 @@
+ 	// reset
+ 	void reset() { m_in = m_out = 0; }
+ 
++	// KonamiStation: the pointers of a loaded state
++	void restore(memory_fifo const &saved) { if (m_size == saved.m_size) { m_in = saved.m_in; m_out = saved.m_out; } }
++
+ 	// add/remove items
+ 	void add(u32 data);
+ 	u32 remove();
+@@ -506,6 +509,7 @@
+ 	virtual void device_stop() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
+ 	virtual void device_post_load() override;
++	virtual void device_pre_save() override; // KonamiStation
+ 
+ 	// system management
+ 	virtual void soft_reset();
+--- a/src/mame/konami/3dom2.cpp
++++ b/src/mame/konami/3dom2.cpp
+@@ -1482,6 +1482,8 @@
+ 	m_dma[1].m_timer = timer_alloc(FUNC(m2_cde_device::next_dma), this);
+ 
+ 	// Register state for saving
++	save_item(NAME(m_sdbg_in)); // KonamiStation: and the output
++	save_item(NAME(m_sdbg_out));
+ 	save_item(NAME(m_sdbg_cntl));
+ 	save_item(NAME(m_int_status));
+ 	save_item(NAME(m_int_enable));
+--- a/src/mame/konami/3dom2_te.cpp
++++ b/src/mame/konami/3dom2_te.cpp
+@@ -958,6 +958,8 @@
+ 	save_item(NAME(m_es.m_regs));
+ 	save_item(NAME(m_tm.m_regs));
+ 	save_item(NAME(m_db.m_regs));
++	save_item(NAME(m_es.m_buffer_regs)); // KonamiStation: and the state
++	save_item(NAME(m_state));
+ 
+ 	// Allocate timers
+ 	m_done_timer = timer_alloc(FUNC(m2_te_device::command_done), this);
+--- a/src/mame/konami/3dom2_te.h
++++ b/src/mame/konami/3dom2_te.h
+@@ -198,7 +198,7 @@
+ 			uint32_t    reserved[16];
+ 			uint32_t    vertex_state;
+ 		};
+-		uint32_t m_regs[65];
++		uint32_t m_regs[68]; // KonamiStation: up to vertex_state, for save states
+ 	} m_se;
+ 
+ 	struct
+@@ -360,7 +360,7 @@
+ 		uint32_t m_regs[34];
+ 	} m_db;
+ 
+-	te_state    m_state;
++	uint32_t    m_state; // KonamiStation: a te_state, saved
+ 
+ 	std::unique_ptr<uint32_t[]> m_pipram;
+ 	std::unique_ptr<uint32_t[]> m_tram;
+--- a/src/mame/konami/k001604.cpp
++++ b/src/mame/konami/k001604.cpp
+@@ -235,6 +235,13 @@
+ 	memset(m_reg.get(), 0, 0x400);
+ }
+ 
++// KonamiStation: the tiles are decoded again after a state is loaded
++void k001604_device::device_post_load()
++{
++	for (int i = 0; i < 3; i++)
++		gfx(i)->mark_all_dirty();
++}
++
+ /*****************************************************************************
+     DEVICE HANDLERS
+ *****************************************************************************/
+--- a/src/mame/konami/k001604.h
++++ b/src/mame/konami/k001604.h
+@@ -30,6 +30,7 @@
+ 	// device-level overrides
+ 	virtual void device_start() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
++	virtual void device_post_load() override ATTR_COLD; // KonamiStation
+ private:
+ 	// internal state
+ 	tilemap_t* m_fg_tilemap;
+--- a/src/mame/konami/k037122.cpp
++++ b/src/mame/konami/k037122.cpp
+@@ -138,6 +138,14 @@
+ 	m_palette_base = 0;
+ }
+ 
++// KonamiStation: the tiles are decoded again after a state is loaded
++void k037122_device::device_post_load()
++{
++	gfx(0)->mark_all_dirty();
++	m_tilemap_128->mark_all_dirty();
++	m_tilemap_256->mark_all_dirty();
++}
++
+ /*****************************************************************************
+     DEVICE HANDLERS
+ *****************************************************************************/
+--- a/src/mame/konami/k037122.h
++++ b/src/mame/konami/k037122.h
+@@ -28,6 +28,7 @@
+ 	// device-level overrides
+ 	virtual void device_start() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
++	virtual void device_post_load() override ATTR_COLD; // KonamiStation
+ 
+ 	// device_palette_interface impleemntations
+ 	virtual uint32_t palette_entries() const noexcept override { return 8192; }
+--- a/src/mame/konami/konamim2.cpp
++++ b/src/mame/konami/konamim2.cpp
+@@ -716,6 +716,9 @@
+ 	m_atapi_timer = timer_alloc(FUNC(konamim2_state::atapi_delay), this);
+ 	m_atapi_timer->adjust( attotime::never );
+ 
++	save_item(NAME(m_sio_data)); // KonamiStation
++	save_item(NAME(m_ata_int));
++
+ 	if (machine().debug_flags & DEBUG_FLAG_ENABLED)
+ 	{
+ 		using namespace std::placeholders;
+--- a/src/osd/libretro/libretro-internal/libretro.cpp
++++ b/src/osd/libretro/libretro-internal/libretro.cpp
+@@ -1073,6 +1073,7 @@
+       running_machine &machine = *mame_machine_manager::instance()->machine();
+       if (!retro_wait_for_safe_state(machine))
+          return false;
++      machine.save().dispatch_presave(); // KonamiStation: what is being drawn ends before the state comes in
+       error = machine.save().read_buffer((u8*)data, size);
+    }
+ 

@@ -5049,6 +5049,10 @@ size_t host_state_size(void)
      * booted the game afresh). Its exact size, measured each time (a few hundred KB: quick). */
     return core->serialize_size();
 #endif
+#if defined(STATION_KONAMI)
+    /* MAME refuses a buffer that isn't exactly its state's size: no room to spare */
+    return core->serialize_size();
+#endif
     if (state_size == 0)
     {
         /* The core measures by saving a whole state: once per game, with room
