@@ -23,6 +23,10 @@ tools/make-turbostation-fonts.py does), written to systems/<system>/assets/fonts
     Anaglyph        Outfit Regular and SemiBold            SIL Open Font License 1.1
     SegaScope       Tomorrow Medium and SemiBold           SIL Open Font License 1.1
     Famicom 3D      Jura SemiBold and Bold                 SIL Open Font License 1.1
+  KonamiStation (konami)
+    Attract         Electrolize, and Bruno Ace for titles  SIL Open Font License 1.1
+    Versus          Saira Medium, and Goldman Bold         SIL Open Font License 1.1
+    Operation       Quantico, and Sarpanch Bold            SIL Open Font License 1.1
   TurboStation (pce)
     TurboGrafx's titles: Archivo ExtraBold, narrowed (Archivo Black, its first, ran too wide)
 
@@ -31,7 +35,7 @@ OFL keeps the original names for the originals. The sources come from github.com
 ~/.cache/station-fonts the first time), or a folder of them
 (with each licence as OFL-<google folder>.txt): --from <folder>.
 
-  python3 tools/make-station-fonts.py --system md        (snes, vb, stereo, pce)
+  python3 tools/make-station-fonts.py --system md        (snes, vb, stereo, konami, pce)
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """
@@ -89,6 +93,14 @@ FONTS = {
         ("Famicom3dSans-600.ttf", "StereoStation Famicom 3D", ("jura", "Jura[wght].ttf"), {"wght": 600}),
         ("Famicom3dSans-700.ttf", "StereoStation Famicom 3D", ("jura", "Jura[wght].ttf"), {"wght": 700}),
     ],
+    "konami": [
+        ("AttractSans-400.ttf", "KonamiStation Attract", ("electrolize", "Electrolize-Regular.ttf"), None),
+        ("AttractTitle-700.ttf", "KonamiStation Attract Title", ("brunoace", "BrunoAce-Regular.ttf"), None),
+        ("VersusSans-500.ttf", "KonamiStation Versus", ("saira", "Saira[wdth,wght].ttf"), {"wght": 500, "wdth": 100}),
+        ("VersusTitle-700.ttf", "KonamiStation Versus Title", ("goldman", "Goldman-Bold.ttf"), None),
+        ("OperationSans-400.ttf", "KonamiStation Operation", ("quantico", "Quantico-Regular.ttf"), None),
+        ("OperationTitle-700.ttf", "KonamiStation Operation Title", ("sarpanch", "Sarpanch-Bold.ttf"), None),
+    ],
     "pce": [
         ("TurboTitle-800.ttf", "TurboStation Title", ("archivo", "Archivo[wdth,wght].ttf"), {"wght": 800, "wdth": 88}),
     ],
@@ -96,6 +108,7 @@ FONTS = {
 LICENCE_FILE = {"md": "LICENSE-megastation-fonts.txt", "snes": "LICENSE-cyclestation-fonts.txt",
                 "vb": "LICENSE-redstation-fonts.txt",
                 "stereo": "LICENSE-stereostation-fonts.txt",
+                "konami": "LICENSE-konamistation-fonts.txt",
                 "pce": "LICENSE-turbostation-title-font.txt"}
 
 

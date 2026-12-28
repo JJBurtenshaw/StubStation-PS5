@@ -327,7 +327,8 @@ static const Theme THEMES[THEME_COUNT] = {
 #if defined(STATION_SUPERMODEL)
 const char *const THEME_NAMES[THEME_COUNT] = {"Model 3", "Real3D", "Neon Arcade", "Sunset", "Midnight", "Silver"};
 #elif defined(STATION_KONAMI)
-const char *const THEME_NAMES[THEME_COUNT] = {"Station", "Graphite", "Neon Arcade", "Sunset", "Midnight", "Silver"};
+const char *const THEME_NAMES[THEME_COUNT] = {"Attract", "Graphite", "Neon Arcade", "Sunset", "Midnight", "Silver",
+                                               "Versus", "Operation", "Crimson"};
 #else
 const char *const THEME_NAMES[THEME_COUNT] = {"Asgard", "Graphite", "Neon Arcade", "Sunset", "Midnight", "Silver"};
 #endif
@@ -335,7 +336,7 @@ const char *const THEME_ABOUT[THEME_COUNT] = {
 #if defined(STATION_SUPERMODEL)
     "A synthwave dusk after Supermodel's logo: a striped sun setting over the sea, its orange and gold.",
 #elif defined(STATION_KONAMI)
-    "KonamiStation's own: red on charcoal, under a lamp.",
+    "KonamiStation's own: pale silver, orange arcs and fine technical lines, the arcade at the millennium.",
 #else
     "OdinStation's own: the nebula of its home screen, deep blue and gold, with a carved serif for the titles.",
 #endif
@@ -343,7 +344,13 @@ const char *const THEME_ABOUT[THEME_COUNT] = {
     "Synthwave: a glowing magenta grid floor and cyan lights.",
     "A racing dusk: warm red and orange under a lamp.",
     "True black for OLED screens, with white accents. With Background set to Black, the whole screen too.",
-    "Light: a pale silver ground with Sega's blue."};
+    "Light: a pale silver ground with Sega's blue.",
+#if defined(STATION_KONAMI)
+    "Midnight blue cut by red and amber: slanted panels and a wide, heavy title.",
+    "A mission briefing: gunmetal green and amber, map lines and range marks.",
+    "Red on charcoal, under a lamp.",
+#endif
+};
 
 /* Fonts: Kanit (Supermodel's build adds it) or Cinzel and Philosopher (systems/odin/assets/fonts), Inter, Chakra Petch,
  * Fira Sans (SIL Open Font License, their licences beside them and in assets/fonts/OFL-theme-fonts.txt) */
@@ -358,14 +365,14 @@ static const Theme THEMES[THEME_COUNT] = {
         .plain_selection = true, .wallpaper = "shelf_bg.jpg",
         .font_regular = "fonts/Kanit-500.ttf", .font_bold = "fonts/Kanit-600.ttf"},
 #elif defined(STATION_KONAMI)
-    [THEME_MODEL3] = { /* KonamiStation's own: red on charcoal */
-        .bg = 0xff120c0eu, .bg_deep = 0xff0a0607u, .card = 0xff20161au, .card_soft = 0xe020161au,
-        .row_selected = 0xff4a1a24u, .focus = 0xffff4a5eu, .pill = 0xff2a1c21u, .switch_on = 0xffd7263du,
-        .switch_off = 0xff4a383eu, .text = 0xfffaf0f1u, .text_dim = 0xffb59ba0u, .text_soft = 0xffe6d3d6u,
-        .hint = 0xffb8a0a5u, .gold = 0xfff2c14eu, .danger = 0xffff8a80u, .good = 0xff6fd3b0u,
-        .divider = 0xff33242au, .cover_outline = 0xffff4a5eu, .backdrop_tint = 0xffd7263du, .backdrop = BACKDROP_LAMP,
-        .plain_selection = true,
-        .font_regular = "fonts/DMSans-400.ttf", .font_bold = "fonts/DMSans-700.ttf"},
+    [THEME_MODEL3] = { /* Attract, KonamiStation's own: pale silver, orange arcs, fine technical lines */
+        .bg = 0xffe4e8edu, .bg_deep = 0xffd3d9e0u, .card = 0xfff7f9fbu, .card_soft = 0xf0f7f9fbu,
+        .row_selected = 0xffffd9c4u, .focus = 0xffe8480cu, .pill = 0xffd9dfe6u, .switch_on = 0xffe8480cu,
+        .switch_off = 0xffa9b3bfu, .text = 0xff161c26u, .text_dim = 0xff566070u, .text_soft = 0xff303947u,
+        .hint = 0xff4f5969u, .gold = 0xffa86c00u, .danger = 0xffc4252bu, .good = 0xff1c7d49u,
+        .divider = 0xffbcc5cfu, .cover_outline = 0xffe8480cu, .backdrop_tint = 0xffe4e8edu, .backdrop = BACKDROP_FLAT,
+        .light = true, .wallpaper = "shelf_attract.jpg",
+        .font_regular = "fonts/AttractSans-400.ttf", .font_bold = "fonts/AttractTitle-700.ttf"},
 #else
     [THEME_MODEL3] = { /* Asgard, OdinStation's own: its nebula (systems/odin/assets/shelf_bg.jpg), deep blue and gold */
         .bg = 0xff060a18u, .bg_deep = 0xff03050eu, .card = 0xff0e1630u, .card_soft = 0xe00e1630u,
@@ -416,6 +423,32 @@ static const Theme THEMES[THEME_COUNT] = {
         .divider = 0xffc9cdd5u, .cover_outline = 0xff1f5fd6u, .backdrop_tint = 0xffe6e8ecu, .backdrop = BACKDROP_FLAT,
         .light = true,
         .font_regular = "fonts/FiraSans-400.ttf", .font_bold = "fonts/FiraSans-600.ttf"},
+#if defined(STATION_KONAMI)
+    [THEME_VERSUS] = {
+        .bg = 0xff0a1022u, .bg_deep = 0xff060a16u, .card = 0xff111a33u, .card_soft = 0xe0111a33u,
+        .row_selected = 0xff571a2au, .focus = 0xffff3b30u, .pill = 0xff1b2748u, .switch_on = 0xffe8232au,
+        .switch_off = 0xff38476cu, .text = 0xfff3f6fbu, .text_dim = 0xff95a3bfu, .text_soft = 0xffd5dceau,
+        .hint = 0xffa3afc8u, .gold = 0xffffb52eu, .danger = 0xffff8a80u, .good = 0xff62d6a4u,
+        .divider = 0xff26355cu, .cover_outline = 0xffff3b30u, .backdrop_tint = 0xff3d5aa8u, .backdrop = BACKDROP_LAMP,
+        .plain_selection = true, .corners = CORNERS_SLANT, .wallpaper = "shelf_versus.jpg",
+        .font_regular = "fonts/VersusSans-500.ttf", .font_bold = "fonts/VersusTitle-700.ttf"},
+    [THEME_OPERATION] = {
+        .bg = 0xff0b1210u, .bg_deep = 0xff060a09u, .card = 0xff14201cu, .card_soft = 0xe014201cu,
+        .row_selected = 0xff46380fu, .focus = 0xffffb000u, .pill = 0xff1d2e28u, .switch_on = 0xffd98f00u,
+        .switch_off = 0xff3d544bu, .text = 0xffecf3eeu, .text_dim = 0xff8da59au, .text_soft = 0xffcddbd3u,
+        .hint = 0xff9ab0a6u, .gold = 0xffffb000u, .danger = 0xffff8a80u, .good = 0xff7fd99au,
+        .divider = 0xff2b4239u, .cover_outline = 0xffffb000u, .backdrop_tint = 0xff4f8a72u, .backdrop = BACKDROP_LAMP,
+        .plain_selection = true, .corners = CORNERS_NOTCH, .wallpaper = "shelf_operation.jpg",
+        .font_regular = "fonts/OperationSans-400.ttf", .font_bold = "fonts/OperationTitle-700.ttf"},
+    [THEME_CRIMSON] = {
+        .bg = 0xff120c0eu, .bg_deep = 0xff0a0607u, .card = 0xff20161au, .card_soft = 0xe020161au,
+        .row_selected = 0xff4a1a24u, .focus = 0xffff4a5eu, .pill = 0xff2a1c21u, .switch_on = 0xffd7263du,
+        .switch_off = 0xff4a383eu, .text = 0xfffaf0f1u, .text_dim = 0xffb59ba0u, .text_soft = 0xffe6d3d6u,
+        .hint = 0xffb8a0a5u, .gold = 0xfff2c14eu, .danger = 0xffff8a80u, .good = 0xff6fd3b0u,
+        .divider = 0xff33242au, .cover_outline = 0xffff4a5eu, .backdrop_tint = 0xffd7263du, .backdrop = BACKDROP_LAMP,
+        .plain_selection = true,
+        .font_regular = "fonts/DMSans-400.ttf", .font_bold = "fonts/DMSans-700.ttf"},
+#endif
 };
 #elif defined(STATION_VB)
 const char *const THEME_NAMES[THEME_COUNT] = {STATION_THEME_MAIN, STATION_THEME_LIGHT, "Mirror Scan", "Tripod", STATION_SHARED_THEME_NAMES};
@@ -649,6 +682,10 @@ static const char *const BACKDROPS[] = {"stage", "grid", "flat", "lamp", "floor"
 #define EXAMPLE_SHELF "ChihiroStation's"
 #define EXAMPLE_BASES "Xbox, Chihiro, Debug Kit, GD-ROM, Midnight or Crystal"
 #define EXAMPLE_BASE "Xbox"
+#elif defined(STATION_KONAMI)
+#define EXAMPLE_SHELF "KonamiStation's"
+#define EXAMPLE_BASES "Attract, Versus, Operation, Crimson, Graphite, Neon Arcade, Sunset, Midnight or Silver"
+#define EXAMPLE_BASE "Crimson"
 #else
 #define EXAMPLE_SHELF "Supermodel's"
 #define EXAMPLE_BASES "Model 3, Real3D, Neon Arcade, Sunset, Midnight or Silver"
@@ -680,6 +717,7 @@ static const char EXAMPLE[] =
     "; wallpaper = my-background.jpg\n"
     "\n"
     "; light = yes            ; dark text on a light ground\n"
+    "; corners = slant        ; the panels' corners: round, slant or notch\n"
     "\n"
     "; Fonts: Montserrat, Inter, Chakra Petch, Fira Sans, DM Sans, Roboto, IBM Plex Sans, IBM Plex Mono, Work Sans;\n"
     "; or your own .ttf files beside this one\n"
@@ -781,6 +819,10 @@ static bool load_theme_file(const char *dir, const char *file, Theme *t, const c
                 if (!strcasecmp(value, BACKDROPS[i]))
                     t->backdrop = (int)i;
         }
+        else if (!strcmp(key, "corners"))
+            t->corners = !strcasecmp(value, "slant")   ? CORNERS_SLANT
+                         : !strcasecmp(value, "notch") ? CORNERS_NOTCH
+                                                       : CORNERS_ROUND;
         else if (!strcmp(key, "wallpaper") && value[0])
             t->wallpaper = beside(dir, value);
         else if (!strcmp(key, "font"))

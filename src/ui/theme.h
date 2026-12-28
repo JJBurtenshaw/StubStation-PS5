@@ -23,6 +23,11 @@ enum ThemeId
     THEME_SUNSET,   /* a racing dusk: warm red and orange under a lamp */
     THEME_MIDNIGHT, /* true black for OLED screens, white accents */
     THEME_SILVER,   /* light: a pale silver ground, Sega blue accents */
+#if defined(STATION_KONAMI)
+    THEME_VERSUS,    /* midnight blue cut by red and amber, slanted panels */
+    THEME_OPERATION, /* gunmetal green, amber and range marks, notched panels */
+    THEME_CRIMSON,   /* red on charcoal under a lamp: its first default */
+#endif
     THEME_COUNT
 };
 #define THEME_DEFAULT THEME_MODEL3
@@ -64,6 +69,13 @@ enum ThemeLayout
     LAYOUT_SPINES  /* spines on a shelf, the chosen one pulled out */
 };
 
+enum ThemeCorners
+{
+    CORNERS_ROUND, /* rounded panels, pills and switches */
+    CORNERS_SLANT, /* the top left and bottom right corners cut: they lean, as an arcade flyer's panels */
+    CORNERS_NOTCH  /* small cuts at all four corners */
+};
+
 enum ThemeBackdrop
 {
     BACKDROP_STAGE, /* a lit band behind the covers, the 1.1 backdrop */
@@ -86,6 +98,7 @@ typedef struct
     bool light;             /* dark text on a light ground */
     bool plain_selection;   /* no shadow, glow or border around the selected cover */
     bool faint_floor_shadow; /* a fainter patch under the 3D cases, for a lit floor */
+    int corners;            /* enum ThemeCorners */
     const char *font_regular, *font_bold; /* assets/fonts/..., or a whole path (a custom theme's own font) */
     const char *wallpaper;  /* a custom theme's background picture (a whole path), NULL for the drawn backdrop */
 } Theme;
@@ -135,6 +148,9 @@ const char *theme_about_line(int id);
 #define TH_BG_A(a) (((uint32_t)(a) << 24) | (theme.bg & 0xffffffu))
 /* what dims the game behind the in-game screens: dark, or light for light themes */
 #define TH_SCRIM (theme.light ? TH_BG_A(0xd8) : (0x90000000u | (theme.bg_deep & 0xffffffu)))
+
+/* what dims the shelf behind a panel over it, 0xc0 dark (light on light themes: the buttons' help stays readable) */
+#define TH_DIM (theme.light ? TH_BG_A(0xb8) : 0xc0000000u)
 
 /* sizes, in 1920x1080 screen pixels */
 #define TH_RADIUS 16.0f

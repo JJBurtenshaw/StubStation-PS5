@@ -159,6 +159,14 @@ Hornet ones are black frames or error screens, and aren't used. Your own picture
 the sets on a share, come first. A game neither site has can take a picture from play: the game menu's screenshot, then Use in
 Details.
 
+## The themes
+
+Settings > Library > Theme. **Attract**, the default: pale silver, orange arcs and fine technical lines. **Versus**:
+midnight blue cut by red and amber, slanted panels. **Operation**: gunmetal green and amber, map lines and range marks.
+Also Crimson (the default until 0.2.31), Graphite, Neon Arcade, Sunset, Midnight and Silver, and your own
+(`/data/KonamiStation/themes/example.ini.txt` says how). The first three's backgrounds are drawn by
+`tools/make-konami-themes.py`, their fonts cut by `tools/make-station-fonts.py --system konami`.
+
 ## The shelf's tabs
 
 After All games, Recently played and Favorites come 2D (the boards of 1989 to 1993 and System GX, sprites and tiles) and 3D

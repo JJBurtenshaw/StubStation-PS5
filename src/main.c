@@ -3636,6 +3636,7 @@ static void game_help_draw(void)
     const float w = pad * 2 + key_w + gap + name_w, h = pad * 2 + line * n - (line - size);
     const float x = 48.0f, y = (float)plat_height() - 48.0f - h;
     draw_set_glyph_alpha(a);
+    draw_set_glyphs_on_dark(true);
     draw_rrect(x, y, w, h, 18.0f, argb_alpha(0xe0181c24u, a));
     for (int i = 0; i < n; ++i)
     {
@@ -3643,6 +3644,7 @@ static void game_help_draw(void)
         text_draw(x + pad, ly, size, FONT_BOLD, argb_alpha(theme.focus | 0xff000000u, a), ALIGN_LEFT, lines[i][0]);
         text_draw(x + pad + key_w + gap, ly, size, FONT_REGULAR, argb_alpha(0xffffffffu, a), ALIGN_LEFT, lines[i][1]);
     }
+    draw_set_glyphs_on_dark(false);
     draw_set_glyph_alpha(1.0f);
 }
 #endif
@@ -5470,7 +5472,7 @@ static void game_screen(PadState *pads)
 #endif
         float w = text_width(26, FONT_BOLD, f) + 40;
         draw_rrect(24, 24, w, 52, 26, 0xb0000000u);
-        text_draw(44, 36, 26, FONT_BOLD, TH_GOOD, ALIGN_LEFT, f);
+        text_draw(44, 36, 26, FONT_BOLD, theme.light ? 0xff7fe0a8u : TH_GOOD, ALIGN_LEFT, f);
     }
     speed_icon = (fast || back) ? (back ? ICON_HISTORY : ICON_PLAYER_TRACK_NEXT) : 0; /* drawn by draw_speed_icon, over everything */
     app_draw_toast();

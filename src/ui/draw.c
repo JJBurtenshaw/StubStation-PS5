@@ -141,6 +141,110 @@ static PlatTexture *ring_texture(int radius, int thickness)
     return tex;
 }
 
+/* The theme's cut corners: a corner's size for a radius, and whether a corner (0 top left, 1 top right, 2 bottom left,
+ * 3 bottom right) is cut. A circle drawn as a rounded square (the pad's circle) stays round. */
+static bool plain_corners; /* (the pad's square symbol: never cut) */
+
+static bool cut_corners(float w, float h, float r)
+{
+    return theme.corners != CORNERS_ROUND && !plain_corners && !(fabsf(w - h) < 0.5f && r >= w * 0.5f - 0.5f);
+}
+
+static float cut_size(float w, float h, float r)
+{
+    const float least = w < h ? w : h;
+    float c = theme.corners == CORNERS_SLANT ? r * 1.5f : r * 0.6f;
+    const float most = theme.corners == CORNERS_SLANT ? least * 0.5f : least * 0.28f;
+    return floorf((c > most ? most : c) + 0.5f);
+}
+
+static bool corner_is_cut(int corner)
+{
+    return theme.corners == CORNERS_NOTCH || corner == 0 || corner == 3;
+}
+
+/* a square's half, below or above its diagonal, anti-aliased: a cut corner's fill (thickness 0) or its line */
+static PlatTexture *cut_texture(int size, int thickness)
+{
+    static Ring cuts[64]; /* (kept: a size and a thickness each, from the interface's few) */
+    static int count;
+    for (int i = 0; i < count; ++i)
+        if (cuts[i].radius == size && cuts[i].thickness == thickness)
+            return cuts[i].tex;
+    if (size <= 0 || size > 256 || count >= 64)
+        return NULL;
+    const int full = size * 2;
+    uint8_t *px = malloc((size_t)full * full * 4);
+    if (!px)
+        return NULL;
+    for (int y = 0; y < full; ++y)
+        for (int x = 0; x < full; ++x)
+        {
+            /* (the four corners of a diamond, each in its quarter, as the ring's) */
+            const float dx = fabsf(x + 0.5f - size), dy = fabsf(y + 0.5f - size);
+            const float in = (size - dx - dy) * 0.70710678f; /* how far inside the cut's line */
+            float a = in + 0.5f;
+            if (thickness > 0 && thickness - in + 0.5f < a)
+                a = thickness - in + 0.5f;
+            /* the straight sides' line goes on into the corner's square */
+            if (thickness > 0 && in > 0 && (size - dx < thickness || size - dy < thickness))
+                a = 1.0f;
+            a = a < 0 ? 0 : a > 1 ? 1 : a;
+            uint8_t *p = &px[((size_t)y * full + x) * 4];
+            p[0] = p[1] = p[2] = 255;
+            p[3] = (uint8_t)(a * 255.0f + 0.5f);
+        }
+    PlatTexture *tex = plat_texture_create(px, full, full, false);
+    free(px);
+    cuts[count++] = (Ring){size, thickness, tex};
+    return tex;
+}
+
+static void draw_cut_rect(float x, float y, float w, float h, float r, int thickness, uint32_t argb)
+{
+    const int c = (int)cut_size(w, h, r);
+    PlatTexture *tex = c > thickness ? cut_texture(c, thickness) : NULL;
+    const float t = (float)thickness, f = (float)c;
+    if (!tex)
+    {
+        if (!thickness)
+            plat_fill_rectf(x, y, w, h, argb);
+        else
+        {
+            plat_fill_rectf(x, y, w, t, argb);
+            plat_fill_rectf(x, y + h - t, w, t, argb);
+            plat_fill_rectf(x, y + t, t, h - 2 * t, argb);
+            plat_fill_rectf(x + w - t, y + t, t, h - 2 * t, argb);
+        }
+        return;
+    }
+    for (int i = 0; i < 4; ++i)
+    {
+        const bool right = i & 1, bottom = i & 2;
+        const float cx = right ? x + w - f : x, cy = bottom ? y + h - f : y;
+        if (corner_is_cut(i))
+            plat_draw_texture_region(tex, right ? c : 0, bottom ? c : 0, c, c, cx, cy, f, f, argb);
+        else if (!thickness)
+            plat_fill_rectf(cx, cy, f, f, argb);
+        else
+        {
+            plat_fill_rectf(cx, bottom ? y + h - t : y, f, t, argb);
+            plat_fill_rectf(right ? x + w - t : x, bottom ? cy : cy + t, t, f - t, argb);
+        }
+    }
+    if (!thickness)
+    {
+        plat_fill_rectf(x + f, y, w - 2 * f, h, argb);
+        plat_fill_rectf(x, y + f, f, h - 2 * f, argb);
+        plat_fill_rectf(x + w - f, y + f, f, h - 2 * f, argb);
+        return;
+    }
+    plat_fill_rectf(x + f, y, w - 2 * f, t, argb);
+    plat_fill_rectf(x + f, y + h - t, w - 2 * f, t, argb);
+    plat_fill_rectf(x, y + f, t, h - 2 * f, argb);
+    plat_fill_rectf(x + w - t, y + f, t, h - 2 * f, argb);
+}
+
 void draw_rrect(float x, float y, float w, float h, float r, uint32_t argb)
 {
     if (w <= 0 || h <= 0 || (argb >> 24) == 0)
@@ -149,6 +253,11 @@ void draw_rrect(float x, float y, float w, float h, float r, uint32_t argb)
         r = w * 0.5f;
     if (r > h * 0.5f)
         r = h * 0.5f;
+    if (cut_corners(w, h, r) && r >= 1.0f)
+    {
+        draw_cut_rect(x, y, w, h, r, 0, argb);
+        return;
+    }
     r = floorf(r + 0.5f);
     PlatTexture *disc = disc_texture();
     if (r < 1.0f || !disc)
@@ -176,6 +285,11 @@ void draw_rrect_outline(float x, float y, float w, float h, float r, float thick
     if (r > h * 0.5f)
         r = h * 0.5f;
     int ri = (int)(r + 0.5f), t = (int)(thickness + 0.5f);
+    if (cut_corners(w, h, r) && ri >= t && t > 0)
+    {
+        draw_cut_rect(x, y, w, h, r, t, argb);
+        return;
+    }
     PlatTexture *ring = ri >= t ? ring_texture(ri, t) : NULL;
     if (!ring)
     {
@@ -210,7 +324,15 @@ void draw_switch(float x, float y, float h, float t)
     draw_rrect(x, y, w, h, h * 0.5f, track);
     /* the knob white, or black on a track nearly white (Midnight's "on"), so it always stands out */
     const float lum = (0.2126f * ((track >> 16) & 0xff) + 0.7152f * ((track >> 8) & 0xff) + 0.0722f * (track & 0xff)) / 255.0f;
-    draw_circle(x + h * 0.5f + (w - h) * t, y + h * 0.5f, h * 0.36f, lum > 0.75f ? 0xff000000u : 0xffffffffu);
+    const uint32_t knob = lum > 0.75f ? 0xff000000u : 0xffffffffu;
+    if (theme.corners != CORNERS_ROUND)
+    {
+        /* a block with the track's corners, set in from its edges */
+        const float in = floorf(h * 0.14f + 0.5f), kw = floorf(h * 0.95f);
+        draw_rrect(x + in + (w - 2 * in - kw) * t, y + in, kw, h - 2 * in, h * 0.36f, knob);
+        return;
+    }
+    draw_circle(x + h * 0.5f + (w - h) * t, y + h * 0.5f, h * 0.36f, knob);
 }
 
 float draw_choice(float right_x, float y, float h, float text_size, uint32_t fill, uint32_t text_argb,
@@ -328,6 +450,20 @@ void draw_set_glyph_alpha(float alpha)
     glyph_alpha = alpha < 0.0f ? 0.0f : alpha > 1.0f ? 1.0f : alpha;
 }
 
+/* the glyphs drawn over a dark panel whatever the theme (the buttons' help over a game) */
+static bool glyphs_on_dark;
+
+void draw_set_glyphs_on_dark(bool on)
+{
+    glyphs_on_dark = on;
+}
+
+/* the pad's four symbols, pale on a dark theme, deeper on a light one */
+static uint32_t symbol_colour(uint32_t dark_theme, uint32_t light_theme)
+{
+    return argb_alpha(theme.light && !glyphs_on_dark ? light_theme : dark_theme, glyph_alpha);
+}
+
 float draw_pad_glyph(enum PadGlyph glyph, float cx, float cy, float size)
 {
     float r = size * 0.36f, t = size * 0.11f;
@@ -345,22 +481,24 @@ float draw_pad_glyph(enum PadGlyph glyph, float cx, float cy, float size)
     switch (glyph)
     {
     case GLYPH_CROSS:
-        draw_line(cx - r, cy - r, cx + r, cy + r, t, argb_alpha(0xff9fc0ffu, glyph_alpha));
-        draw_line(cx + r, cy - r, cx - r, cy + r, t, argb_alpha(0xff9fc0ffu, glyph_alpha));
+        draw_line(cx - r, cy - r, cx + r, cy + r, t, symbol_colour(0xff9fc0ffu, 0xff2f62c9u));
+        draw_line(cx + r, cy - r, cx - r, cy + r, t, symbol_colour(0xff9fc0ffu, 0xff2f62c9u));
         break;
     case GLYPH_CIRCLE:
         draw_rrect_outline(cx - r - t * 0.5f, cy - r - t * 0.5f, 2 * r + t, 2 * r + t, r + t * 0.5f,
-                           t, argb_alpha(0xffff8f8fu, glyph_alpha));
+                           t, symbol_colour(0xffff8f8fu, 0xffcc3344u));
         break;
     case GLYPH_SQUARE:
-        draw_rrect_outline(cx - r, cy - r, 2 * r, 2 * r, t, t, argb_alpha(0xfff3a0d0u, glyph_alpha));
+        plain_corners = true;
+        draw_rrect_outline(cx - r, cy - r, 2 * r, 2 * r, t, t, symbol_colour(0xfff3a0d0u, 0xffb83a86u));
+        plain_corners = false;
         break;
     case GLYPH_TRIANGLE:
     {
         float top = cy - r * 1.05f, bottom = cy + r * 0.75f;
-        draw_line(cx, top, cx + r, bottom, t, argb_alpha(0xff5fd3a8u, glyph_alpha));
-        draw_line(cx + r, bottom, cx - r, bottom, t, argb_alpha(0xff5fd3a8u, glyph_alpha));
-        draw_line(cx - r, bottom, cx, top, t, argb_alpha(0xff5fd3a8u, glyph_alpha));
+        draw_line(cx, top, cx + r, bottom, t, symbol_colour(0xff5fd3a8u, 0xff0f8560u));
+        draw_line(cx + r, bottom, cx - r, bottom, t, symbol_colour(0xff5fd3a8u, 0xff0f8560u));
+        draw_line(cx - r, bottom, cx, top, t, symbol_colour(0xff5fd3a8u, 0xff0f8560u));
         break;
     }
     case GLYPH_UP:
@@ -379,7 +517,7 @@ float draw_pad_glyph(enum PadGlyph glyph, float cx, float cy, float size)
     {
         float h = size * 0.8f;
         draw_rrect_outline(cx - w * 0.5f, cy - h * 0.5f, w, h, h * 0.25f, size * 0.08f,
-                           argb_alpha(TH_TEXT_SOFT, glyph_alpha));
+                           argb_alpha(theme.light && glyphs_on_dark ? 0xffd5dce6u : TH_TEXT_SOFT, glyph_alpha));
         break;
     }
     case GLYPH_NONE:

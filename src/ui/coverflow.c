@@ -60,7 +60,11 @@
 #endif
 #if defined(STATION_ARCADE_SHELF)
 #define FLOW_SHIFT 175.0f
+#if defined(STATION_KONAMI)
+#define TITLE_SHIFT 8.0f /* the tags clear of the selected picture, a tenth larger than the others */
+#else
 #define TITLE_SHIFT -40.0f /* the name, tags and pictures one group, centred on the screen: the name 109 px over the pictures */
+#endif
 #define POSTER_DROP 55.0f   /* (the pictures' middle this far under the screen's) */
 #define ZOOM_TIME 0.6f    /* a game starting: everything but its picture fades out as the picture comes forward */
 #define ZOOM_GROW 0.08f
@@ -886,7 +890,7 @@ static PlatTexture *wallpaper_texture(void)
 void shelf_backdrop(void)
 {
 #if defined(STATION_ARCADE_SHELF)
-    PlatTexture *wall = app.global.background == 2 ? NULL : wallpaper_texture();
+    PlatTexture *wall = app.global.background == 2 && !theme.light ? NULL : wallpaper_texture();
     if (wall)
     {
         /* filling the screen, its middle kept when its shape is not the screen's */
@@ -928,7 +932,7 @@ void shelf_backdrop(void)
                         : 0xff000000u | (uint32_t)(S.tint[0] * 255) << 16 | (uint32_t)(S.tint[1] * 255) << 8 |
                               (uint32_t)(S.tint[2] * 255);
 #if SwanStationPS5_STATION
-    if (app.global.background == 2)
+    if (app.global.background == 2 && !theme.light) /* (a light theme's dark text needs its ground) */
         tint = 0xff000000u; /* Background: Black, for OLED screens: nothing lit behind the shelf */
 #endif
 #if defined(STATION_VR_UI)
@@ -2944,7 +2948,7 @@ static void picker_draw(void)
     if (P.t <= 0.0f || !P.files)
         return;
     float t = P.t, e = 1.0f - (1.0f - t) * (1.0f - t);
-    draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(0xc0000000u, t));
+    draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(TH_DIM, t));
     const float w = 1400, h = 800, x = CENTER_X - w * 0.5f, y = 130 + (1.0f - e) * 40;
     draw_rrect(x, y, w, h, TH_RADIUS, argb_alpha(TH_CARD, t));
     text_draw(x + 40, y + 30, 32, FONT_BOLD, argb_alpha(TH_TEXT, t), ALIGN_LEFT, tr("Choose a cover"));
@@ -3097,8 +3101,9 @@ static bool draw_app_logo(float alpha, float rise)
     const float top = plat_height() * 0.5f - h * 0.5f - 40.0f + 12.0f * rise;
 #endif
     plat_draw_texture(logo, CENTER_X - w * 0.5f, top, w, h, argb_alpha(0xffffffffu, alpha), true);
-    text_draw(CENTER_X, top + h + 28, 26, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, alpha), ALIGN_CENTER,
-              tr(STATION_ARCADE_SYSTEMS));
+    text_draw(CENTER_X, top + h + 28, 26, FONT_REGULAR,
+              argb_alpha(theme.light ? 0xffc4cad4u : TH_TEXT_DIM, alpha), /* (the splash's picture is dark) */
+              ALIGN_CENTER, tr(STATION_ARCADE_SYSTEMS));
     return true;
 }
 
@@ -3119,7 +3124,8 @@ void shelf_draw_loading_screen(const char *heading, float progress, const char *
     const int game = selected_game();
     const float bw = w * 0.5f, bx = (w - bw) * 0.5f, by = h * 0.5f, bh = 14.0f;
     if (heading && heading[0])
-        text_draw(w * 0.5f, by - 150, 26, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, alpha), ALIGN_CENTER, heading);
+        text_draw(w * 0.5f, by - 150, 26, FONT_REGULAR, argb_alpha(theme.light ? 0xffb4bac6u : TH_TEXT_DIM, alpha), ALIGN_CENTER,
+                  heading); /* (over a darkened screen in every theme) */
     if (game >= 0)
         text_draw_fit(w * 0.5f, by - 100, 40, FONT_BOLD, argb_alpha(0xffffffffu, alpha), ALIGN_CENTER, w * 0.8f,
                       shelf_game_title(&app.library.games[game]));
@@ -3707,7 +3713,7 @@ static void filter_draw(void)
 {
     if (!F.open)
         return;
-    draw_rect(0, 0, plat_width(), plat_height(), 0xc0000000u);
+    draw_rect(0, 0, plat_width(), plat_height(), TH_DIM);
     const float mw = 760, key = 62, gap = 8, kh = 54;
     const float mh = 76 + 48 + 62 + 22 + (FILTER_ROWS + 1) * (kh + gap) + 14;
     const float mx = CENTER_X - mw * 0.5f, my = (plat_height() - mh) * 0.5f - 30;
@@ -4523,7 +4529,7 @@ void shelf_screen(uint32_t pressed)
     if (S.dialog_t > 0.0f && game >= 0)
     {
         float t = S.dialog_t, e = 1.0f - (1.0f - t) * (1.0f - t);
-        draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(0xc0000000u, t));
+        draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(TH_DIM, t));
         const float w = 1000, h = 420, x = CENTER_X - w * 0.5f, y = 330 + (1.0f - e) * 40;
         draw_rrect(x, y, w, h, TH_RADIUS, argb_alpha(TH_CARD, t));
         text_draw_fit(x + 40, y + 30, 32, FONT_BOLD, argb_alpha(TH_TEXT, t), ALIGN_LEFT, w - 80,
@@ -4574,7 +4580,7 @@ void shelf_screen(uint32_t pressed)
     if (V.t > 0.0f && V.count > 0 && V.game >= 0 && V.game < app.library.count)
     {
         const float t = V.t, e = 1.0f - (1.0f - t) * (1.0f - t);
-        draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(0xc0000000u, t));
+        draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(TH_DIM, t));
 #if defined(STATION_EMBEDDED) || defined(STATION_ARCADE_SETS)
         const float w = 860, row = 64, h = 130 + V.count * row + 30, x = CENTER_X - w * 0.5f,
 #else

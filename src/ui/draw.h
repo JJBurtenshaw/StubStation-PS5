@@ -44,6 +44,7 @@ void draw_glow(float x, float y, float w, float h, float spread, uint32_t argb);
 float draw_pad_glyph(enum PadGlyph glyph, float cx, float cy, float size);
 /* Fades the glyphs drawn from now on (1 = opaque); put it back to 1 afterwards. */
 void draw_set_glyph_alpha(float alpha);
+void draw_set_glyphs_on_dark(bool on); /* over a dark panel, in a light theme too */
 /* Width draw_pad_glyph will use. */
 float pad_glyph_width(enum PadGlyph glyph, float size);
 /* "[glyph] label" button hint; returns the width used. */

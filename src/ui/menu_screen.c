@@ -279,7 +279,7 @@ static void draw_slots(float x, float y, float w, bool active)
     int slot = app.settings.state_slot;
     float target = (float)slot;
     anim_approach(&M.slot_x, target, app.dt, TH_SNAP);
-    text_draw(x, y - 40, 22, FONT_BOLD, TH_TEXT_DIM, ALIGN_LEFT, tr("State slots"));
+    text_draw(x, y - 40, 22, FONT_BOLD, (theme.light ? 0xffb4bac6u : TH_TEXT_DIM), ALIGN_LEFT, tr("State slots"));
     if (active)
         text_draw(x + w, y - 40, 22, FONT_REGULAR, TH_HINT, ALIGN_RIGHT, tr("Left / Right  Slot"));
     plat_set_clip((int)x - 6, (int)y - 6, (int)w + 12, (int)ch + 12);

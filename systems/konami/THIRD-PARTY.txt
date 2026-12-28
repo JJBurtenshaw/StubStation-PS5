@@ -45,6 +45,8 @@ SDL 2 - zlib License - https://www.libsdl.org
 Fonts in assets/fonts - SIL Open Font License 1.1 (notices beside them): Montserrat, Fira Sans, DM Sans,
   Roboto, Noto Sans JP, IBM Plex Mono;
   Tabler Icons - MIT License
+The Attract, Versus and Operation themes' fonts - SIL Open Font License 1.1 (assets/fonts/LICENSE-konamistation-fonts.txt):
+  Electrolize, Bruno Ace, Saira, Goldman, Quantico and Sarpanch, cut to the characters used and renamed
 KonamiStation's placeholder logo, icon and backgrounds: made by tools/make-station-art.py
 3D case model: "Hypnagogia Boundless Dreams Jewel Case" by sodaraptor, CC BY 4.0
   (https://sketchfab.com/3d-models/hypnagogia-boundless-dreams-jewel-case-20e4780167b6441fb364060c79870378),

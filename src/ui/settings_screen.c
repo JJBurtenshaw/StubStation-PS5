@@ -3483,7 +3483,11 @@ void settings_screen(uint32_t pressed)
     if (app.game)
         app_draw_game(45);
     else
+    {
         shelf_backdrop();
+        if (theme.wallpaper) /* a picture: softened, the headings stand on it */
+            draw_rect(0, 0, plat_width(), plat_height(), TH_BG_A(0x90));
+    }
     if (app.game)
         draw_rect(0, 0, plat_width(), plat_height(), TH_SCRIM);
     draw_header();
