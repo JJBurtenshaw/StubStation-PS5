@@ -458,12 +458,26 @@ void app_test_menu_set(bool on)
 void *tdefl_write_image_to_png_file_in_memory(const void *image, int w, int h, int num_chans, size_t *len_out);
 void mz_free(void *p);
 
+/* The game as the shelf shows it: the set played can be a version hidden behind the shelf's own (Mario Kart Arcade GP 2's
+ * USA disc behind the Japanese one), and pictures are kept by region */
+static const Game *shelf_game(const Game *g)
+{
+#if defined(STATION_ARCADE_SHELF)
+    for (int i = 0; g && g->set_hidden && i < app.library.count; ++i)
+        if (!app.library.games[i].set_hidden && !strcmp(app.library.games[i].set, g->set))
+            return &app.library.games[i];
+#endif
+    return g;
+}
+
 /* A picture of the game (a PNG) kept: for the shelf (as a cover picked by hand), for Details, or as a file in
  * screenshots/ (the in-game menu's Screenshot); freed here */
 static bool shot_keep(int where, const Game *g, void *png, size_t len, char *msg, size_t size)
 {
     bool ok = false;
     char path[SwanStationPS5_PATH_MAX], dir[SwanStationPS5_PATH_MAX], name[128];
+    if (where != SHOT_SAVE)
+        g = shelf_game(g);
     if (where == SHOT_DETAILS)
     {
         ok = art_set_own(g, ART_SNAP, png, len);
@@ -513,8 +527,7 @@ static bool shot_keep(int where, const Game *g, void *png, size_t len, char *msg
             remove(path);
         if (ok && where == SHOT_SHELF)
         {
-            /* every set of the game that shows this picture: the one played can be a version hidden behind the
-             * shelf's own (Air Rescue's arescue under arescueu) */
+            /* every set of the game that shows this picture */
             char key[80], other[80];
             library_cover_key(g, key, sizeof(key));
             for (int i = 0; i < app.library.count; ++i)
