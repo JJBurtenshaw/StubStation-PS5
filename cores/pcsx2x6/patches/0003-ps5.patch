@@ -1,0 +1,224 @@
+diff --git a/common/Image.cpp b/common/Image.cpp
+index de6e510..a81079c 100644
+--- a/common/Image.cpp
++++ b/common/Image.cpp
+@@ -9,16 +9,19 @@
+ #include "StringUtil.h"
+ 
+ #include <common/FastJmp.h>
+-#include <jpeglib.h>
+ #include <png.h>
++#ifndef __PROSPERO__ // The PS5's core reads PNG and BMP only
++#include <jpeglib.h>
+ #include <webp/decode.h>
+ #include <webp/encode.h>
++#endif
+ 
+ static bool PNGBufferLoader(RGBA8Image* image, const void* buffer, size_t buffer_size);
+ static bool PNGBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality);
+ static bool PNGFileLoader(RGBA8Image* image, const char* filename, std::FILE* fp);
+ static bool PNGFileSaver(const RGBA8Image& image, const char* filename, std::FILE* fp, u8 quality);
+ 
++#ifndef __PROSPERO__
+ static bool JPEGBufferLoader(RGBA8Image* image, const void* buffer, size_t buffer_size);
+ static bool JPEGBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality);
+ static bool JPEGFileLoader(RGBA8Image* image, const char* filename, std::FILE* fp);
+@@ -28,6 +31,7 @@ static bool WebPBufferLoader(RGBA8Image* image, const void* buffer, size_t buffe
+ static bool WebPBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality);
+ static bool WebPFileLoader(RGBA8Image* image, const char* filename, std::FILE* fp);
+ static bool WebPFileSaver(const RGBA8Image& image, const char* filename, std::FILE* fp, u8 quality);
++#endif
+ 
+ static bool BMPBufferLoader(RGBA8Image* image, const void* buffer, size_t buffer_size);
+ static bool BMPBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality);
+@@ -45,9 +49,11 @@ struct FormatHandler
+ 
+ static constexpr FormatHandler s_format_handlers[] = {
+ 	{"png", PNGBufferLoader, PNGBufferSaver, PNGFileLoader, PNGFileSaver},
++#ifndef __PROSPERO__
+ 	{"jpg", JPEGBufferLoader, JPEGBufferSaver, JPEGFileLoader, JPEGFileSaver},
+ 	{"jpeg", JPEGBufferLoader, JPEGBufferSaver, JPEGFileLoader, JPEGFileSaver},
+ 	{"webp", WebPBufferLoader, WebPBufferSaver, WebPFileLoader, WebPFileSaver},
++#endif
+ 	{"bmp", BMPBufferLoader, BMPBufferSaver, BMPFileLoader, BMPFileSaver},
+ };
+ 
+@@ -382,6 +388,7 @@ bool PNGBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality
+ 	return true;
+ }
+ 
++#ifndef __PROSPERO__
+ namespace
+ {
+ 	struct JPEGErrorHandler
+@@ -740,6 +747,8 @@ bool WebPFileSaver(const RGBA8Image& image, const char* filename, std::FILE* fp,
+ 	return (std::fwrite(buffer.data(), buffer.size(), 1, fp) == 1);
+ }
+ 
++#endif // __PROSPERO__
++
+ // Some of this code is adapted from Qt's BMP handler (https://github.com/qt/qtbase/blob/dev/src/gui/image/qbmphandler.cpp)
+ #pragma pack(push, 1)
+ struct BMPFileHeader
+diff --git a/common/emitter/jmp.cpp b/common/emitter/jmp.cpp
+index a068bca..f543444 100644
+--- a/common/emitter/jmp.cpp
++++ b/common/emitter/jmp.cpp
+@@ -76,7 +76,7 @@ namespace x86Emitter
+ 		}
+ 		else
+ 		{
+-			xLEA(rax, ptr64[f]);
++			xLoadFarAddr(rax, const_cast<void*>(f));
+ 			xCALL(rax);
+ 		}
+ 	}
+@@ -91,7 +91,7 @@ namespace x86Emitter
+ 		}
+ 		else
+ 		{
+-			xLEA(rax, ptr64[f]);
++			xLoadFarAddr(rax, const_cast<void*>(f));
+ 			xCALL(rax);
+ 		}
+ 	}
+diff --git a/common/emitter/x86emitter.cpp b/common/emitter/x86emitter.cpp
+index 3056c1e..dfcb3f2 100644
+--- a/common/emitter/x86emitter.cpp
++++ b/common/emitter/x86emitter.cpp
+@@ -321,7 +321,9 @@ const xRegister32
+ 		}
+ 		else
+ 		{
+-			pxAssertMsg(displacement == (s32)displacement, "SIB target is too far away, needs an indirect register");
++			// (in release builds too: SystemStation's memory is far from the PS5 app's, and a cut address would be a wild one)
++			if (displacement != (s32)displacement) [[unlikely]]
++				pxFailRel("SIB target is too far away, needs an indirect register");
+ 			ModRM(0, regfield, ModRm_UseSib);
+ 			SibSB(0, Sib_EIZ, Sib_UseDisp32);
+ 		}
+@@ -1458,7 +1460,7 @@ const xRegister32
+ 			if (tbase == (s32)tbase)
+ 				return offset + RTEXTPTR + tbase;
+ 		}
+-		xLEA(tmpRegister, ptr[base]);
++		xLoadFarAddr(tmpRegister, base);
+ 		return offset + tmpRegister;
+ 	}
+ 
+diff --git a/pcsx2/CDVD/CDVDdiscThread.cpp b/pcsx2/CDVD/CDVDdiscThread.cpp
+index 466c832..3007199 100644
+--- a/pcsx2/CDVD/CDVDdiscThread.cpp
++++ b/pcsx2/CDVD/CDVDdiscThread.cpp
+@@ -36,7 +36,11 @@ static std::mutex s_cache_lock;
+ static std::atomic<bool> cdvd_is_open;
+ 
+ //bits: 12 would use 1<<12 entries, or 4096*16 sectors ~ 128MB
++#if defined(__PROSPERO__)
++#define CACHE_SIZE 1 // (no drive is read, and this is 150 MB of the app's memory)
++#else
+ #define CACHE_SIZE 12
++#endif
+ 
+ static constexpr u32 CacheSize = 1U << CACHE_SIZE;
+ static SectorInfo Cache[CacheSize];
+diff --git a/pcsx2/DEV9/ACJV.h b/pcsx2/DEV9/ACJV.h
+index 4d1ebe4..5b399c4 100644
+--- a/pcsx2/DEV9/ACJV.h
++++ b/pcsx2/DEV9/ACJV.h
+@@ -6,7 +6,7 @@
+ #include "common/ARCADE.h"
+ 
+ class SettingsInterface;
+-struct InputBindingInfo;
++#include "Config.h" // InputBindingInfo, which libc++ wants whole in a span
+ 
+ #define ACJV_BASE_ADDDR 0x12400000
+ #define ACJV_RANGE      0x1240
+diff --git a/pcsx2/GS/GS.cpp b/pcsx2/GS/GS.cpp
+index b74ba58..fc08086 100644
+--- a/pcsx2/GS/GS.cpp
++++ b/pcsx2/GS/GS.cpp
+@@ -1034,7 +1034,7 @@ void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
+ 	s_fh = NULL;
+ }
+ 
+-#else
++#elif !defined(__PROSPERO__) // (the PS5's are with its memory, cores/pcsx2x6/compat/pcsx2x6_ps5_hostsys.cpp)
+ 
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+diff --git a/pcsx2/Input/InputManager.cpp b/pcsx2/Input/InputManager.cpp
+index 2827907..af2c49c 100644
+--- a/pcsx2/Input/InputManager.cpp
++++ b/pcsx2/Input/InputManager.cpp
+@@ -2062,7 +2062,9 @@ void InputManager::UpdateInputSourceState(SettingsInterface& si, std::unique_loc
+ 
+ void InputManager::ReloadSources(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock)
+ {
++#ifndef __PROSPERO__
+ 	UpdateInputSourceState<SDLInputSource>(si, settings_lock, InputSourceType::SDL);
++#endif
+ #ifdef _WIN32
+ 	UpdateInputSourceState<DInputSource>(si, settings_lock, InputSourceType::DInput);
+ 	UpdateInputSourceState<XInputSource>(si, settings_lock, InputSourceType::XInput);
+diff --git a/pcsx2/Memory.h b/pcsx2/Memory.h
+index 4efb4db..450844e 100644
+--- a/pcsx2/Memory.h
++++ b/pcsx2/Memory.h
+@@ -54,29 +54,40 @@ namespace HostMemoryMap
+ 	// Code
+ 	//////////////////////////////////////////////////////////////////////////
+ 
++	// The PS5's core keeps the code areas small (112mb in all, as PS5SX2 found enough): each is emptied and filled again
++	// when it runs out.
++	static constexpr u32 CodeAreaSize(u32 size, u32 ps5_size)
++	{
++#if defined(__PROSPERO__) || defined(PCSX2X6_PS5_LAYOUT) // (the second to try it on a PC)
++		return ps5_size;
++#else
++		return size;
++#endif
++	}
++
+ 	// EE recompiler code cache area (64mb)
+ 	static constexpr u32 EErecOffset = 0x00000000;
+-	static constexpr u32 EErecSize = 0x4000000;
++	static constexpr u32 EErecSize = CodeAreaSize(0x4000000, 0x2800000);
+ 
+ 	// IOP recompiler code cache area (32mb)
+ 	static constexpr u32 IOPrecOffset = EErecOffset + EErecSize;
+-	static constexpr u32 IOPrecSize = 0x2000000;
++	static constexpr u32 IOPrecSize = CodeAreaSize(0x2000000, 0x400000);
+ 
+ 	// newVif0 recompiler code cache area (8mb)
+ 	static constexpr u32 VIF0recOffset = IOPrecOffset + IOPrecSize;
+-	static constexpr u32 VIF0recSize = 0x800000;
++	static constexpr u32 VIF0recSize = CodeAreaSize(0x800000, 0x200000);
+ 
+ 	// newVif1 recompiler code cache area (8mb)
+ 	static constexpr u32 VIF1recOffset = VIF0recOffset + VIF0recSize;
+-	static constexpr u32 VIF1recSize = 0x800000;
++	static constexpr u32 VIF1recSize = CodeAreaSize(0x800000, 0x400000);
+ 
+ 	// microVU1 recompiler code cache area (64mb)
+ 	static constexpr u32 mVU0recOffset = VIF1recOffset + VIF1recSize;
+-	static constexpr u32 mVU0recSize = 0x4000000;
++	static constexpr u32 mVU0recSize = CodeAreaSize(0x4000000, 0x600000);
+ 
+ 	// microVU0 recompiler code cache area (64mb)
+ 	static constexpr u32 mVU1recOffset = mVU0recOffset + mVU0recSize;
+-	static constexpr u32 mVU1recSize = 0x4000000;
++	static constexpr u32 mVU1recSize = CodeAreaSize(0x4000000, 0x2800000);
+ 
+ 	// SSE-optimized VIF unpack functions (1mb)
+ 	static constexpr u32 VIFUnpackRecOffset = mVU1recOffset + mVU1recSize;
+@@ -84,7 +95,7 @@ namespace HostMemoryMap
+ 
+ 	// Software Renderer JIT buffer (64mb)
+ 	static constexpr u32 SWrecOffset = VIFUnpackRecOffset + VIFUnpackRecSize;
+-	static constexpr u32 SWrecSize = 0x04000000;
++	static constexpr u32 SWrecSize = CodeAreaSize(0x04000000, 0xF00000);
+ 
+ 	// Overall size.
+ 	static constexpr u32 CodeSize = SWrecOffset + SWrecSize; // 305 mb

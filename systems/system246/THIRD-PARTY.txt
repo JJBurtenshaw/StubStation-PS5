@@ -2,14 +2,29 @@ SystemStation-PS5 by JJBurtenshaw - Namco System 246 and 256 arcade games, for P
 GNU General Public License v3 or later.
 
 SystemStation is the interface of SwanStationPS5 (by AngelXex, https://github.com/darkxex/SwanStationPS5), as YmirStation
-and TurboStation share it, with a small test core of its own (src/core/stub_core.c) until PCSX2X6, its emulator, is in
-(docs/SYSTEM246.md).
+and TurboStation share it, with PCSX2X6 as its emulator (docs/SYSTEM246.md).
 Its game list (src/core/system246_games.inc) is made from PCSX2X6's GameIndex.yaml (GPL v3 or later,
 https://github.com/PS2Homebrew-arcade/pcsx2x6) and the list of games in MAME's namcops2.cpp (BSD-3-Clause,
 https://github.com/mamedev/mame).
 SwanStationPS5's licence: LICENSE-SwanStationPS5.txt (GPL v3 or later).
 
 SystemStation contains, built into eboot.bin:
+
+PCSX2X6 v0.4.2, PS2Homebrew-arcade's PCSX2 for the Namco System 246 and 256 (from PCSX2 by the PCSX2 Dev Team)
+  GPL v3 or later - COPYING-GPL-3.0.txt; the parts it takes from others: pcsx2x6-ThirdPartyLicenses.html
+  https://github.com/PS2Homebrew-arcade/pcsx2x6 (commit 9496866a1), its changes and the libretro core around it:
+  cores/pcsx2x6 in SystemStation's source, https://github.com/JJBurtenshaw/StubStation-PS5
+  Its memory on the PS5 follows PS5SX2 (GPL v3 or later, https://github.com/Swordpdf/PS5SX2)
+  With it: FreeType (FreeType Licence), libpng, lz4 (BSD-2-Clause), zstd (BSD-3-Clause), plutovg and plutosvg (MIT),
+  rapidyaml (MIT)
+
+and, in assets/pcsx2x6, PCSX2X6's game list and fonts (their notices beside them) and:
+
+Proverb, the boot loader PCSX2X6 starts each game with
+  Academic Free License 3.0 - LICENSE-proverb.txt
+  https://github.com/PS2Homebrew-arcade/proverb
+
+and, built into eboot.bin too:
 
 RADV, Mesa's Vulkan driver for AMD GPUs (PS5 port by Mihawk-99)
   MIT License

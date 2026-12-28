@@ -1,6 +1,6 @@
 /*
  * SystemStation - the system246 profile (make SYSTEM=system246): Namco's System 246, System 256 and Super System 256
- * arcade boards (a PlayStation 2 inside), for PCSX2X6 (docs/SYSTEM246.md); the test core runs until it is in. Started
+ * arcade boards (a PlayStation 2 inside), with PCSX2X6 (docs/SYSTEM246.md). Started
  * from StubStation's by tools/new-station.py, its shelf ChihiroStation's.
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -21,10 +21,16 @@
 #define SwanStationPS5_TITLE "SystemStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98663"            /* also in systems/system246/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/SystemStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.1.1" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.2.0" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "System 246"               /* the system, in the interface's texts */
-#define STATION_CORE_NAME "Stub test core"             /* the emulator */
+#if defined(STATION_PCSX2X6)
+#define STATION_CORE_NAME "PCSX2X6"                    /* the emulator */
+#define STATION_CREDITS_EMULATOR "PCSX2X6 by PS2Homebrew-arcade, from PCSX2"
+#else
+#define STATION_CORE_NAME "Stub test core"
+#define STATION_CREDITS_EMULATOR "the built-in test core"
+#endif
 #define STATION_USB_FOLDER "system246"                 /* games on a USB drive or extended storage: /mnt/usb0/system246... */
 #define STATION_THEME_MAIN "System 246"                /* the names of the first two themes (src/ui/theme.c) */
 #define STATION_THEME_LIGHT "Cabinet"
@@ -39,13 +45,11 @@
 #define STATION_NO_SAVES_SCREEN 1      /* ...but it isn't offered: the board's memory is PCSX2X6's to keep */
 /* no STATION_CASE_CHOICE: the games are posters (coverflow.c, draw_poster), not cases */
 #define STATION_NO_CHD 1               /* the core shares no libchdr (src/ra/chd_reader.c: no .chd hashes) */
-#define STATION_TEST_CORE 1            /* the built-in test core (src/core/stub_core.c) is the emulator: remove it when
-                                        * the real one is in src/core/host.c */
+#define STATION_TEST_CORE 1            /* APP_CORE=stub: the built-in test core (src/core/stub_core.c) in PCSX2X6's place */
 
 /* Its settings rows (src/ui/) and its credits (Settings > About) */
 #define STATION_SETTINGS_INC "settings_system246.inc"
 #define STATION_CREDITS_AUTHOR "JJBurtenshaw"
-#define STATION_CREDITS_EMULATOR "the built-in test core"
 
 /* Art: libretro-thumbnails' folder for covers, title screens and gameplay pictures, and The Bezel Project's: none */
 #define STATION_ART_PREFIX "system246"

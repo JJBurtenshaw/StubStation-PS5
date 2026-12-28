@@ -4446,10 +4446,11 @@ void app_stop_game(void)
     }
     else if (app.global.restart_after_game)
         restart_for_clean_memory();
-#if defined(STATION_XBASED) || defined(STATION_NAOMI)
+#if defined(STATION_XBASED) || defined(STATION_NAOMI) || defined(STATION_PCSX2X6)
     else if (true)
         restart_for_clean_memory(); /* ChihiroStation: xbased can't start another game in the same process (its
                                      * threads, its guest's memory, its GPU device): the app starts again.
+                                     * SystemStation: nor can PCSX2X6's core.
                                      * NaomiStation: Flycast's memory isn't all given back either, and the next
                                      * GD-ROM game's load ran out of it (the system closed the app): likewise */
 #endif
@@ -6513,16 +6514,17 @@ resume:;
         }
 #endif
 #if defined(STATION_SYSTEM246) && defined(__PROSPERO__)
-        /* SystemStation, while PCSX2X6 is being ported: its memory test (src/core/system246_probe.c), once, the first
-         * time the shelf shows. The report is there from the test's start, so one that crashes the app isn't run again;
-         * deleting it runs the test at the next start. */
+        /* SystemStation: PCSX2X6's memory test (src/core/system246_probe.c), the first time the shelf shows, only when asked
+         * for: a file named run-pcsx2x6-probe in the data folder, taken away as the test starts */
         static bool probed;
         if (!probed && app.screen == SCREEN_LIBRARY)
         {
             probed = true;
             const char *log_path = SwanStationPS5_DATA_ROOT "/pcsx2x6-probe-app.log";
-            if (!path_exists(log_path))
+            const char *marker = SwanStationPS5_DATA_ROOT "/run-pcsx2x6-probe";
+            if (path_exists(marker))
             {
+                remove(marker);
                 extern int pcsx2x6_probe_run(const char *log_path, int to_stdout);
                 SwanStationPS5_log("pcsx2x6: the memory test, into %s", log_path);
                 const int failed = pcsx2x6_probe_run(log_path, 0);

@@ -33,7 +33,7 @@ static const Row SYSTEM246_COVERS_ALL[] = {
 };
 
 static const Row SYSTEM246_VERSION[] = {
-    {SwanStationPS5_TITLE, "Version", SwanStationPS5_TITLE "-PS5 by JJBurtenshaw: Namco System 246 and 256 arcade games, on the Station interface. PCSX2X6, their emulator, isn't in yet: every game runs the built-in test core.",
+    {SwanStationPS5_TITLE, "Version", SwanStationPS5_TITLE "-PS5 by JJBurtenshaw: Namco System 246 and 256 arcade games, played by " STATION_CORE_NAME " on the Station interface. In development: it draws in software for now, so games run slower than they will.",
      K_INFO, APPLY_NOW, SP_VERSION, true, NO_FIELD, NULL, 0, 0, NULL},
 };
 

@@ -715,6 +715,33 @@ void xbased_retro_cheat_reset(void);
 void xbased_retro_cheat_set(unsigned, bool, const char *);
 static const CoreApi XBASED = CORE_API("xbased", xbased_);
 #define APP_CORE (&XBASED)
+#elif defined(STATION_PCSX2X6)
+/* SystemStation: PCSX2X6, the Namco System 246 and 256 emulator (tools/build-pcsx2x6.sh), through SystemStation's own
+ * libretro core for it (cores/pcsx2x6/pcsx2x6_libretro.cpp), renamed pcsx2x6_retro_*. It draws in software on threads of
+ * its own, and hands over a picture each frame. */
+void pcsx2x6_retro_set_environment(retro_environment_t);
+void pcsx2x6_retro_set_video_refresh(retro_video_refresh_t);
+void pcsx2x6_retro_set_audio_sample(retro_audio_sample_t);
+void pcsx2x6_retro_set_audio_sample_batch(retro_audio_sample_batch_t);
+void pcsx2x6_retro_set_input_poll(retro_input_poll_t);
+void pcsx2x6_retro_set_input_state(retro_input_state_t);
+void pcsx2x6_retro_init(void);
+void pcsx2x6_retro_deinit(void);
+bool pcsx2x6_retro_load_game(const struct retro_game_info *);
+void pcsx2x6_retro_unload_game(void);
+void pcsx2x6_retro_get_system_av_info(struct retro_system_av_info *);
+void pcsx2x6_retro_set_controller_port_device(unsigned, unsigned);
+void pcsx2x6_retro_run(void);
+void pcsx2x6_retro_reset(void);
+size_t pcsx2x6_retro_serialize_size(void);
+bool pcsx2x6_retro_serialize(void *, size_t);
+bool pcsx2x6_retro_unserialize(const void *, size_t);
+void *pcsx2x6_retro_get_memory_data(unsigned);
+size_t pcsx2x6_retro_get_memory_size(unsigned);
+void pcsx2x6_retro_cheat_reset(void);
+void pcsx2x6_retro_cheat_set(unsigned, bool, const char *);
+static const CoreApi PCSX2X6 = CORE_API("PCSX2X6", pcsx2x6_);
+#define APP_CORE (&PCSX2X6)
 #elif defined(STATION_TEST_CORE)
 /* StubStation, and a new system until its emulator is in: the built-in test core (src/core/stub_core.c),
  * stub_retro_*. The emulator takes its place:
@@ -2837,6 +2864,14 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
                     *slash = '\0';
             }
             *(const char **)data = odin_assets;
+            return true;
+        }
+#elif defined(STATION_PCSX2X6)
+        { /* PCSX2X6's game list, fonts and boot loader are in the app's assets/pcsx2x6 */
+            static char pcsx2x6_assets[512];
+            if (!pcsx2x6_assets[0])
+                plat_asset_path(pcsx2x6_assets, sizeof(pcsx2x6_assets), "pcsx2x6");
+            *(const char **)data = pcsx2x6_assets;
             return true;
         }
 #endif

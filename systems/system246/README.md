@@ -9,9 +9,8 @@
 [NaomiStation](https://github.com/JJBurtenshaw/NaomiStation-PS5) and the others), for
 [PCSX2X6](https://github.com/PS2Homebrew-arcade/pcsx2x6), the PCSX2 fork that emulates these boards.
 
-**In development: no game plays yet.** The emulator isn't in: the shelf lists your games, and starting one runs the
-Station apps' built-in test core (colour bars, the controller's buttons lit as they're pressed). The plan and how far it
-is: [`docs/SYSTEM246.md`](docs/SYSTEM246.md).
+**In development.** The emulator is in, drawing in software, and hasn't been run on a PS5 yet. On a PC the same core plays
+Tekken 4. The plan and how far it is: [`docs/SYSTEM246.md`](docs/SYSTEM246.md).
 
 ## What you need
 
@@ -30,8 +29,8 @@ is: [`docs/SYSTEM246.md`](docs/SYSTEM246.md).
 3. **Copy the BIOS** to `/data/SystemStation/bios/`, under any name.
 4. **Copy the games** to `/data/SystemStation/games/`, and restart SystemStation.
 
-The first time its shelf shows, this version tests the console's memory for PCSX2X6, once, and says how it went; the
-report is `/data/SystemStation/pcsx2x6-probe-app.log`. Deleting the report runs the test again at the next start.
+If a game doesn't start or the app closes, two files say why: `/data/SystemStation/saves/pcsx2x6/logs/emulog.txt` (the
+emulator's) and the app's own log.
 
 ### A game's files
 
@@ -65,7 +64,7 @@ make SYSTEM=system246              # -> dist/PPSA98663/, its zip, and SystemStat
 
 - **SystemStation-PS5**: JJBurtenshaw.
 - **[SwanStationPS5](https://github.com/darkxex/SwanStationPS5)**, the interface: AngelXex.
-- **[PCSX2X6](https://github.com/PS2Homebrew-arcade/pcsx2x6)**, whose game index the game list comes from, with
+- **[PCSX2X6](https://github.com/PS2Homebrew-arcade/pcsx2x6)**, the emulator, whose game index the game list comes from, with
   [MAME](https://github.com/mamedev/mame)'s makers and years.
 - Everything else, with its licence: [`systems/system246/THIRD-PARTY.txt`](systems/system246/THIRD-PARTY.txt).
 
