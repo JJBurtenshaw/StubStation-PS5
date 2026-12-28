@@ -656,6 +656,9 @@ void setup_screen(uint32_t pressed)
         line(tr("HuCards need no BIOS. CD games need a dump of your own System Card."), TH_TEXT_DIM, 24);
 #elif defined(STATION_SNES)
         line(tr("The Super Nintendo needs no BIOS. A few games carry a coprocessor whose firmware can be added."), TH_TEXT_DIM, 24);
+#elif defined(STATION_SYSTEM246)
+        line(tr("Every game needs an arcade BIOS: a dump of a System 246 or 256 board's (COH-H). A home PS2's won't do."),
+             TH_TEXT_DIM, 24);
 #else
         line(tr("This system needs no BIOS."), TH_TEXT_DIM, 24);
 #endif

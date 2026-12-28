@@ -20,6 +20,9 @@
 
 #include "config.h"
 #include "core/host.h"
+#if defined(STATION_SYSTEM246)
+#include "core/system246_games.h"
+#endif
 #include "core/swanstation_options.h"
 #include "bezels.h"
 #include "black_frames.h"
@@ -1299,6 +1302,24 @@ void app_describe_firmware(const char *row, char *out, size_t size)
         snprintf(out, size, "%s %s (%s)", tr("Found:"), files, tr("part of it is missing"));
     else
         snprintf(out, size, "%s", tr("Missing"));
+}
+#elif defined(STATION_SYSTEM246)
+/* SystemStation: an arcade (COH-H) BIOS, in the BIOS folder under any name (src/core/system246_games.c) */
+void app_describe_bios(char *out, size_t size)
+{
+    static char said[200];
+    static uint64_t said_at;
+    const uint64_t now = plat_ticks_us();
+    if (!said[0] || now - said_at > 5000000u) /* asked for every frame it is shown: the files are read every 5 seconds */
+    {
+        char files[160];
+        if (system246_bios_list(app.paths.bios, files, sizeof(files)))
+            snprintf(said, sizeof(said), "%s %s", tr("Found:"), files);
+        else
+            str_copy(said, sizeof(said), tr("Missing"));
+        said_at = now;
+    }
+    str_copy(out, size, said);
 }
 #elif defined(STATION_NO_BIOS)
 /* a system without a BIOS (StubStation's test core); a new system that needs one describes it here, as above */
@@ -6488,6 +6509,28 @@ resume:;
                 snprintf(note, sizeof(note), "Memory test for xbased: %s. Report: %s", failed ? "some checks failed" : "all passed",
                          log_path);
                 app_toast_for(note, 8.0f);
+            }
+        }
+#endif
+#if defined(STATION_SYSTEM246) && defined(__PROSPERO__)
+        /* SystemStation, while PCSX2X6 is being ported: its memory test (src/core/system246_probe.c), once, the first
+         * time the shelf shows. The report is there from the test's start, so one that crashes the app isn't run again;
+         * deleting it runs the test at the next start. */
+        static bool probed;
+        if (!probed && app.screen == SCREEN_LIBRARY)
+        {
+            probed = true;
+            const char *log_path = SwanStationPS5_DATA_ROOT "/pcsx2x6-probe-app.log";
+            if (!path_exists(log_path))
+            {
+                extern int pcsx2x6_probe_run(const char *log_path, int to_stdout);
+                SwanStationPS5_log("pcsx2x6: the memory test, into %s", log_path);
+                const int failed = pcsx2x6_probe_run(log_path, 0);
+                SwanStationPS5_log("pcsx2x6: the memory test: %d failed", failed);
+                char note[200];
+                snprintf(note, sizeof(note), "Memory test for PCSX2X6: %s. Report: %s",
+                         failed ? "some checks failed" : "all passed", log_path);
+                app_toast_for(note, 12.0f);
             }
         }
 #endif

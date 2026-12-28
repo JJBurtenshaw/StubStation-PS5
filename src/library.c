@@ -35,6 +35,9 @@
 #if defined(STATION_ODIN)
 #include "core/odin_titles.h"
 #endif
+#if defined(STATION_SYSTEM246)
+#include "core/system246_games.h"
+#endif
 
 /* Loadable images, best first: a playlist beats a single disc. */
 #if defined(STATION_ROM_EXTENSIONS)
@@ -60,6 +63,11 @@ static int image_rank_any(const char *name);
 
 static int image_rank(const char *name)
 {
+#if defined(STATION_SYSTEM246)
+    /* SystemStation: a game is its dongle's dump, named by its NM number (src/core/system246_games.c); its disc's or hard
+     * disk's CHD beside it, or another file, is no game of its own */
+    return system246_game(name) ? 4 : 0;
+#endif
 #if defined(STATION_STEREO)
     /* StereoStation plays the 3D games only (in 2D too, on a TV): no other game is listed */
     if (!stereo_title_known(name))
@@ -1117,6 +1125,10 @@ static void scan_root(Library *lib, const char *root);
  * games (a "games" folder with a CHD each) and every file is its own. `discs` are the files of the best kind. */
 static bool folder_is_one_game(NameBuf *discs, int disc_count)
 {
+#if defined(STATION_SYSTEM246)
+    (void)discs;
+    return disc_count <= 1; /* a game's dongles in its folder: a version each */
+#endif
     if (disc_count <= 1)
         return true;
     char first[160], other[160];
