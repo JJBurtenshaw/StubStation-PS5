@@ -10,13 +10,16 @@
 //
 // The emulator runs on threads of its own (the EE and IOP on one, the GS on another with the software renderer's
 // workers) and is held at each vertical blank until retro_run asks for the next frame: the host paces it, and it
-// stops when the host stops asking. The picture is GSDeviceMemory.cpp's; the sound is taken from the SPU2's stream.
+// stops when the host stops asking. The picture is the Vulkan renderer's on the host's GPU (VulkanHost.cpp), or the
+// software renderer's through GSDeviceMemory.cpp; the sound is taken from the SPU2's stream.
 //
 // The controls: each game's switches take the buttons PCSX2X6 gives them (its binding tables), Select is a coin,
 // L3 the Test switch, R3 Service.
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "FrameCosts.h"
 #include "GSDeviceMemory.h"
 
+#include "VulkanHost.h"
 #include "R3000A.h"
 #include "R5900.h"
 
@@ -98,7 +101,8 @@ static std::mutex s_picture_mutex;
 static std::vector<u32> s_picture; // XRGB8888
 static int s_picture_width = 640, s_picture_height = 448;
 static bool s_picture_new = false;
-static bool s_picture_seen = false; // one that isn't black
+static std::atomic<bool> s_picture_seen{false}; // one that isn't black
+static bool s_vulkan = false; // the Vulkan renderer's pictures (VulkanHost.cpp), not s_picture
 
 // for the host's loading card (retro_system246_loading)
 static std::atomic<s64> s_index_done{0}, s_index_total{0};
@@ -169,6 +173,23 @@ void GSDeviceMemoryPresent(const u32* pixels, int width, int height, int pitch)
 	s_picture_new = true;
 	for (size_t i = 0; !s_picture_seen && i < s_picture.size(); i += 7)
 		s_picture_seen = (s_picture[i] & 0xf0f0f0) != 0;
+}
+
+bool VulkanHost::PictureSeen()
+{
+	return s_picture_seen;
+}
+
+void VulkanHost::CheckPicture(const u32* pixels, int width, int height, int pitch)
+{
+	bool seen = false;
+	for (int y = 0; y < height; y++)
+	{
+		for (int x = 0; x < width; x++)
+			seen |= (pixels[static_cast<size_t>(y) * pitch + x] & 0xf0f0f0) != 0;
+	}
+	if (seen)
+		s_picture_seen = true;
 }
 
 // ---------------------------------------------------------------- sound
@@ -565,6 +586,19 @@ static bool WriteGame(const std::string& dongle, std::string* acgame, std::strin
 	return true;
 }
 
+// The host's options. pcsx2x6_renderer: "vulkan" or "software"; pcsx2x6_resolution: how many times the PS2's own, "1x"
+// to "8x" (Vulkan's)
+static std::string Option(const char* key, const char* otherwise)
+{
+	retro_variable variable = {key, nullptr};
+	return (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &variable) && variable.value) ? variable.value : otherwise;
+}
+
+static float ResolutionOption()
+{
+	return static_cast<float>(std::clamp(std::atoi(Option("pcsx2x6_resolution", "1x").c_str()), 1, 8));
+}
+
 static bool Configure(const std::string& bios, std::string* error)
 {
 	const std::string root = Path::Combine(s_save_dir, "pcsx2x6");
@@ -602,7 +636,10 @@ static bool Configure(const std::string& bios, std::string* error)
 	si.SetBoolValue("MemoryCards", "Slot1_Enable", true);
 	si.SetBoolValue("MemoryCards", "Slot2_Enable", true);
 
-	si.SetIntValue("EmuCore/GS", "Renderer", static_cast<int>(GSRendererType::SW));
+	si.SetIntValue("EmuCore/GS", "Renderer", static_cast<int>(s_vulkan ? GSRendererType::VK : GSRendererType::SW));
+	si.SetFloatValue("EmuCore/GS", "upscale_multiplier", ResolutionOption());
+	// High: below it Tekken 4's beach is too light (compared with the software renderer's)
+	si.SetIntValue("EmuCore/GS", "accurate_blending_unit", static_cast<int>(AccBlendLevel::High));
 	si.SetBoolValue("EmuCore/GS", "SkipDuplicateFrames", false);
 	si.SetIntValue("EmuCore/GS", "OsdMessagesPos", 0);
 	si.SetIntValue("EmuCore/GS", "OsdPerformancePos", 0);
@@ -747,6 +784,36 @@ RETRO_API void retro_get_system_av_info(retro_system_av_info* info)
 	info->timing.sample_rate = SAMPLE_RATE;
 }
 
+static std::string s_acgame;
+
+static void StopBoard()
+{
+	s_unloading = true;
+	Host::RequestVMShutdown(false, false, false);
+	if (s_cpu_thread.joinable())
+		s_cpu_thread.join();
+}
+
+// The host's Vulkan is ready, and the device made on it (VulkanHost.cpp's negotiation)
+static void ContextReset()
+{
+	const retro_hw_render_interface_vulkan* vulkan = nullptr;
+	if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &vulkan) || !vulkan || s_cpu_thread.joinable())
+	{
+		Tell("The game can't start: the host's Vulkan isn't there.");
+		SetCoreState(CoreState::Stopped);
+		return;
+	}
+	VulkanHost::SetInterface(vulkan);
+	s_cpu_thread = std::thread(CPUThreadMain, s_acgame);
+}
+
+static void ContextDestroy()
+{
+	StopBoard();
+	VulkanHost::Destroy();
+}
+
 RETRO_API bool retro_load_game(const retro_game_info* game)
 {
 	if (!game || !game->path || s_core_state != CoreState::Idle)
@@ -767,6 +834,22 @@ RETRO_API bool retro_load_game(const retro_game_info* game)
 	if (!environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format))
 		return false;
 
+	s_vulkan = false;
+	if (Option("pcsx2x6_renderer", "vulkan") != "software")
+	{
+		static retro_hw_render_callback hw;
+		hw = {};
+		hw.context_type = RETRO_HW_CONTEXT_VULKAN;
+		hw.version_major = VK_API_VERSION_1_1;
+		hw.context_reset = ContextReset;
+		hw.context_destroy = ContextDestroy;
+		s_vulkan = environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw) &&
+		           environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
+					   const_cast<retro_hw_render_context_negotiation_interface_vulkan*>(VulkanHost::GetNegotiation()));
+		if (!s_vulkan)
+			Say(RETRO_LOG_WARN, "the host has no Vulkan for the core: drawing on the CPU");
+	}
+
 	std::string error, acgame;
 	const std::string bios = FindBios();
 	if (bios.empty())
@@ -780,7 +863,9 @@ RETRO_API bool retro_load_game(const retro_game_info* game)
 	}
 	g_assertion_listener = [](const char* message) { Say(RETRO_LOG_ERROR, "stopped: %s", message); };
 	s_core_state = CoreState::Starting;
-	s_cpu_thread = std::thread(CPUThreadMain, std::move(acgame));
+	s_acgame = std::move(acgame);
+	if (!s_vulkan) // (with Vulkan the GPU comes first: ContextReset)
+		s_cpu_thread = std::thread(CPUThreadMain, s_acgame);
 	return true;
 }
 
@@ -849,11 +934,63 @@ static void LogStart()
 	Say(RETRO_LOG_INFO, "%s%s", seen ? "the first picture: " : "starting: ", board);
 }
 
+// What a frame that took over 25 ms spent the time on, for the first hundred of a game
+static void LogLongFrame(std::chrono::steady_clock::duration took)
+{
+	static int logged = 0;
+	const auto take = [](FrameCosts::Cost& cost, double* ms) {
+		*ms = cost.microseconds.exchange(0, std::memory_order_relaxed) / 1000.0;
+		return cost.count.exchange(0, std::memory_order_relaxed);
+	};
+	double code_ms, disc_ms, pipeline_ms;
+	const u32 blocks = take(FrameCosts::code, &code_ms), reads = take(FrameCosts::disc, &disc_ms),
+			  pipelines = take(FrameCosts::pipelines, &pipeline_ms);
+	const double ms = std::chrono::duration<double, std::milli>(took).count();
+	if (ms < 25.0 || s_core_state != CoreState::Running || !s_picture_seen || logged >= 100)
+		return;
+	logged++;
+	Say(RETRO_LOG_INFO, "frame %llu took %.0f ms: %u blocks recompiled in %.1f ms, the disc waited for %u times in %.1f ms, %u GPU pipelines made in %.1f ms",
+		static_cast<unsigned long long>(s_frames_done), ms, blocks, code_ms, reads, disc_ms, pipelines, pipeline_ms);
+}
+
+static void SetGeometry(int width, int height) // when it has changed
+{
+	static int shown_width = 640, shown_height = 448;
+	if (width == shown_width && height == shown_height)
+		return;
+	shown_width = width;
+	shown_height = height;
+	retro_game_geometry geometry = {};
+	geometry.base_width = width;
+	geometry.base_height = height;
+	geometry.max_width = MAX_WIDTH;
+	geometry.max_height = MAX_HEIGHT;
+	geometry.aspect_ratio = 4.0f / 3.0f;
+	environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geometry);
+}
+
+// A resolution chosen while the game runs
+static void ReadOptions()
+{
+	bool changed = false;
+	if (!s_vulkan || !environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE_UPDATE, &changed) || !changed)
+		return;
+	const float resolution = ResolutionOption();
+	Host::RunOnCPUThread([resolution]() {
+		if (s_settings.GetFloatValue("EmuCore/GS", "upscale_multiplier", 1.0f) == resolution)
+			return;
+		s_settings.SetFloatValue("EmuCore/GS", "upscale_multiplier", resolution);
+		VMManager::ApplySettings();
+	}, false);
+}
+
 RETRO_API void retro_run(void)
 {
 	ReadPads();
 	LogStart();
+	ReadOptions();
 	bool stopped;
+	const auto start = std::chrono::steady_clock::now();
 	{
 		std::unique_lock lock(s_mutex);
 		if (s_core_state == CoreState::Running)
@@ -864,23 +1001,28 @@ RETRO_API void retro_run(void)
 			[]() { return s_core_state == CoreState::Stopped || (s_core_state == CoreState::Running && s_frames_done >= s_frames_wanted); });
 		stopped = (s_core_state == CoreState::Stopped);
 	}
+	LogLongFrame(std::chrono::steady_clock::now() - start);
 	SendAudio();
 	ShowMessage();
+	if (s_vulkan)
+	{
+		int width, height;
+		bool is_new = false;
+		if (VulkanHost::ShowPicture(&width, &height, &is_new) && is_new)
+		{
+			SetGeometry(width, height);
+			video_cb(RETRO_HW_FRAME_BUFFER_VALID, width, height, 0);
+		}
+		else
+		{
+			video_cb(nullptr, 0, 0, 0); // the last one again
+		}
+	}
+	else
 	{
 		std::lock_guard lock(s_picture_mutex);
-		static int shown_width = 640, shown_height = 448;
-		if (s_picture_new && (s_picture_width != shown_width || s_picture_height != shown_height))
-		{
-			shown_width = s_picture_width;
-			shown_height = s_picture_height;
-			retro_game_geometry geometry = {};
-			geometry.base_width = shown_width;
-			geometry.base_height = shown_height;
-			geometry.max_width = MAX_WIDTH;
-			geometry.max_height = MAX_HEIGHT;
-			geometry.aspect_ratio = 4.0f / 3.0f;
-			environ_cb(RETRO_ENVIRONMENT_SET_GEOMETRY, &geometry);
-		}
+		if (s_picture_new)
+			SetGeometry(s_picture_width, s_picture_height);
 		if (s_picture.empty())
 			s_picture.assign(static_cast<size_t>(s_picture_width) * s_picture_height, 0);
 		video_cb(s_picture.data(), s_picture_width, s_picture_height, static_cast<size_t>(s_picture_width) * 4);
@@ -892,10 +1034,7 @@ RETRO_API void retro_run(void)
 
 RETRO_API void retro_unload_game(void)
 {
-	s_unloading = true;
-	Host::RequestVMShutdown(false, false, false);
-	if (s_cpu_thread.joinable())
-		s_cpu_thread.join();
+	StopBoard();
 }
 
 RETRO_API void retro_deinit(void) {}

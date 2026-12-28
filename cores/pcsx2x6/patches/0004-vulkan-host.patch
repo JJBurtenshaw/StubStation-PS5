@@ -1,0 +1,559 @@
+diff --git a/pcsx2/CDVD/ThreadedFileReader.cpp b/pcsx2/CDVD/ThreadedFileReader.cpp
+index c9ab32c..b2173ac 100644
+--- a/pcsx2/CDVD/ThreadedFileReader.cpp
++++ b/pcsx2/CDVD/ThreadedFileReader.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "ThreadedFileReader.h"
+ #include "Host.h"
+ 
+@@ -372,6 +375,9 @@ void ThreadedFileReader::BeginRead(void* pBuffer, u32 sector, u32 count)
+ 
+ int ThreadedFileReader::FinishRead(void)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::disc);
++#endif
+ 	if (m_requestPtr.load(std::memory_order_acquire) == nullptr)
+ 		return m_amtRead;
+ 	std::unique_lock<std::mutex> lock(m_mtx);
+diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+index fed43ab..c1c66bc 100644
+--- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "GS/GS.h"
+ #include "GS/GSGL.h"
+ #include "GS/GSPerfMon.h"
+@@ -11,6 +14,10 @@
+ #include "GS/Renderers/Vulkan/VKSwapChain.h"
+ #include "GS/Renderers/Common/GSDevice.h"
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "VulkanHost.h"
++#endif
++
+ #include "BuildVersion.h"
+ #include "Host.h"
+ #include "ImGui/ImGuiManager.h"
+@@ -400,6 +407,17 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
+ 	if (enable_surface && !SupportsExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true))
+ 		return false;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	// The host's screen uses the device too
++	u32 host_extension_count;
++	const char** const host_extensions = VulkanHost::GetExtensions(&host_extension_count);
++	for (u32 i = 0; i < host_extension_count; i++)
++	{
++		if (!SupportsExtension(host_extensions[i], true))
++			return false;
++	}
++#endif
++
+ 	// Required extensions.
+ 	for (const char* extension_name : s_required_device_extensions)
+ 	{
+@@ -409,8 +427,10 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
+ 
+ 	m_optional_extensions.vk_ext_provoking_vertex = SupportsExtension(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_memory_budget = SupportsExtension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, false);
++#ifndef PCSX2X6_LIBRETRO // (for the spinning above)
+ 	m_optional_extensions.vk_ext_calibrated_timestamps =
+ 		SupportsExtension(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, false);
++#endif
+ 	m_optional_extensions.vk_ext_rasterization_order_attachment_access =
+ 		SupportsExtension(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_attachment_feedback_loop_layout =
+@@ -537,6 +557,12 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
+ 		if (!(queue_family_properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+ 			break; // Async compute queue, definitely pick this one
+ 	}
++#ifdef PCSX2X6_LIBRETRO
++	// one queue, the host's too. The other is for keeping a GPU busy between readbacks, an option that isn't offered, and
++	// on the PS5's driver each of its clock calibrations is a submission (PS5SX2 leaves it out too)
++	m_spin_queue_family_index = queue_family_count;
++	spin_queue_index = 0;
++#endif
+ 	if (m_graphics_queue_family_index == queue_family_count)
+ 	{
+ 		Console.Error("VK: Failed to find an acceptable graphics queue.");
+@@ -665,7 +691,14 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
+ 		Vulkan::AddPointerToChain(&device_info, &fragment_shader_interlock_ext_feature);
+ 	}
+ 
++#ifdef PCSX2X6_LIBRETRO
++	// Made once (CreateHostDevice), with these same extensions and features; the renderer opens on it, and again after
++	// a reset of the board
++	m_device = VulkanHost::GetDevice();
++	VkResult res = (m_device != VK_NULL_HANDLE) ? VK_SUCCESS : vkCreateDevice(m_physical_device, &device_info, nullptr, &m_device);
++#else
+ 	VkResult res = vkCreateDevice(m_physical_device, &device_info, nullptr, &m_device);
++#endif
+ 	if (res != VK_SUCCESS)
+ 	{
+ 		LOG_VULKAN_ERROR(res, "vkCreateDevice failed: ");
+@@ -1106,6 +1139,9 @@ void GSDeviceVK::WaitForFenceCounter(u64 fence_counter)
+ 
+ void GSDeviceVK::WaitForGPUIdle()
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const VulkanHost::QueueLock lock;
++#endif
+ 	vkDeviceWaitIdle(m_device);
+ }
+ 
+@@ -1278,7 +1314,14 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
+ 		submit_info.pSignalSemaphores = &m_spin_resources[m_current_frame].semaphore;
+ 	}
+ 
++#ifdef PCSX2X6_LIBRETRO
++	{
++		const VulkanHost::QueueLock lock;
++		res = vkQueueSubmit(m_graphics_queue, 1, &submit_info, resources.fence);
++	}
++#else
+ 	res = vkQueueSubmit(m_graphics_queue, 1, &submit_info, resources.fence);
++#endif
+ 	if (res != VK_SUCCESS)
+ 	{
+ 		LOG_VULKAN_ERROR(res, "vkQueueSubmit failed: ");
+@@ -1950,6 +1993,9 @@ void GSDeviceVK::SubmitSpinCommand(u32 index, u32 cycles)
+ 		submit_info.pWaitSemaphores = &resources.semaphore;
+ 		submit_info.pWaitDstStageMask = sema_waits;
+ 	}
++#ifdef PCSX2X6_LIBRETRO
++	const VulkanHost::QueueLock lock; // it may be the graphics queue
++#endif
+ 	vkQueueSubmit(m_spin_queue, 1, &submit_info, resources.fence);
+ 	resources.in_progress = true;
+ 	resources.cycles = cycles;
+@@ -2188,12 +2234,29 @@ void GSDeviceVK::Destroy()
+ 	}
+ 
+ 	m_swap_chain.reset();
++#ifdef PCSX2X6_LIBRETRO
++	if (m_device != VK_NULL_HANDLE)
++	{
++		for (std::unique_ptr<GSTextureVK>& picture : m_host_pictures)
++		{
++			if (picture)
++				picture->Destroy(false);
++			picture.reset();
++		}
++	}
++#endif
+ 
+ 	DestroySpinResources();
+ 	DestroyResources();
+ 
+ 	VKShaderCache::Destroy();
+ 
++#ifdef PCSX2X6_LIBRETRO
++	// the host's
++	m_device = VK_NULL_HANDLE;
++	m_instance = VK_NULL_HANDLE;
++#endif
++
+ 	if (m_device != VK_NULL_HANDLE)
+ 		vkDestroyDevice(m_device, nullptr);
+ 
+@@ -2360,6 +2423,12 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
+ 	if (frame_skip)
+ 		return PresentResult::FrameSkipped;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	// PresentRect draws to a picture of the frame's own size, outside any render pass of the present
++	m_host_picture = NO_HOST_PICTURE;
++	return PresentResult::OK;
++#endif
++
+ 	// If we're running surfaceless, kick the command buffer so we don't run out of descriptors.
+ 	if (!m_swap_chain)
+ 	{
+@@ -2437,8 +2506,78 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
+ 	return PresentResult::OK;
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++GSTextureVK* GSDeviceVK::GetHostPicture(int width, int height)
++{
++	u32 index;
++	VkImage image;
++	if (!VulkanHost::GetPicture(width, height, &index, &image))
++		return nullptr;
++
++	std::unique_ptr<GSTextureVK>& picture = m_host_pictures[index];
++	if (!picture || picture->GetImage() != image || picture->GetSize() != GSVector2i(width, height))
++	{
++		if (picture)
++			picture->Destroy(true);
++		picture = GSTextureVK::Adopt(image, GSTexture::Type::RenderTarget, GSTexture::Format::Color, width, height, 1,
++			VulkanHost::PICTURE_FORMAT);
++		if (!picture)
++			return nullptr;
++	}
++
++	// drawn whole each time; the barrier from "undefined" waits for all that was submitted, the host's reading too
++	picture->OverrideImageLayout(GSTextureVK::Layout::Undefined);
++	picture->SetState(GSTexture::State::Invalidated);
++	m_host_picture = index;
++	return picture.get();
++}
++
++// Until one is seen that isn't black, for the host's loading card and the log: a small copy is read back, now and then
++void GSDeviceVK::CheckHostPicture(GSTextureVK* picture)
++{
++	static constexpr int WIDTH = 64, HEIGHT = 48;
++	static u32 presents = 0;
++	if (VulkanHost::PictureSeen() || (presents++ % 8) != 0)
++		return;
++
++	GSTexture* const small = CreateRenderTarget(WIDTH, HEIGHT, GSTexture::Format::Color, false);
++	std::unique_ptr<GSDownloadTexture> download = CreateDownloadTexture(WIDTH, HEIGHT, GSTexture::Format::Color);
++	const GSVector4i rect(0, 0, WIDTH, HEIGHT);
++	if (small && download)
++	{
++		StretchRect(picture, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), small, GSVector4(rect), ShaderConvert::COPY, Biln);
++		download->CopyFromTexture(rect, small, rect, 0, true);
++		download->Flush();
++		if (download->Map(rect))
++		{
++			VulkanHost::CheckPicture(reinterpret_cast<const u32*>(download->GetMapPointer()), WIDTH, HEIGHT,
++				download->GetMapPitch() / sizeof(u32));
++			download->Unmap();
++		}
++	}
++	if (small)
++		Recycle(small);
++}
++#endif
++
+ void GSDeviceVK::EndPresent()
+ {
++#ifdef PCSX2X6_LIBRETRO
++	ImGui::Render(); // ends its frame; the host draws its own messages
++	EndRenderPass();
++	if (m_host_picture != NO_HOST_PICTURE)
++	{
++		GSTextureVK* const picture = m_host_pictures[m_host_picture].get();
++		CheckHostPicture(picture);
++		picture->TransitionToLayout(GSTextureVK::Layout::ShaderReadOnly);
++	}
++	ExecuteCommandBuffer(false);
++	InvalidateCachedState();
++	if (m_host_picture != NO_HOST_PICTURE && !m_last_submit_failed)
++		VulkanHost::PictureDone(m_host_picture);
++	return;
++#endif
++
+ 	RenderImGui();
+ 
+ 	VkCommandBuffer cmdbuffer = GetCurrentCommandBuffer();
+@@ -2535,6 +2674,39 @@ void GSDeviceVK::InsertDebugMessage(DebugMessageCategory category, const char* f
+ #endif
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++VkDevice VulkanHost::CreateDevice(VkQueue* queue, u32* queue_family, std::string* name)
++{
++	return GSDeviceVK::CreateHostDevice(queue, queue_family, name);
++}
++
++VkDevice GSDeviceVK::CreateHostDevice(VkQueue* queue, u32* queue_family, std::string* name)
++{
++	Error error;
++	if (!Vulkan::LoadVulkanLibrary(&error))
++		return VK_NULL_HANDLE;
++
++	// a renderer that never opens: only its choice of extensions and features is wanted
++	GSDeviceVK device;
++	device.m_instance = VulkanHost::GetInstance();
++	device.m_physical_device = VulkanHost::GetGPU();
++	VkDevice made = VK_NULL_HANDLE;
++	if (Vulkan::LoadVulkanInstanceFunctions(device.m_instance))
++	{
++		vkGetPhysicalDeviceProperties(device.m_physical_device, &device.m_device_properties);
++		*name = device.m_device_properties.deviceName;
++		if (device.CreateDevice(VK_NULL_HANDLE, false))
++		{
++			made = device.m_device;
++			*queue = device.m_graphics_queue;
++			*queue_family = device.m_graphics_queue_family_index;
++		}
++	}
++	Vulkan::UnloadVulkanLibrary();
++	return made;
++}
++#endif
++
+ bool GSDeviceVK::CreateDeviceAndSwapChain()
+ {
+ 	std::unique_lock lock(s_instance_mutex);
+@@ -2552,6 +2724,15 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
+ 	if (!AcquireWindow(true))
+ 		return false;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	m_instance = VulkanHost::GetInstance();
++	m_physical_device = VulkanHost::GetGPU();
++	if (VulkanHost::GetDevice() == VK_NULL_HANDLE || !Vulkan::LoadVulkanInstanceFunctions(m_instance))
++	{
++		Host::ReportErrorAsync("Error", "The host's Vulkan can't be used.");
++		return false;
++	}
++#else
+ 	m_instance = CreateVulkanInstance(m_window_info, &m_optional_extensions, enable_debug_utils, enable_validation_layer);
+ 	if (m_instance == VK_NULL_HANDLE)
+ 	{
+@@ -2609,6 +2790,7 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
+ 		INFO_LOG("{} GPU requested, using first ({})", is_default_gpu ? "Default" : "No", gpus[0].second.name);
+ 		m_physical_device = gpus[0].first;
+ 	}
++#endif
+ 
+ 	// Read device physical memory properties, we need it for allocating buffers
+ 	vkGetPhysicalDeviceProperties(m_physical_device, &m_device_properties);
+@@ -2969,6 +3151,19 @@ void GSDeviceVK::DoStretchRect(GSTexture* sTex, const GSVector4& sRect, const GS
+ void GSDeviceVK::PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect,
+ 	PresentShader shader, float shaderTime, Filter filter)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	if (!dTex)
++	{
++		// the frame as it was drawn, at its own size: the host scales it and has its own filters
++		const GSVector4i from(sRect * GSVector4(sTex->GetSize()).xyxy() + GSVector4(0.5f));
++		const GSVector4i rect(0, 0, from.width(), from.height());
++		GSTextureVK* const picture = rect.rempty() ? nullptr : GetHostPicture(rect.z, rect.w);
++		if (picture)
++			PresentRect(sTex, sRect, picture, GSVector4(rect), PresentShader::COPY, shaderTime, Nearest);
++		return;
++	}
++#endif
++
+ 	DisplayConstantBuffer cb;
+ 	cb.SetSource(sRect, sTex->GetSize());
+ 	cb.SetTarget(dRect, dTex ? dTex->GetSize() : GSVector2i(GetWindowWidth(), GetWindowHeight()));
+@@ -4929,6 +5124,9 @@ VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector
+ 
+ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::pipelines);
++#endif
+ 	static constexpr std::array<VkPrimitiveTopology, 3> topology_lookup = {{
+ 		VK_PRIMITIVE_TOPOLOGY_POINT_LIST, // Point
+ 		VK_PRIMITIVE_TOPOLOGY_LINE_LIST, // Line
+@@ -6376,12 +6574,15 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
+ 	pipe.ds = config.ds != nullptr && !config.ps.HasDepthROV();
+ 	pipe.line_width = config.line_expand;
+ 	pipe.feedback_loop_flags = FeedbackLoopFlag_None;
+-	if (m_features.texture_barrier && (config.require_one_barrier || config.require_full_barrier))
++	const bool has_barrier = (config.require_one_barrier || config.require_full_barrier);
++	// (with framebuffer fetch the renderer asks for no barrier, but the shader reads the render target all the same: the
++	// render pass must have it as an input. Without this Tekken 4's airport has a black floor.)
++	if (m_features.texture_barrier && (has_barrier || m_features.framebuffer_fetch))
+ 	{
+ 		if (config.IsFeedbackLoopRT(config.ps))
+ 			pipe.feedback_loop_flags |= FeedbackLoopFlag_ReadAndWriteRT;
+ 
+-		if (config.IsFeedbackLoopDepth(config.ps))
++		if (has_barrier && config.IsFeedbackLoopDepth(config.ps))
+ 			pipe.feedback_loop_flags |= FeedbackLoopFlag_ReadAndWriteDepth;
+ 	}
+ 	if (pipe.ds && !(pipe.feedback_loop_flags & FeedbackLoopFlag_ReadAndWriteDepth))
+diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
+index 647527f..47b84e0 100644
+--- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
++++ b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
+@@ -396,6 +396,15 @@ public:
+ 
+ private:
+ 	std::unique_ptr<VKSwapChain> m_swap_chain;
++
++#ifdef PCSX2X6_LIBRETRO
++	// the libretro host's pictures (VulkanHost.h), and the one this frame is drawn to
++	std::array<std::unique_ptr<GSTextureVK>, 5> m_host_pictures;
++	static constexpr u32 NO_HOST_PICTURE = ~0u;
++	u32 m_host_picture = NO_HOST_PICTURE;
++	GSTextureVK* GetHostPicture(int width, int height);
++	void CheckHostPicture(GSTextureVK* picture);
++#endif
+ 	bool m_resize_requested = false;
+ 	bool m_is_presenting = false;
+ 
+@@ -533,6 +542,11 @@ public:
+ 	/// Returns true if Vulkan is suitable as a default for the devices in the system.
+ 	static bool IsSuitableDefaultRenderer();
+ 
++#ifdef PCSX2X6_LIBRETRO
++	/// The device for the libretro host and for this renderer, made on the host's GPU before the renderer opens.
++	static VkDevice CreateHostDevice(VkQueue* queue, u32* queue_family, std::string* name);
++#endif
++
+ 	__fi VkRenderPass GetTFXRenderPass(bool rt, bool ds, bool colclip, bool stencil, bool fbl, bool dsp,
+ 		VkAttachmentLoadOp rt_op, VkAttachmentLoadOp ds_op) const
+ 	{
+diff --git a/pcsx2/GS/Renderers/Vulkan/VKLoader.cpp b/pcsx2/GS/Renderers/Vulkan/VKLoader.cpp
+index e094dd9..5dbea9c 100644
+--- a/pcsx2/GS/Renderers/Vulkan/VKLoader.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/VKLoader.cpp
+@@ -36,6 +36,32 @@ void Vulkan::ResetVulkanLibraryFunctionPointers()
+ #undef VULKAN_MODULE_ENTRY_POINT
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++// The libretro host's instance is used, and its loader (VulkanHost.h): no library is opened
++#include "VulkanHost.h"
++
++static bool s_vulkan_loaded = false;
++
++bool Vulkan::IsVulkanLibraryLoaded()
++{
++	return s_vulkan_loaded;
++}
++
++bool Vulkan::LoadVulkanLibrary(Error* error)
++{
++	vkGetInstanceProcAddr = VulkanHost::GetInstanceProcAddr();
++	s_vulkan_loaded = (vkGetInstanceProcAddr != nullptr);
++	if (!s_vulkan_loaded)
++		Error::SetStringView(error, "The host gave no Vulkan.");
++	return s_vulkan_loaded;
++}
++
++void Vulkan::UnloadVulkanLibrary()
++{
++	ResetVulkanLibraryFunctionPointers();
++	s_vulkan_loaded = false;
++}
++#else
+ static DynamicLibrary s_vulkan_library;
+ 
+ bool Vulkan::IsVulkanLibraryLoaded()
+@@ -92,6 +118,7 @@ void Vulkan::UnloadVulkanLibrary()
+ 	ResetVulkanLibraryFunctionPointers();
+ 	s_vulkan_library.Close();
+ }
++#endif
+ 
+ bool Vulkan::LoadVulkanInstanceFunctions(VkInstance instance)
+ {
+diff --git a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
+index 5f8b2ba..6d7ea2d 100644
+--- a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
+@@ -134,6 +134,18 @@ namespace dyn_shaderc
+ 
+ bool dyn_shaderc::Open()
+ {
++#ifdef PCSX2X6_STATIC_SHADERC
++	// linked in: a PS5 app has no shaderc library to open
++	if (s_compiler)
++		return true;
++
++#define LINK_FUNC(F) F = &::F;
++	SHADERC_FUNCTIONS(LINK_FUNC)
++#undef LINK_FUNC
++
++	s_compiler = shaderc_compiler_initialize();
++	return (s_compiler != nullptr);
++#else
+ 	if (s_library.IsOpen())
+ 		return true;
+ 
+@@ -172,6 +184,7 @@ bool dyn_shaderc::Open()
+ 
+ 	std::atexit(&dyn_shaderc::Close);
+ 	return true;
++#endif
+ }
+ 
+ void dyn_shaderc::Close()
+diff --git a/pcsx2/x86/iR3000A.cpp b/pcsx2/x86/iR3000A.cpp
+index 9be5fe0..acfcd31 100644
+--- a/pcsx2/x86/iR3000A.cpp
++++ b/pcsx2/x86/iR3000A.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "iR3000A.h"
+ #include "Host.h"
+ #include "R3000A.h"
+@@ -1578,6 +1581,9 @@ static void PreBlockCheck(u32 blockpc)
+ 
+ static void iopRecRecompile(const u32 startpc)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::code);
++#endif
+ 	u32 i;
+ 	u32 link_next_block = 0;
+ 
+diff --git a/pcsx2/x86/ix86-32/iR5900.cpp b/pcsx2/x86/ix86-32/iR5900.cpp
+index 9ff533e..86f8dc4 100644
+--- a/pcsx2/x86/ix86-32/iR5900.cpp
++++ b/pcsx2/x86/ix86-32/iR5900.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "Common.h"
+ #include "CDVD/CDVD.h"
+ #include "DebugTools/Breakpoints.h"
+@@ -2158,6 +2161,9 @@ static bool recSkipTimeoutLoop(s32 reg, bool is_timeout_loop)
+ 
+ static void recRecompile(const u32 startpc)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::code);
++#endif
+ 	u32 i = 0;
+ 	u32 willbranch3 = 0;
+ 
+diff --git a/pcsx2/x86/microVU.cpp b/pcsx2/x86/microVU.cpp
+index 0f628f7..66e3f7c 100644
+--- a/pcsx2/x86/microVU.cpp
++++ b/pcsx2/x86/microVU.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "microVU.h"
+ 
+ #include "common/AlignedMalloc.h"
+diff --git a/pcsx2/x86/microVU_Compile.inl b/pcsx2/x86/microVU_Compile.inl
+index 030fdc1..494debc 100644
+--- a/pcsx2/x86/microVU_Compile.inl
++++ b/pcsx2/x86/microVU_Compile.inl
+@@ -691,6 +691,9 @@ static void mvuPreloadRegisters(microVU& mVU, u32 endCount)
+ 
+ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::code);
++#endif
+ 	microFlagCycles mFC;
+ 	u8* thisPtr = x86Ptr;
+ 	const u32 endCount = (((microRegInfo*)pState)->blockType) ? 1 : (mVU.microMemSize / 8);

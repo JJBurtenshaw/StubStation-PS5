@@ -717,8 +717,8 @@ static const CoreApi XBASED = CORE_API("xbased", xbased_);
 #define APP_CORE (&XBASED)
 #elif defined(STATION_PCSX2X6)
 /* SystemStation: PCSX2X6, the Namco System 246 and 256 emulator (tools/build-pcsx2x6.sh), through SystemStation's own
- * libretro core for it (cores/pcsx2x6/pcsx2x6_libretro.cpp), renamed pcsx2x6_retro_*. It draws in software on threads of
- * its own, and hands over a picture each frame. */
+ * libretro core for it (cores/pcsx2x6/pcsx2x6_libretro.cpp), renamed pcsx2x6_retro_*. It draws on threads of its own,
+ * through Vulkan like SwanStation, or on the CPU when Settings > Graphics > Renderer says so. */
 void pcsx2x6_retro_set_environment(retro_environment_t);
 void pcsx2x6_retro_set_video_refresh(retro_video_refresh_t);
 void pcsx2x6_retro_set_audio_sample(retro_audio_sample_t);
@@ -2360,8 +2360,28 @@ static void apply_naomi_options(const Settings *s)
 }
 #endif
 
+#if defined(STATION_PCSX2X6)
+static void apply_system246_options(const Settings *s)
+{
+    /* Automatic: what fills the screen, 640x448 times 5 on 4K, 4 on 1440p, 3 below */
+    const int sh = plat_screen_height();
+    const int scale = s->system246_res >= 1 && s->system246_res <= 8 ? s->system246_res : sh >= 2160 ? 5 : sh >= 1440 ? 4 : 3;
+    char text[8];
+    snprintf(text, sizeof(text), "%dx", scale);
+    set_option("pcsx2x6_renderer", session_renderer == 1 ? "software" : "vulkan");
+    set_option("pcsx2x6_resolution", text);
+}
+#endif
+
 static void apply_settings_to_options(const Settings *s)
 {
+#if defined(STATION_PCSX2X6)
+    if (core == &PCSX2X6)
+    {
+        apply_system246_options(s);
+        return;
+    }
+#endif
 #if defined(SwanStationPS5_CORE_YMIR)
     if (core == &YMIR)
     {
@@ -2456,7 +2476,7 @@ static void hw_queue_noop(void *handle)
 {
     (void)handle; /* one thread submits: no lock needed */
 }
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_PCSX2X6)
 static void hw_queue_lock(void *handle)
 {
     (void)handle;
@@ -2526,9 +2546,9 @@ static bool hw_start(char *error, size_t size)
     hw_interface.get_sync_index_mask = hw_get_sync_index_mask;
     hw_interface.set_command_buffers = hw_set_command_buffers;
     hw_interface.wait_sync_index = hw_wait_sync_index;
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_PCSX2X6)
     (void)hw_queue_noop;
-    hw_interface.lock_queue = hw_queue_lock; /* xbased submits from its render and present threads */
+    hw_interface.lock_queue = hw_queue_lock; /* xbased submits from its render and present threads, PCSX2X6 from its GS thread */
     hw_interface.unlock_queue = hw_queue_unlock;
 #else
     hw_interface.lock_queue = hw_queue_noop;
@@ -3027,6 +3047,8 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         const bool renders = core == &SWANSTATION || core == &FLYCAST;
 #elif defined(STATION_XBASED)
         const bool renders = core == &SWANSTATION || core == &XBASED;
+#elif defined(STATION_PCSX2X6)
+        const bool renders = core == &SWANSTATION || core == &PCSX2X6;
 #else
         const bool renders = core == &SWANSTATION;
 #endif

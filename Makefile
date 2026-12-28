@@ -77,8 +77,7 @@ APP_CORE ?= xbased
 APP_PARAM ?= systems/chihiro/sce_sys/param.json
 APP_SCE_SYS ?= systems/chihiro/sce_sys
 else ifeq ($(SYSTEM),system246)
-# SystemStation: Namco System 246 and 256, PCSX2X6's core (tools/build-pcsx2x6.sh, cores/pcsx2x6), drawing in software
-# for now; APP_CORE=stub for the test core
+# SystemStation: Namco System 246 and 256, PCSX2X6's core (tools/build-pcsx2x6.sh, cores/pcsx2x6); APP_CORE=stub for the test core
 STATION_DEFINITIONS := STATION_SYSTEM_SYSTEM246=1
 APP_CORE ?= pcsx2x6
 APP_PARAM ?= systems/system246/sce_sys/param.json
@@ -204,6 +203,7 @@ APP_ASSETS_OVERLAY ?= systems/system246/assets
 APP_THIRD_PARTY ?= systems/system246/THIRD-PARTY.txt
 APP_CORE_LICENSES ?= build/pcsx2x6-src/COPYING.GPLv3:COPYING-GPL-3.0.txt \
 	build/pcsx2x6-src/bin/docs/ThirdPartyLicenses.html:pcsx2x6-ThirdPartyLicenses.html \
+	build/pcsx2x6-libs/glslang-275822a/LICENSE.txt:LICENSE-glslang.txt \
 	systems/system246/LICENSE-proverb.txt:LICENSE-proverb.txt
 else ifeq ($(APP_CORE),xbased)
 # ChihiroStation: xbased's archive (tools/build-xbased.sh: xbased, its Vulkan renderer and its libchdr inside, the

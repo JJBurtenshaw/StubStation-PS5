@@ -171,6 +171,7 @@ typedef struct
     bool setup_next_start; /* the setup before the shelf at the next start (then off) */
     bool menu_reminder; /* the "Hold L3 + R3 to open the game menu" notice when a game starts */
     int xbased_res;   /* ChihiroStation: xbased's render scale, per game: 0 Auto (by screen), 1 640x480, 2 2x, 3 3x, 4 4x */
+    int system246_res; /* SystemStation: PCSX2X6's render scale, per game: 0 Auto (by screen), 1 640x448, 2..8 that many times it */
     bool wheel;             /* STATION_WHEEL (ChihiroStation, NaomiStation): a steering wheel plays the driving games */
     int wheel_range;        /* its lock to lock: 0..4 = 180, 270, 360, 540, 900 degrees */
     int wheel_force;        /* its force feedback, 0 (off) to 100 % */

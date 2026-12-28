@@ -20,6 +20,13 @@ static const Row SYSTEM246_PADS[] = {
 
 static const char *const SYSTEM246_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
 
+static const char *const SYSTEM246_RES_NAMES[] = {"Auto (by screen)", "Native (640x448)", "2x (1280x896)", "3x (1920x1344)", "4x (2560x1792)", "5x (3200x2240)", "6x (3840x2688)", "7x (4480x3136)", "8x (5120x3584)"};
+
+static const Row SYSTEM246_RES[] = {
+    {NULL, "Internal resolution", "How sharply PCSX2X6 draws the game's 3D on the GPU: the board's own 640x448, or up to 8 times that. Auto picks by the screen: 5x on 4K, 4x on 1440p, 3x on 1080p. Higher takes more of the GPU: if a game slows down, step it down. Each game keeps its own.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(system246_res), SYSTEM246_RES_NAMES, 9, 0, NULL},
+};
+
 static const Row SYSTEM246_HELP[] = {
     {NULL, "Help when a game starts", "The buttons, shown at the bottom left as each game starts: the game menu's combination, the {Touchpad} for a coin, {Options} for Start, and with Enable Test Menu on in the game menu {Up} for Test and {Down} for Service. The sticks never press Test, Service or a coin. How long it stays, or Off.",
      K_CHOICE, APPLY_NOW, SP_NONE, true, INT_FIELD(game_help), SYSTEM246_HELP_TIMES, 5, 0, NULL},
@@ -33,7 +40,7 @@ static const Row SYSTEM246_COVERS_ALL[] = {
 };
 
 static const Row SYSTEM246_VERSION[] = {
-    {SwanStationPS5_TITLE, "Version", SwanStationPS5_TITLE "-PS5 by JJBurtenshaw: Namco System 246 and 256 arcade games, played by " STATION_CORE_NAME " on the Station interface. In development: it draws in software for now, so games run slower than they will.",
+    {SwanStationPS5_TITLE, "Version", SwanStationPS5_TITLE "-PS5 by JJBurtenshaw: Namco System 246 and 256 arcade games, played by " STATION_CORE_NAME " on the Station interface. In development.",
      K_INFO, APPLY_NOW, SP_VERSION, true, NO_FIELD, NULL, 0, 0, NULL},
 };
 
@@ -51,10 +58,8 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(DISPLAY, "Load HD textures"),
     DROP(DISPLAY, "Black frame insertion"), /* no black frame insertion until a fixed 120 Hz is known to work */
     DROP(DISPLAY, "BFI intensity"),
-    /* Graphics: SwanStation's renderer and its enhancements; Upscale (CPU) stays, for the test core and then PCSX2X6's
-     * software renderer */
-    DROP(GRAPHICS, "Renderer"),
-    DROP(GRAPHICS, "Internal resolution"),
+    /* Graphics: Renderer stays (the GPU, or PCSX2X6's software renderer), and Upscale (CPU) for that one */
+    SWAP(GRAPHICS, "Internal resolution", SYSTEM246_RES),
     DROP(GRAPHICS, "Precise geometry (PGXP)"),
     DROP(GRAPHICS, "True colour"),
     DROP(GRAPHICS, "Supersampling"),

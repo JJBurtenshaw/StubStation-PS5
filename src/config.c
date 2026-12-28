@@ -82,6 +82,7 @@ void config_defaults(Settings *s)
     s->maraca_cross = true;
     s->maraca_side = 30;
     s->maraca_sound = true;
+    s->system246_res = 0; /* Auto: by the screen */
     s->xbased_res = 0; /* Auto: by the screen (4x on 4K, 3x on 1440p, 2x on 1080p) */
     s->game_help = 2;
     s->video_out = 2; /* Automatic: 120 Hz when the screen has it */
@@ -223,6 +224,8 @@ static bool config_apply(Settings *s, const char *path)
             s->menu_reminder = as_bool(value);
         else if (strcmp(key, "xbased_scale") == 0) /* rc2's xbased_resolution (no Auto, written for every game) is left behind */
             s->xbased_res = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 0;
+        else if (strcmp(key, "system246_scale") == 0)
+            s->system246_res = atoi(value) >= 0 && atoi(value) < 9 ? atoi(value) : 0;
         else if (strcmp(key, "flycast_resolution") == 0) /* beta9's flycast_res, numbered without Automatic, is left behind */
             s->flycast_res = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 0;
         else if (strcmp(key, "wheel") == 0)
@@ -871,6 +874,7 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "black_frame_intensity=%d\n", s->black_frame_intensity);
     fprintf(f, "flycast_resolution=%d\n", s->flycast_res);
     fprintf(f, "xbased_scale=%d\n", s->xbased_res);
+    fprintf(f, "system246_scale=%d\n", s->system246_res);
     fprintf(f, "game_help=%d\n", s->game_help);
 #if defined(STATION_WHEEL)
     fprintf(f, "wheel=%d\nwheel_range=%d\nwheel_force_percent=%d\nwheel_force_invert=%d\n", s->wheel, s->wheel_range,

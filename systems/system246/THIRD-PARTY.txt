@@ -26,6 +26,10 @@ Proverb, the boot loader PCSX2X6 starts each game with
 
 and, built into eboot.bin too:
 
+glslang (Khronos), PCSX2X6's shaders at run time
+  BSD, MIT, Apache 2.0 and others - LICENSE-glslang.txt - https://github.com/KhronosGroup/glslang
+  behind the interface PS5SX2 wrote for it (Swordpdf, GPL v3 or later - https://github.com/Swordpdf/PS5SX2)
+
 RADV, Mesa's Vulkan driver for AMD GPUs (PS5 port by Mihawk-99)
   MIT License
   https://gitlab.freedesktop.org/mesa/mesa

@@ -49,6 +49,8 @@ fi
 mkdir -p "$assets"
 cp "$src/bin/resources/GameIndex.yaml" "$assets/"
 cp -r "$src/bin/resources/fonts" "$assets/"
+mkdir -p "$assets/shaders" # (GLSL, compiled as the game runs)
+cp -r "$src/bin/resources/shaders/vulkan" "$src/bin/resources/shaders/common" "$assets/shaders/"
 if [[ ! -d $assets/boot ]]; then
     curl -sSfL -o "$assets/proverb.zip" "$PROVERB_URL"
     rm -rf "$assets/proverb"
@@ -110,6 +112,12 @@ fetch plutosvg-0.0.7.tar.gz 78561b571ac224030cdc450ca2986b4de915c2ba7616004a6d71
     https://github.com/sammycage/plutosvg/archive/v0.0.7/plutosvg-0.0.7.tar.gz plutosvg-0.0.7
 fetch rapidyaml-0.12.1-src.tgz e9efcdd17f86287748793cf21d106e461fcad8d103a3e5a23632afe93828660d \
     https://github.com/biojppm/rapidyaml/releases/download/v0.12.1/rapidyaml-0.12.1-src.tgz rapidyaml-0.12.1-src
+# GLSL to SPIR-V, behind shaderc's interface (compat/pcsx2x6_shaderc.cpp): glslang at the commit PS5SX2 uses
+fetch glslang-275822a.tar.gz 6be228a9ee9d5646a74cbf86e2202f4d77f0259ca7c6db9be438ae5fada63120 \
+    https://codeload.github.com/KhronosGroup/glslang/tar.gz/275822a glslang-275822a
+fetch shaderc-2026.2.tar.gz f924178e75e3293082481b25ed64d5e48a795b479dac3bd3c83d23070855df42 \
+    https://codeload.github.com/google/shaderc/tar.gz/refs/tags/v2026.2 shaderc-2026.2
+glslang=$libs/glslang-275822a shaderc=$libs/shaderc-2026.2
 ft=$libs/freetype-2.14.1 png=$libs/libpng-1.6.51 lz4=$libs/lz4-1.10.0/lib zstd=$libs/zstd-1.5.7/lib
 vg=$libs/plutovg-1.3.2 svg=$libs/plutosvg-0.0.7 ryml=$libs/rapidyaml-0.12.1-src
 mkdir -p "$out/include/libzip"
@@ -143,6 +151,8 @@ cat >"$out/include/libzip/config.h" <<EOF
 EOF
 (cd "$out/include/libzip" && cmake "-DPROJECT_SOURCE_DIR=$src/3rdparty/libzip" \
     -P "$src/3rdparty/libzip/cmake/GenerateZipErrorStrings.cmake")
+mkdir -p "$out/include/glslang"
+python3 -I "$glslang/build_info.py" "$glslang" -i "$glslang/build_info.h.tmpl" -o "$out/include/glslang/build_info.h"
 cat >"$out/include/svnrev.h" <<EOF
 #define GIT_TAG "v0.4.2"
 #define GIT_TAGGED_COMMIT 1
@@ -158,14 +168,14 @@ EOF
 x=$src/3rdparty
 mapfile -t sources < <(
     # PCSX2X6, as its CMake builds it for Linux without its desktop interface; what needs a desktop's libraries, and
-    # what is the system's own, is in cores/pcsx2x6/compat. Its Vulkan renderer waits for step 5.
+    # what is the system's own, is in cores/pcsx2x6/compat.
     find "$src/common" "$src/common/emitter" -maxdepth 1 -name '*.cpp' |
         grep -vE '/(PrecompiledHeader|HTTPDownloaderCurl|WindowInfo)\.cpp$' |
         grep -vE '/(HTTPDownloaderWinHTTP|RedtapeWilCom|StackWalker)\.cpp$' | sort
     echo "$src/common/Linux/LnxThreads.cpp"
     # (PCSX2X6's list has every file but the platforms' own)
     find "$src/pcsx2" -name '*.cpp' |
-        grep -vE '/(arm64|CDVD/(Darwin|Linux|Windows)|DEV9/Win32|DX11|DX12|OpenGL|RDebug|Vulkan|Windows|windows)/' |
+        grep -vE '/(arm64|CDVD/(Darwin|Linux|Windows)|DEV9/Win32|DX11|DX12|OpenGL|RDebug|Windows|windows)/' |
         grep -vE '/(IopModuleNames|PrecompiledHeader|pcap_io|usb-pad-sdl-ff|audiodev-cubeb)\.cpp$|\.arm64\.cpp$' |
         grep -vE '/(Cubeb|SDL)AudioStream\.cpp$|/(DInput|Evdev|RawInput|SDLInput|Win32RawInput|XInput)(Input)?Source\.cpp$' |
         grep -vE '/cam-(jpeg|linux|windows)\.cpp$' | sort
@@ -185,6 +195,8 @@ mapfile -t sources < <(
     echo "$x/libzip/lib/zip_algorithm_zstd.c"
     echo "$out/include/libzip/zip_err_str.c"
     # the others
+    find "$glslang/glslang/MachineIndependent" "$glslang/glslang/GenericCodeGen" "$glslang/glslang/CInterface" \
+        "$glslang/glslang/ResourceLimits" "$glslang/glslang/OSDependent/Unix" "$glslang/SPIRV" -name '*.cpp' | sort
     find "$png" -maxdepth 1 -name 'png*.c' | grep -v pngtest | sort
     printf '%s\n' "$lz4/lz4.c" "$lz4/lz4hc.c"
     find "$zstd/common" "$zstd/compress" "$zstd/decompress" -name '*.c' | sort
@@ -220,6 +232,7 @@ emulator=(-O3 -ffp-contract=fast -fno-strict-aliasing -Wall -Wno-unused-function
     -DOVERRIDE_HOST_CACHE_LINE_SIZE=64 -DXBYAK_NO_EXCEPTION -DFMT_USE_EXCEPTIONS=0 -DFMT_USE_RTTI=0
     -DSOUNDTOUCH_FLOAT_SAMPLES -DST_NO_EXCEPTION_HANDLING -DZYCORE_STATIC_BUILD -DZYDIS_STATIC_BUILD
     -DPLUTOSVG_HAS_FREETYPE -DPLUTOVG_BUILD_STATIC -DPLUTOSVG_BUILD_STATIC
+    -DENABLE_VULKAN -DPCSX2X6_STATIC_SHADERC -I"$shaderc/libshaderc/include"
     -DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS -DHAVE_DECL_BASENAME=1 -DHAVE_LIMITS_H=1 -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1
     -I"$core/compat/include" -I"$core" -I"$libretro_include" -I"$src" -I"$src/pcsx2" -I"$x/xbyak" -I"$x/include"
     -I"$x/ffmpeg/include" -I"$x/zydis/include" -I"$x/zydis/dependencies/zycore/include" -I"$x/fast_float/include"
@@ -240,6 +253,8 @@ compile() { # src obj
     local flags=("${common[@]}") lang=(-std=gnu11)
     [[ $1 == *.c ]] || lang=(-x c++ -std=gnu++20 -fno-exceptions)
     case $1 in
+    "$core"/compat/pcsx2x6_shaderc.cpp) flags+=("${emulator[@]}" -I"$glslang") ;;
+    "$glslang"/*) flags+=(-O2 -w -DENABLE_SPIRV=1 -DENABLE_OPT=0 -I"$glslang" -I"$out/include") ;;
     "$src"/common/* | "$src"/pcsx2/* | "$core"/*) flags+=("${emulator[@]}") ;;
     "$x"/soundtouch/*) flags+=(-O3 -ffast-math -w "${emulator[@]:3}") ;;
     "$x"/lzma/src/AesOpt.c) flags+=(-O2 -w -mvaes -D_7ZIP_ST -I"$x/lzma/include") ;; # (used if the CPU has it)

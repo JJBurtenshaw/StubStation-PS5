@@ -69,8 +69,8 @@ without fastmem when one is refused; the app's log has the answer and the time.
 - `pcsx2x6_libretro.cpp`: the core. PCSX2X6 runs on its own threads and is held at each vertical blank until `retro_run`
   asks for the next frame. It writes the `.acgame` file PCSX2X6 starts from, copies the dongle to the save folder (the
   board writes to it) and finds the disc beside it: `.chd`, then `.iso`, then `.iso.gz`.
-- `GSDeviceMemory.cpp`: the software renderer's output, merged and deinterlaced on the CPU, so the first boots need no
-  GPU. Step 5 replaces it with Vulkan.
+- `GSDeviceMemory.cpp`: the software renderer's output, merged and deinterlaced on the CPU, for Settings
+  > Graphics > Renderer: CPU. The GPU's is Vulkan (step 5, below).
 - `patches/0001`: the build's hooks, the memory device, the sound, a 2 MB BIOS. `patches/0002`: arcade discs read from a
   `.gz`, through PCSX2's own index of it, kept in `<saves>/pcsx2x6/gzindex/`.
 - The boot loader is [Proverb](https://github.com/PS2Homebrew-arcade/proverb) (AFL-3.0), the open one PCSX2X6's own setup
@@ -114,6 +114,30 @@ the board as they were, and Tekken 4 stopped the emulator on a VIF1 FIFO asserti
 The hotel stage's ceiling (its layered lamp's jagged edges) looks the same on a PC with the VUs' full clamping, the VUs
 or the EE's FPU rounding to nearest, the EE's full FPU mode, and the VU interpreters. The software renderer draws at the
 board's 640x448, with its dithering, and single dark pixels show where polygons meet.
+
+## Step 5: Vulkan
+
+PCSX2's own Vulkan renderer, on the app's instance, card and queue (0.3.0). `VulkanHost.cpp` and `patches/0004`:
+
+- The core makes the device through libretro's negotiation (`GSDeviceVK::CreateHostDevice`), with what PCSX2 wants and the
+  screen's swapchain; the screen moves onto it and keeps it. PCSX2's renderer opens and closes on that device (a Reset
+  does both). Every submit and wait holds the app's queue lock: PCSX2's come from its GS thread.
+- A finished frame is drawn, at the resolution it was drawn in, to one of five images the core keeps, and `retro_run`
+  hands over the newest. The app scales it and has its own filters.
+- PCSX2 compiles its GLSL as the game runs: glslang is linked in, behind PS5SX2's shaderc interface
+  (`compat/pcsx2x6_shaderc.cpp`). Shaders are kept in `<saves>/pcsx2x6/cache/`.
+- No second queue for PCSX2's spinning, nor its clock calibrations, each a submission on the PS5's driver (as PS5SX2).
+- Settings > Graphics > Internal resolution: 640x448 times 1 to 8, changed as the game runs. Auto is 5 on 4K, 4 on 1440p, 3
+  on 1080p.
+
+Against the software renderer, from the same saved states in nine of Tekken 4's fights (a PC, Mesa's lavapipe), two floors
+were wrong. The airport's was black: with framebuffer fetch PCSX2 made render passes without the input its shaders read (fixed
+in `patches/0004`). The beach's was too light: blending accuracy is High in this core, and Basic, PCSX2's own, isn't enough.
+The validation layers report nothing through a boot, a Reset and a change of resolution.
+
+The log says what each frame over 25 ms spent its time on (`FrameCosts.h`), up to a hundred a game. On a PC those are the
+VUs' programs recompiled as a fight starts (about 900 blocks, 20 ms, several times over), GPU pipelines made when an effect is first
+seen, and a few waits of 25 to 30 ms for the zipped disc during the intro video, none in a fight.
 
 What was seen on a PC, with the software renderer:
 
