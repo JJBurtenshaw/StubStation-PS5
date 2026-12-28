@@ -12,6 +12,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(STATION_SYSTEM246)
+/* (names of their own: before 0.3.2 the settings had no rows for these, but saved them, turned off) */
+#define LIGHTGUN_KEY "cabinet_gun"
+#define TOUCHPAD_AIM_KEY "cabinet_touchpad"
+#else
+#define LIGHTGUN_KEY "lightgun"
+#define TOUCHPAD_AIM_KEY "touchpad_aim"
+#endif
+
 void config_defaults(Settings *s)
 {
     memset(s, 0, sizeof(*s));
@@ -30,8 +39,8 @@ void config_defaults(Settings *s)
     s->upscale_filter = UPSCALE_SHARP;
     s->region = REGION_AUTO;
     s->dithering = true;
-#if defined(STATION_ODIN) || defined(STATION_CHIHIRO) || defined(STATION_NAOMI)
-    s->lightgun = 0; /* Automatic: OdinStation's Brave Firefighters, ChihiroStation's and NaomiStation's gun games aim
+#if defined(STATION_ODIN) || defined(STATION_CHIHIRO) || defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
+    s->lightgun = 0; /* Automatic: OdinStation's Brave Firefighters, the other arcade apps' gun games aim
                       * with the motion sensor */
 #else
     s->lightgun = 1; /* Off */
@@ -124,7 +133,11 @@ void config_defaults(Settings *s)
     s->ntfs_enabled = true;
     s->negcon = false;
     s->touch_mouse = false;
+#if defined(STATION_SYSTEM246)
+    s->touchpad_aim = true; /* a touchscreen is touched on the touchpad */
+#else
     s->touchpad_aim = false;
+#endif
     s->racing_triggers = false;
     for (int i = 0; i < 16; ++i)
         s->button_map[i] = (int8_t)i;
@@ -390,7 +403,7 @@ static bool config_apply(Settings *s, const char *path)
             s->racing_triggers = as_bool(value);
         else if (strcmp(key, "rumble_feel") == 0)
             s->rumble_feel = atoi(value) % 4;
-        else if (strcmp(key, "lightgun") == 0)
+        else if (strcmp(key, LIGHTGUN_KEY) == 0)
             s->lightgun = atoi(value) % 3;
         else if (strcmp(key, "overclock") == 0)
             s->overclock = atoi(value) % 3;
@@ -560,7 +573,7 @@ static bool config_apply(Settings *s, const char *path)
             seen_gun_shift = true;
         }
 #endif
-        else if (strcmp(key, "touchpad_aim") == 0)
+        else if (strcmp(key, TOUCHPAD_AIM_KEY) == 0)
             s->touchpad_aim = as_bool(value);
         else if (strcmp(key, "run_ahead") == 0)
             s->run_ahead = atoi(value) % 11;
@@ -829,7 +842,7 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "free_play=%d\n", s->free_play ? 1 : 0);
     fprintf(f, "stick_deadzone=%d\nstick_response=%d\ntrigger_effects=%d\nracing_triggers=%d\nrumble_feel=%d\n",
             s->stick_deadzone, s->stick_response, s->trigger_effects, s->racing_triggers, s->rumble_feel);
-    fprintf(f, "lightgun=%d\noverclock=%d\nbrightness=%d\ncolour=%d\nautosave=%d\nbezel=%d\n", s->lightgun,
+    fprintf(f, LIGHTGUN_KEY "=%d\noverclock=%d\nbrightness=%d\ncolour=%d\nautosave=%d\nbezel=%d\n", s->lightgun,
             s->overclock, s->brightness, s->colour, s->autosave, s->bezel);
     fprintf(f, "msaa=%d\ntexture_filter=%d\nfilter_2d=%d\nsupersampling=%d\ndeinterlace=%d\npal60=%d\ngame_fixes=%d\n",
             s->msaa, s->texture_filter, s->filter_2d, s->supersampling, s->deinterlace, s->pal60, s->game_fixes);
@@ -885,7 +898,7 @@ bool config_save(const Settings *s, const char *path)
 #else
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_unlicensed=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
 #endif
-    fprintf(f, "touchpad_aim=%d\n", s->touchpad_aim);
+    fprintf(f, TOUCHPAD_AIM_KEY "=%d\n", s->touchpad_aim);
 #if defined(STATION_NAOMI)
     fprintf(f, "gun_shift=%d\n", s->gun_shift);
     fprintf(f, "maracas=%d\nmaraca_high=%d\nmaraca_low=%d\nmaraca_shake=%d\nmaraca_reverse=%d\nmaraca_sound=%d\nmaraca_show=%d\n",

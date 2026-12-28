@@ -58,6 +58,8 @@ void controls_wheel(const Game *g, const Settings *s);
 /* Each frame, on the buttons the game will see. */
 void controls_apply(PadState pads[SwanStationPS5_MAX_PADS], const Settings *s, float dt);
 bool controls_gun_active(void);
+/* Whether a touchscreen game is touched on the touchpad (Touchpad for touchscreen games) */
+bool controls_touchpad_aim(void);
 /* Station: the light gun's crosshair (Settings > Controls > Crosshair), over the game's picture at x, y, w, h on the
  * screen, where the controller aims */
 void controls_draw_crosshair(const Settings *s, int x, int y, int w, int h);

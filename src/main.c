@@ -3674,8 +3674,30 @@ static void game_help_draw(void)
         snprintf(menu, sizeof(menu), "%s %s", combo, tr("(hold)"));
     else
         str_copy(menu, sizeof(menu), combo);
-    const char *lines[7][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
+    const char *lines[10][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
     int n = 3;
+#if defined(STATION_SYSTEM246)
+    /* the cabinet's own controls, where they aren't a joystick's */
+    const char *path = app.game->path;
+    if (system246_game_guns(path))
+    {
+        lines[n][0] = "{R2}", lines[n++][1] = tr("Fire");
+        if (system246_game_two_guns(path))
+            lines[n][0] = "{L2} / {Square}", lines[n++][1] = tr("Reload");
+        else
+        {
+            lines[n][0] = "{L2} / {Cross}", lines[n++][1] = tr("Pedal");
+            lines[n][0] = "{Square}", lines[n++][1] = tr("Shoot off the screen");
+        }
+    }
+    else if (system246_game_touchscreen(path))
+        lines[n][0] = controls_touchpad_aim() ? "{Touchpad}" : "{R2}", lines[n++][1] = tr("Touch the screen");
+    else if (system246_game_drums(path))
+    {
+        lines[n][0] = "{Down} {Right} {Square} {Cross}", lines[n++][1] = tr("Drum's face (Don)");
+        lines[n][0] = "{Up} {Left} {Triangle} {Circle}", lines[n++][1] = tr("Drum's rim (Ka)");
+    }
+#endif
 #if defined(STATION_WHEEL)
     int steer, gas, brake;
     if (plat_wheel_read(&steer, &gas, &brake))
@@ -4210,6 +4232,11 @@ void app_start_game(int index, bool resume)
     if (resume)
         play_load_resume();
     plat_prepare_game(&app.settings);
+#if defined(STATION_SYSTEM246)
+    if (controls_touchpad_aim())
+        app_toast("Touchscreen: touch the {Touchpad} where you want to touch the screen");
+    else
+#endif
     if (controls_gun_active())
         app_toast("Light gun: point the controller at the screen, {R2} fires, {L3} re-centres");
     app.screen = SCREEN_GAME;

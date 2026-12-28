@@ -152,6 +152,36 @@ On the PS5 (0.3.0) Tekken 4 ran at full speed but for stutters as a fight starts
 A game's folder may hold several of its dongles and discs: a dongle takes the disc of its version and set by their names
 (`FindMedia`: a TE51 Ver.B4 dongle the TE51 DVD0B).
 
+## Step 6: System 256
+
+Tekken 5 (NM00019) boots and plays on the PS5 (0.3.0), at full speed. 0.3.2 deals with what its log showed:
+
+- The sound: PCSX2X6 clocks these boards' SPU2 to 64000 samples a second (72000 on a Super System 256), and the app
+  plays 48000, so it threw a quarter of the sound away in pieces. The core converts it (`Resampler.h`).
+- One frame took about 9 seconds as the game started, and the log didn't say why. The likely cause is the board's flash
+  memory file, filled 2 KB at a time to 138 MB in one go at a game's first start: it is now written 4 MB at a time, and the
+  log of a long frame says how long the flash file took. Not confirmed on a console.
+
+Super System 256 (Time Crisis 4) hasn't been tried.
+
+## Step 7: the cabinets' controls
+
+From PCSX2X6's own tables for each game (`ACJV.cpp`), applied once a frame (`ApplyControls`, `pcsx2x6_libretro.cpp`):
+
+| Cabinet | On the controller |
+|---|---|
+| Light guns | Tilt to aim (`controls_gun_for`), R2 fires, L2 or Cross is the pedal, Square shoots below the screen, L3 re-centres. Vampire Night has two guns and no pedal: L2 reloads |
+| Touchscreen | A finger on the touchpad, or tilt and R2 (Settings > Controls) |
+| Taiko | Down, Right, Square, Cross: the drum's face. Up, Left, Triangle, Circle and the shoulders: its rim |
+| Wheel | The left stick; R2 and L2 are pedals, by how far they are pressed; R1 and L1 change gear, Triangle the view |
+| Twin sticks | The sticks, L2 and R2, L1 and R1 |
+
+In the test menu the D-pad moves; Circle (light guns) or Square (the rest) is the Enter switch.
+
+No game of the first three kinds was at hand. On a PC the I/O board was asked, as a game asks it, for its switches, analog
+channels and gun positions while a test frontend aimed and pressed: Time Crisis 3 and 4, Vampire Night, Cobra, a Taiko, THE
+IDOLM@STER and Battle Gear 3 each got the values PCSX2X6's code says the game expects. The games themselves are untested.
+
 What was seen on a PC, with the software renderer:
 
 - **Tekken 4** (NM00004, TEF1 Ver.D, its DVD as `.iso`, a System 256 BIOS): the attract film with sound, coins, character

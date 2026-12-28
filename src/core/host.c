@@ -5287,8 +5287,8 @@ static void apply_devices_for(bool analog)
         core->set_controller_port_device(0, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_MOUSE, 0));
     if (special_device)
         SwanStationPS5_log("host: %s", special_device == 1 ? "NeGcon in each port" : "a mouse in port 1");
-#if defined(STATION_NAOMI)
-    /* Flycast: a light gun in ports 1 and 2 (the cabinet's two guns, or a touchscreen's two players), each aimed by
+#if defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
+    /* Flycast, PCSX2X6: a light gun in ports 1 and 2 (the cabinet's two guns, or a touchscreen's two players), each aimed by
      * its player's controller */
     if (gun_device)
     {

@@ -21,6 +21,13 @@ typedef struct
  * "NM00004 TEF1, Ver.D a025671225212a.bin", or either gzipped, .bin.gz); NULL for any other file: a disc or hard disk image is part of a game, not one */
 const System246Game *system246_game(const char *path);
 
+/* What a game's cabinet has instead of a joystick, or beside its buttons (its controls in the list) */
+bool system246_game_guns(const char *path);      /* light guns */
+bool system246_game_two_guns(const char *path);  /* both on one board: Vampire Night (the Time Crisis cabinets are linked) */
+bool system246_game_touchscreen(const char *path);
+bool system246_game_wheel(const char *path);     /* a steering wheel and pedals */
+bool system246_game_drums(const char *path);     /* Taiko */
+
 /* The arcade (COH-H) BIOSes in `folder`, known by their contents: their names in `out`, and how many there are */
 int system246_bios_list(const char *folder, char *out, size_t size);
 

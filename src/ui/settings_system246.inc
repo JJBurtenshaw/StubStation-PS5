@@ -18,6 +18,23 @@ static const Row SYSTEM246_PADS[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(stick_dpad), STATION_STICK, 2, 0, STATION_STICK_ORDER},
 };
 
+static const char *const SYSTEM246_GUN[] = {"Automatic", "Off"};
+
+/* the light gun and touchscreen cabinets (controls_gun_for), with the crosshair the app draws where each player aims */
+static const Row SYSTEM246_AIM[] = {
+    {NULL, "Light gun", "Light gun games (Time Crisis 3 and 4, Vampire Night, Cobra): point the controller at the screen to aim (motion sensor), {R2} fires, {L2} or {Cross} is the pedal, {Square} shoots off the screen to reload, {L3} re-centres. In Vampire Night {L2} reloads too, and player 2 aims with the second controller. Off: the left stick aims.",
+     K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(lightgun), SYSTEM246_GUN, 2, 0, NULL},
+    {NULL, "Touchpad for touchscreen games", "The touchscreen games (Dragon Chronicle, THE IDOLM@STER, Druaga Online...): touch the {Touchpad} where you want to touch the screen. Pressing the {Touchpad} down still puts in a coin. Off: point the controller at the screen, and {R2} touches.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(touchpad_aim), OFF_ON, 2, 0, NULL},
+    STATION_CROSSHAIR_ROWS,
+};
+
+static const char *const SYSTEM246_TRIGGER_FEELS[] = {"Off", "On"};
+static const Row SYSTEM246_TRIGGERS[] = {
+    {NULL, "Adaptive triggers", "The DualSense's adaptive triggers. On: in the light gun games {R2} resists, then gives way, like a gun's trigger, and in the driving games {L2} and {R2} firm up like a brake and a gas pedal. Off: the triggers always move freely.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(trigger_effects), SYSTEM246_TRIGGER_FEELS, 2, 0, NULL},
+};
+
 static const char *const SYSTEM246_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
 
 static const char *const SYSTEM246_RES_NAMES[] = {"Auto (by screen)", "Native (640x448)", "2x (1280x896)", "3x (1920x1344)", "4x (2560x1792)", "5x (3200x2240)", "6x (3840x2688)", "7x (4480x3136)", "8x (5120x3584)"};
@@ -71,11 +88,11 @@ static const StationSwap STATION_SWAPS[] = {
     SWAP(CONTROLS, "Left stick as D-pad", SYSTEM246_PADS),
     SWAP(CONTROLS, "Light bar", STATION_LIGHTBAR),
     DROP(CONTROLS, "Players"), /* two players at most on a cabinet */
-    DROP(CONTROLS, "Trigger effects"),
+    SWAP(CONTROLS, "Trigger effects", SYSTEM246_TRIGGERS), /* On / Off, as NaomiStation's */
     DROP(CONTROLS, "Swap {R2} / {L2} with {Cross} / {Square}"),
     DROP(CONTROLS, "NeGcon in compatible games"),
     DROP(CONTROLS, "Touchpad as a mouse"),
-    DROP(CONTROLS, "Light gun"), /* (the gun games': with the cabinets' controls, docs/SYSTEM246.md, step 7) */
+    SWAP(CONTROLS, "Light gun", SYSTEM246_AIM),
     DROP(CONTROLS, "Stick response"),
     DROP(CONTROLS, "Touchpad shortcuts"),
     DROP(LIBRARY, "Memory cards"), /* no Saves screen (STATION_NO_SAVES_SCREEN): the board's memory is PCSX2X6's to keep */

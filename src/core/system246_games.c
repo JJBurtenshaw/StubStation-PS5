@@ -59,6 +59,38 @@ const System246Game *system246_game(const char *path)
     return NULL;
 }
 
+static bool cabinet_has(const char *path, const char *controls)
+{
+    const System246Game *g = system246_game(path);
+    return g && !strcmp(g->controls, controls);
+}
+
+bool system246_game_guns(const char *path)
+{
+    return cabinet_has(path, "Light guns");
+}
+
+bool system246_game_two_guns(const char *path)
+{
+    const System246Game *g = system246_game(path);
+    return g && !strcmp(g->number, "NM00003");
+}
+
+bool system246_game_touchscreen(const char *path)
+{
+    return cabinet_has(path, "Touchscreen");
+}
+
+bool system246_game_wheel(const char *path)
+{
+    return cabinet_has(path, "Steering wheel and pedals");
+}
+
+bool system246_game_drums(const char *path)
+{
+    return cabinet_has(path, "Taiko drums");
+}
+
 /* The version a dongle's name gives after the number: "NM00004 TEF1, Ver.D a025671225212a.bin" is "TEF1, Ver.D" (the last
  * word there is the dongle's own serial number, the same length in every dump: a letter, 12 digits, a letter) */
 static void version_of(const char *path, char *out, size_t size)

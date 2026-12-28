@@ -22,6 +22,49 @@ index c9ab32c..b2173ac 100644
  	if (m_requestPtr.load(std::memory_order_acquire) == nullptr)
  		return m_amtRead;
  	std::unique_lock<std::mutex> lock(m_mtx);
+diff --git a/pcsx2/DEV9/ACJV.cpp b/pcsx2/DEV9/ACJV.cpp
+index bf68f37..7738b1f 100644
+--- a/pcsx2/DEV9/ACJV.cpp
++++ b/pcsx2/DEV9/ACJV.cpp
+@@ -834,6 +834,14 @@ void ACJV::SetTouchPressed(bool pressed) { m_touchPressed = pressed; }
+ void ACJV::SetTouchPressBound(bool bound) { m_touchPressBound = bound; }
+ void ACJV::SetTouchRelativeAxis(u32 axis, float value) { if (axis < std::size(m_touchRel)) m_touchRel[axis] = value; }
+ void ACJV::SetTouchRelativeActive(bool active) { m_touchRelActive = active; }
++static bool m_touchDisplay = false;
++static float m_touchDisplayPos[2] = {0.5f, 0.5f};
++void ACJV::SetTouchDisplayPosition(float x, float y)
++{
++	m_touchDisplay = true;
++	m_touchDisplayPos[0] = x;
++	m_touchDisplayPos[1] = y;
++}
+ 
+ // Relative aim draws on its own software-cursor slot (past the guns' MAX+port slots); the mouse shares slot 0.
+ static u32 TouchPointerIndex() { return m_touchRelActive ? (InputManager::MAX_POINTER_DEVICES + 2) : 0; }
+@@ -880,8 +888,9 @@ static void UpdateTouchFromPointer()
+ 		m_jvsScreenPosY[0] = 0xFFFF;
+ 		return;
+ 	}
+-	float mdx, mdy;
+-	GSTranslateWindowToDisplayCoordinates(wx, wy, &mdx, &mdy);
++	float mdx = m_touchDisplayPos[0], mdy = m_touchDisplayPos[1];
++	if (!m_touchDisplay)
++		GSTranslateWindowToDisplayCoordinates(wx, wy, &mdx, &mdy);
+ 	const float cx = (mdx < 0.0f) ? 0.0f : (mdx > 1.0f ? 1.0f : mdx);
+ 	const float cy = (mdy < 0.0f) ? 0.0f : (mdy > 1.0f ? 1.0f : mdy);
+ 	m_jvsScreenPosX[0] = std::min<u16>(static_cast<u16>(cx * 0xFFFF), 0xFFFE);
+diff --git a/pcsx2/DEV9/ACJV.h b/pcsx2/DEV9/ACJV.h
+index 5b399c4..9f4d5b1 100644
+--- a/pcsx2/DEV9/ACJV.h
++++ b/pcsx2/DEV9/ACJV.h
+@@ -126,6 +126,7 @@ namespace ACJV {
+     void SetTouchPressBound(bool bound);
+     void SetTouchRelativeAxis(u32 axis, float value); // 0..3 = Left/Right/Up/Down stick deflection
+     void SetTouchRelativeActive(bool active);
++    void SetTouchDisplayPosition(float x, float y); // a host that knows where on the picture (0..1): no pointer or window
+     void SetTouchCursor(std::string path, float scale, u32 color);
+     void OnBoardStart();   // set the JVS I/O board firmware version at power-on (Battle Gear 3 Tuned reads it before its first command)
+     extern enum BOARDID CurrentBoardID;
 diff --git a/pcsx2/DEV9/ACMnFlash.cpp b/pcsx2/DEV9/ACMnFlash.cpp
 index 84896a7..8abc4ce 100644
 --- a/pcsx2/DEV9/ACMnFlash.cpp

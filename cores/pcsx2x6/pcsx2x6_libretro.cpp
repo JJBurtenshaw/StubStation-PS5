@@ -88,6 +88,10 @@ struct PadState
 {
 	u32 buttons = 0; // bits by RETRO_DEVICE_ID_JOYPAD_*
 	s16 axis[4] = {}; // left x, left y, right x, right y
+	s16 pedal[2] = {}; // how far L2 and R2 are pressed
+	bool gun = false; // the frontend aims this controller at the picture
+	bool off_screen = false;
+	s16 aim[2] = {}; // where it points, across the picture
 };
 
 static std::mutex s_mutex;
@@ -99,6 +103,7 @@ static bool s_stop = false;
 static bool s_restart = false; // retro_reset: the board is switched off and on again
 static std::deque<std::function<void()>> s_cpu_functions;
 static PadState s_pads[2];
+static std::atomic_bool s_gun[2]; // retro_set_controller_port_device: a light gun (or a touchscreen's pointer) in the port
 
 static std::mutex s_picture_mutex;
 static std::vector<u32> s_picture; // XRGB8888
@@ -304,6 +309,102 @@ static u16 SwitchMask(const PadState& pad, std::span<const InputBindingInfo> bin
 	return mask;
 }
 
+static u16 Wired(std::span<const InputBindingInfo> bindings)
+{
+	u16 mask = 0;
+	for (const InputBindingInfo& bind : bindings)
+		mask |= bind.bind_index;
+	return mask;
+}
+
+static bool Held(const PadState& pad, unsigned id)
+{
+	return (pad.buttons >> id) & 1;
+}
+
+// How far a pedal is pressed: the trigger's travel, or all the way for a frontend that only says it is held
+static float Pedal(const PadState& pad, int index)
+{
+	if (pad.pedal[index] > 0)
+		return pad.pedal[index] / 32767.0f;
+	return Held(pad, index ? RETRO_DEVICE_ID_JOYPAD_R2 : RETRO_DEVICE_ID_JOYPAD_L2) ? 1.0f : 0.0f;
+}
+
+// Where a controller points at the picture: 0 to 1 across and down, beyond them beside the screen. Without a light gun
+// from the frontend, the left stick reaches the whole picture, as PCSX2X6's own does.
+static void Aim(const PadState& pad, float* x, float* y)
+{
+	const s16* const at = pad.gun ? pad.aim : pad.axis;
+	*x = (at[0] / 32767.0f + 1.0f) * 0.5f;
+	*y = (at[1] / 32767.0f + 1.0f) * 0.5f;
+	if (!pad.gun || !pad.off_screen)
+		return;
+	// the frontend's coordinates stop at the picture's edge: past the one it points nearest to
+	static constexpr float BESIDE = 0.1f;
+	float* const past = std::abs(at[0]) >= std::abs(at[1]) ? x : y;
+	*past = *past < 0.5f ? -BESIDE : 1.0f + BESIDE;
+}
+
+// The light gun cabinets. R2 fires; L2 or Cross is the pedal, where there is one; Square shoots below the screen (a
+// reload), and so does L2 without a pedal. Vampire Night wires both its guns to player 1's switches.
+static void GunControls(const PadState (&pads)[2], u16 (&masks)[2])
+{
+	const GunMapping& gun = ACJV::GetGunMapping();
+	const u16 wired = gun.pedal | gun.sensor | gun.p1_start | gun.p2_start | gun.p1_trigger | gun.p2_trigger | gun.link_2p;
+	for (u32 player = 0; player < 2; player++)
+	{
+		const PadState& pad = pads[player];
+		// the test menu's: the D-pad, and Circle for its Enter switch
+		u16 menu = SwitchMask(pad, ACJV::GetButtonBindings()) & (JVS_BTN_UP | JVS_BTN_DOWN | JVS_BTN_LEFT | JVS_BTN_RIGHT);
+		if (Held(pad, RETRO_DEVICE_ID_JOYPAD_A))
+			menu |= JVS_BTN_1;
+		masks[player] |= menu & ~wired;
+
+		const u16 own_start = player ? gun.p2_start : gun.p1_start;
+		if (Held(pad, RETRO_DEVICE_ID_JOYPAD_START))
+			masks[own_start ? 0 : player] |= own_start ? own_start : JVS_BTN_START;
+		const u16 own_trigger = player ? gun.p2_trigger : 0;
+		if (Held(pad, RETRO_DEVICE_ID_JOYPAD_R2))
+			masks[own_trigger ? 0 : player] |= own_trigger ? own_trigger : gun.p1_trigger;
+		const bool left = Held(pad, RETRO_DEVICE_ID_JOYPAD_L2);
+		if (left || Held(pad, RETRO_DEVICE_ID_JOYPAD_B))
+			masks[player] |= gun.pedal;
+
+		float x, y;
+		Aim(pad, &x, &y);
+		if (Held(pad, RETRO_DEVICE_ID_JOYPAD_Y) || (left && !gun.pedal))
+			y = 1.1f;
+		ACJV::SetGunAimSource(player, true);
+		ACJV::SetGunRelativeAim(player, x, y);
+	}
+}
+
+// The touchscreen cabinets: a touch is R2 (which the frontend also presses for a finger on the touchpad) or Cross
+static void TouchControls(const PadState& pad)
+{
+	float x, y;
+	Aim(pad, &x, &y);
+	ACJV::SetTouchDisplayPosition(x, y);
+	ACJV::SetTouchPressBound(true);
+	ACJV::SetTouchPressed(Held(pad, RETRO_DEVICE_ID_JOYPAD_R2) || Held(pad, RETRO_DEVICE_ID_JOYPAD_B));
+}
+
+// Taiko's drums: each half of the controller is a stick's side of the drum. The face (Don) is on the buttons nearest
+// the middle, the rim (Ka) on the others and the shoulders.
+static void DrumControls(const PadState (&pads)[2])
+{
+	static constexpr u32 LEFT_FACE = 1u << RETRO_DEVICE_ID_JOYPAD_DOWN | 1u << RETRO_DEVICE_ID_JOYPAD_RIGHT;
+	static constexpr u32 RIGHT_FACE = 1u << RETRO_DEVICE_ID_JOYPAD_B | 1u << RETRO_DEVICE_ID_JOYPAD_Y;
+	static constexpr u32 LEFT_RIM = 1u << RETRO_DEVICE_ID_JOYPAD_UP | 1u << RETRO_DEVICE_ID_JOYPAD_LEFT |
+	                                1u << RETRO_DEVICE_ID_JOYPAD_L | 1u << RETRO_DEVICE_ID_JOYPAD_L2;
+	static constexpr u32 RIGHT_RIM = 1u << RETRO_DEVICE_ID_JOYPAD_X | 1u << RETRO_DEVICE_ID_JOYPAD_A |
+	                                 1u << RETRO_DEVICE_ID_JOYPAD_R | 1u << RETRO_DEVICE_ID_JOYPAD_R2;
+	static constexpr u32 SENSORS[4] = {LEFT_FACE, RIGHT_FACE, LEFT_RIM, RIGHT_RIM}; // GetDrumBindings' order, each player's
+	const std::span<const InputBindingInfo> drums = ACJV::GetDrumBindings();
+	for (size_t i = 0; i < drums.size() && i < 8; i++)
+		ACJV::SetDrumHit(drums[i].bind_index, (pads[i / 4].buttons & SENSORS[i % 4]) != 0);
+}
+
 static void ApplyControls(const PadState (&pads)[2]) // on the CPU thread, before each frame
 {
 	static u32 before[2];
@@ -312,36 +413,62 @@ static void ApplyControls(const PadState (&pads)[2]) // on the CPU thread, befor
 	const std::span<const InputBindingInfo> own = (mode == JVS_MODE::FIGHTING) ? ACJV::GetFightingButtons() :
 	                                              (mode == JVS_MODE::DRIVE)    ? ACJV::GetRacingButtons() :
 	                                                                             ACJV::GetStandardButtons();
+	u16 masks[2] = {};
+	u16 kept = 0; // PCSX2X6's own to set: whether a gun sees the screen
+	if (mode == JVS_MODE::LIGHTGUN)
+	{
+		kept = ACJV::GetGunMapping().sensor;
+		GunControls(pads, masks);
+	}
+	else if (mode == JVS_MODE::TWINSTICK)
+	{
+		masks[0] = SwitchMask(pads[0], ACJV::GetTwinstickBindings());
+	}
+	else
+	{
+		for (u32 player = 0; player < 2; player++)
+		{
+			const u16 general = SwitchMask(pads[player], ACJV::GetButtonBindings());
+			if (mode == JVS_MODE::DRUM || mode == JVS_MODE::TOUCH)
+				masks[player] = general & (LEVER | JVS_BTN_1); // the test menu's (Square: its Enter switch)
+			else if (mode == JVS_MODE::DRIVE) // the left stick is the wheel, never the lever (Battle Gear 3's Right is a gear)
+				masks[player] = (general & (JVS_BTN_UP | JVS_BTN_DOWN | JVS_BTN_START) & ~Wired(own)) | SwitchMask(pads[player], own);
+			else
+				masks[player] = own.empty() ? general : ((general & LEVER) | SwitchMask(pads[player], own));
+		}
+	}
+
 	for (u32 player = 0; player < 2; player++)
 	{
 		const PadState& pad = pads[player];
 		const u32 pressed = pad.buttons & ~before[player];
 		before[player] = pad.buttons;
-
-		u16 mask;
-		if (mode == JVS_MODE::TWINSTICK)
-		{
-			mask = (player == 0) ? SwitchMask(pad, ACJV::GetTwinstickBindings()) : 0;
-		}
-		else
-		{
-			const u16 general = SwitchMask(pad, ACJV::GetButtonBindings());
-			mask = own.empty() ? general : ((general & LEVER) | SwitchMask(pad, own));
-		}
-		if ((pad.buttons >> RETRO_DEVICE_ID_JOYPAD_R3) & 1)
-			mask |= JVS_BTN_SERVICE;
-		ACJV::SetButtonState(player, mask, true);
-		ACJV::SetButtonState(player, static_cast<u16>(~mask), false);
+		if (Held(pad, RETRO_DEVICE_ID_JOYPAD_R3))
+			masks[player] |= JVS_BTN_SERVICE;
+		ACJV::SetButtonState(player, masks[player] & ~kept, true);
+		ACJV::SetButtonState(player, static_cast<u16>(~masks[player] & ~kept), false);
 
 		if ((pressed >> RETRO_DEVICE_ID_JOYPAD_SELECT) & 1)
 			ACJV::InsertCoin(player);
 		if (player == 0 && ((pressed >> RETRO_DEVICE_ID_JOYPAD_L3) & 1))
 			ACJV::ToggleDIPSwitchState(0); // the Test switch stays where it is put, as on the board
 	}
+
 	if (mode == JVS_MODE::DRIVE)
 	{
 		for (const InputBindingInfo& bind : ACJV::GetWheelBindings())
-			ACJV::SetWheelAxis(bind.bind_index, PadValue(pads[0], bind.generic_mapping));
+		{
+			const bool gas = bind.generic_mapping == GenericInputBinding::R2, brake = bind.generic_mapping == GenericInputBinding::L2;
+			ACJV::SetWheelAxis(bind.bind_index, (gas || brake) ? Pedal(pads[0], gas) : PadValue(pads[0], bind.generic_mapping));
+		}
+	}
+	else if (mode == JVS_MODE::DRUM)
+	{
+		DrumControls(pads);
+	}
+	else if (mode == JVS_MODE::TOUCH)
+	{
+		TouchControls(pads[0]);
 	}
 }
 
@@ -361,6 +488,15 @@ static void ReadPads()
 			}
 			for (unsigned i = 0; i < 4; i++)
 				pads[port].axis[i] = input_state_cb(port, RETRO_DEVICE_ANALOG, i / 2, i % 2);
+			pads[port].pedal[0] = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, RETRO_DEVICE_ID_JOYPAD_L2);
+			pads[port].pedal[1] = input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, RETRO_DEVICE_ID_JOYPAD_R2);
+			pads[port].gun = s_gun[port];
+			if (pads[port].gun)
+			{
+				pads[port].aim[0] = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_X);
+				pads[port].aim[1] = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_SCREEN_Y);
+				pads[port].off_screen = input_state_cb(port, RETRO_DEVICE_LIGHTGUN, 0, RETRO_DEVICE_ID_LIGHTGUN_IS_OFFSCREEN) != 0;
+			}
 		}
 	}
 	std::lock_guard lock(s_mutex);
@@ -821,7 +957,11 @@ RETRO_API void retro_set_audio_sample(retro_audio_sample_t) {}
 RETRO_API void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb) { audio_batch_cb = cb; }
 RETRO_API void retro_set_input_poll(retro_input_poll_t cb) { input_poll_cb = cb; }
 RETRO_API void retro_set_input_state(retro_input_state_t cb) { input_state_cb = cb; }
-RETRO_API void retro_set_controller_port_device(unsigned, unsigned) {}
+RETRO_API void retro_set_controller_port_device(unsigned port, unsigned device)
+{
+	if (port < 2)
+		s_gun[port] = (device & RETRO_DEVICE_MASK) == RETRO_DEVICE_LIGHTGUN;
+}
 RETRO_API void retro_init(void) {}
 
 RETRO_API void retro_get_system_info(retro_system_info* info)

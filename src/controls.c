@@ -20,6 +20,9 @@
 #include "core/naomi_maracas.h"
 #include "ui/text.h"
 #endif
+#if defined(STATION_SYSTEM246)
+#include "core/system246_games.h"
+#endif
 #include "gamedb.h"
 #include "platform/platform.h"
 #include "ui/draw.h"
@@ -293,6 +296,9 @@ bool controls_gun2_for(const Game *g, const Settings *s)
 #elif defined(STATION_NAOMI)
     /* NaomiStation: the cabinets' two guns (or a touchscreen's two players): player 2's aimed by the second controller */
     return controls_gun_for(g, s) != 0;
+#elif defined(STATION_SYSTEM246)
+    /* SystemStation: Vampire Night's two guns are on one board; the other cabinets have one each */
+    return controls_gun_for(g, s) && system246_game_two_guns(g->path);
 #else
     (void)g, (void)s;
     return false;
@@ -369,6 +375,12 @@ int controls_gun_for(const Game *g, const Settings *s)
     if (s->lightgun == 1 || !g)
         return 0;
     return s->lightgun == 2 || naomi_game_aimed(g->path) ? 1 : 0;
+#elif defined(STATION_SYSTEM246)
+    /* SystemStation: the light gun and touchscreen cabinets (the game list's controls), aimed by tilting the controller,
+     * or a touchscreen by the touchpad (Touchpad for touchscreen games). Off: the core aims with the left stick */
+    if (s->lightgun == 1 || !g)
+        return 0;
+    return system246_game_guns(g->path) || system246_game_touchscreen(g->path) ? 1 : 0;
 #elif defined(SwanStationPS5_STATION)
     (void)g, (void)s;
     return 0; /* no light gun on this system */
@@ -467,6 +479,10 @@ void controls_start(const Game *g, const Settings *s)
     C.special = controls_special_for(g, s);
 #if defined(STATION_NAOMI)
     C.touchpad_aim = C.gun && s->touchpad_aim && g && naomi_game_touchscreen(g->path);
+#elif defined(STATION_SYSTEM246)
+    C.touchpad_aim = C.gun && s->touchpad_aim && g && system246_game_touchscreen(g->path);
+    C.pedal = g && system246_game_wheel(g->path); /* the driving cabinets: the pedals are R2 and L2 */
+    C.racing = C.pedal;
 #endif
 #if defined(STATION_NAOMI)
     C.gunstand = !C.gun && g && naomi_game_gunstand(g->path);
@@ -526,6 +542,11 @@ void controls_reconfigure(const Game *g, const Settings *s)
 bool controls_gun_active(void)
 {
     return C.gun != 0;
+}
+
+bool controls_touchpad_aim(void)
+{
+    return C.touchpad_aim;
 }
 
 void controls_recenter_player(int player)
@@ -652,8 +673,8 @@ static void update_gun(PadState *p, float dt, int player)
     p->gun_x = clamp16(A.x * 32767.0f);
     const float crop = plat_game_crop();
     p->gun_y = clamp16(((crop + (A.y + 1.0f) * 0.5f * (1.0f - 2.0f * crop)) * 2.0f - 1.0f) * 32767.0f);
-#if defined(STATION_ODIN)
-    p->gun_offscreen = A.offscreen; /* (L2 and Square are the game's own buttons: Brave Firefighters' fog) */
+#if defined(STATION_ODIN) || defined(STATION_SYSTEM246)
+    p->gun_offscreen = A.offscreen; /* (L2 and Square are the game's own buttons: Brave Firefighters' fog, Time Crisis's pedal) */
 #else
     p->gun_offscreen = A.offscreen || (p->buttons & (BIT(BTN_L2) | BIT(BTN_SQUARE)));
 #endif
@@ -757,9 +778,14 @@ static void update_triggers(int port, const Settings *s)
     else if (s->trigger_effects == 1 && C.gun && port < C.guns)
     {
         PlatTrigger click = {TRIGGER_WEAPON, {3, 6, 6}}; /* a gun's trigger: resists, then gives */
+#if defined(STATION_SYSTEM246)
+        if (!C.touchpad_aim)
+            r2 = click; /* L2 is the cabinet's pedal */
+#else
         l2 = r2 = click;
+#endif
     }
-#if defined(STATION_CHIHIRO) || defined(STATION_NAOMI)
+#if defined(STATION_CHIHIRO) || defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
     else if (s->trigger_effects == 1 && C.pedal)
 #else
     else if (s->trigger_effects == 1 && C.pedal && (C.special == 1 || s->racing_triggers))
