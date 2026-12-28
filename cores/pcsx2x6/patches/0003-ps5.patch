@@ -222,3 +222,47 @@ index 4efb4db..450844e 100644
  
  	// Overall size.
  	static constexpr u32 CodeSize = SWrecOffset + SWrecSize; // 305 mb
+diff --git a/pcsx2/vtlb.cpp b/pcsx2/vtlb.cpp
+index 36e7d47..e2da693 100644
+--- a/pcsx2/vtlb.cpp
++++ b/pcsx2/vtlb.cpp
+@@ -1107,6 +1107,27 @@ void vtlb_AddLoadStoreInfo(uptr code_address, u32 code_size, u32 guest_pc, u32 g
+ 	s_fastmem_backpatch_info.emplace(code_address, info);
+ }
+ 
++// Can the system make as many mappings as a game's memory takes: size bytes of it, a page at a time, at so many addresses?
++// A game can't run with a part of them refused, so the core turns fastmem off when they are. Before a game starts only.
++bool vtlb_TryFastmem(u32 size, u32 copies)
++{
++	const u32 pages = size / __pagesize;
++	u32 mapped = 0;
++	while (mapped < pages * copies &&
++		   s_fastmem_area->Map(SysMemory::GetDataFileHandle(), HostMemoryMap::EEmemOffset + (mapped % pages) * __pagesize,
++			   s_fastmem_area->PagePointer(mapped), __pagesize, PageAccess_ReadWrite()))
++	{
++		mapped++;
++	}
++	const bool all = (mapped == pages * copies);
++	for (u32 page = 0; page < mapped; page++)
++	{
++		if (!s_fastmem_area->Unmap(s_fastmem_area->PagePointer(page), __pagesize))
++			pxFailRel("Failed to unmap a tried fastmem page");
++	}
++	return all;
++}
++
+ bool vtlb_BackpatchLoadStore(uptr code_address, uptr fault_address)
+ {
+ 	uptr fastmem_start = (uptr)vtlbdata.fastmem_base;
+diff --git a/pcsx2/vtlb.h b/pcsx2/vtlb.h
+index 8f32170..b6e9aa3 100644
+--- a/pcsx2/vtlb.h
++++ b/pcsx2/vtlb.h
+@@ -46,6 +46,7 @@ extern void vtlb_Init();
+ extern void vtlb_Shutdown();
+ extern void vtlb_Reset();
+ extern void vtlb_ResetFastmem();
++extern bool vtlb_TryFastmem(u32 size, u32 copies);
+ 
+ extern vtlbHandler vtlb_NewHandler();
+ 

@@ -22,6 +22,7 @@
 #include "Host.h"
 #include "Host/AudioStream.h"
 #include "MTGS.h"
+#include "Memory.h"
 #include "VMManager.h"
 #include "common/Error.h"
 #include "common/FileSystem.h"
@@ -609,10 +610,29 @@ static void SetCoreState(CoreState state)
 	s_cv.notify_all();
 }
 
+#if defined(__PROSPERO__) || defined(PCSX2X6_PS5_LAYOUT)
+// Fastmem maps the board's 128 MB at five addresses, 16 KiB at a time: 40960 mappings, which nothing says a PS5 allows
+static void TryFastmem()
+{
+	const auto start = std::chrono::steady_clock::now();
+	const bool all = vtlb_TryFastmem(Ps2MemSize::TotalRam, 5);
+	const int ms = static_cast<int>(
+		std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count());
+	if (all)
+		Say(RETRO_LOG_INFO, "fastmem's mappings can be made (%d ms)", ms);
+	else
+		Say(RETRO_LOG_WARN, "fastmem's mappings were refused (%d ms): running without it, slower", ms);
+	s_settings.SetBoolValue("EmuCore/CPU/Recompiler", "EnableFastmem", all);
+}
+#endif
+
 static void CPUThreadMain(std::string acgame)
 {
 	if (VMManager::Internal::CPUThreadInitialize())
 	{
+#if defined(__PROSPERO__) || defined(PCSX2X6_PS5_LAYOUT)
+		TryFastmem();
+#endif
 		VMManager::ApplySettings();
 		VMBootParameters params;
 		params.filename = std::move(acgame);

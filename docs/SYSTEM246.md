@@ -9,10 +9,10 @@ again after each game. The PS5's side of PCSX2 (its memory map, fault handler, c
 
 ## The steps
 
-1. **The probe** (in; to be run on a PS5): everything PCSX2X6 asks of the console's memory, held at once and at its sizes
+1. **The probe** (in; run only when asked for): everything PCSX2X6 asks of the console's memory, held at once and at its sizes
    (`cores/pcsx2x6/probe/pcsx2x6_probe.c`).
-2. **The app** (in): `make SYSTEM=system246`, with the test core.
-3. **The core**: a PC build (in, `tools/build-pcsx2x6.sh`), then one archive for the PS5, as `tools/build-xbased.sh` makes.
+2. **The app** (in): `make SYSTEM=system246` (`APP_CORE=stub` for the test core).
+3. **The core** (in): `tools/build-pcsx2x6.sh`, a PC build and one archive for the PS5, as `tools/build-xbased.sh` makes.
 4. **A first boot** with the software renderer, Tekken 4 (NM00004): memory, dongle, disc and recompilers before the GPU.
 5. **Vulkan**, through the host's device.
 6. **System 256** (Tekken 5) and **Super System 256** (Time Crisis 4): faster EE clocks.
@@ -33,15 +33,21 @@ PS5SX2 cuts the EE's memory to a PS2's 32 MB. A System 246 has 128 MB, and that 
 Then the faults: a write from generated code to an address with nothing mapped, which the handler patches to its slow path
 (on two threads); a write to a page made read-only because its code is compiled; and what one costs.
 
-SystemStation runs it once, the first time its shelf shows, as an app's memory isn't a payload's. The report is
-`/data/SystemStation/pcsx2x6-probe-app.log`; it is there from the test's start, so a test that crashes the app isn't run
-again, and deleting it runs the test at the next start. As a payload:
+SystemStation runs it when asked to, as an app's memory isn't a payload's: with an empty file named `run-pcsx2x6-probe` in
+`/data/SystemStation/`, at its next start. The report is `/data/SystemStation/pcsx2x6-probe-app.log`. As a payload:
 
 ```bash
 bash tools/build-pcsx2x6-probe.sh && nc -q 1 <PS5 IP> 9021 < dist/pcsx2x6-probe.elf
 ```
 
 On a PC (Linux, `clang -std=gnu11 -O2 cores/pcsx2x6/probe/pcsx2x6_probe.c -lpthread`) it passes its 9 checks.
+
+It hasn't been run on a PS5, and most of what it asks is known from ChihiroStation (`docs/CHIHIRO.md`), which runs there: a
+4 GB reservation above the GPU's window, 128 MB of direct memory seen at several addresses in 16 KiB pages, direct memory
+made executable by `sceKernelMprotect`, and where the fault's registers are. What isn't: whether the console takes 40960
+mappings (PS5SX2 makes a quarter of them), how long they take, and all of it held at once. With a part of them refused
+Tekken 4 stays black (tried on a PC), so the core makes them all once before each game (`vtlb_TryFastmem`) and runs without
+fastmem when one is refused; the app's log has the answer and the time.
 
 ## Step 2: the app
 
@@ -57,8 +63,8 @@ On a PC (Linux, `clang -std=gnu11 -O2 cores/pcsx2x6/probe/pcsx2x6_probe.c -lpthr
 
 ## Step 3: the core
 
-`cores/pcsx2x6/`, built inside PCSX2X6's own CMake project by `tools/build-pcsx2x6.sh` (Linux; the PS5's archive is to
-come):
+`cores/pcsx2x6/`, built by `tools/build-pcsx2x6.sh`: `ps5` makes `build/pcsx2x6-ps5/libpcsx2x6.a` (what `make` runs), `pc` a
+`pcsx2x6_libretro.so` for Linux, inside PCSX2X6's own CMake project.
 
 - `pcsx2x6_libretro.cpp`: the core. PCSX2X6 runs on its own threads and is held at each vertical blank until `retro_run`
   asks for the next frame. It writes the `.acgame` file PCSX2X6 starts from, copies the dongle to the save folder (the
@@ -70,9 +76,26 @@ come):
 - The boot loader is [Proverb](https://github.com/PS2Homebrew-arcade/proverb) (AFL-3.0), the open one PCSX2X6's own setup
   uses, one build for each game: `boot/<number>/boot.elf` in the core's assets.
 
-On a PC, Smash Court Pro Tournament (NM00006) starts from its dongle, finds the board and draws its loading screen, with the
-dongle zipped or not and the disc as `.iso.gz` or `.chd`, on a System 246C (2 MB) and a
-System 256 (4 MB) BIOS. With a COH-H31000 BIOS the board's program crashes at once, so the core takes another when there is
-one. It has not been seen past that: the
-only disc tried was a damaged dump (each 2048-byte sector holds an 8-byte CD header and has lost its last 8 bytes). PCSX2X6
-refuses such a disc, and the test ran on a copy with the lost bytes as zeros. A game with a good disc comes next.
+For the PS5 (`compat/`, `patches/0003`):
+
+- Memory (`pcsx2x6_ps5_hostsys.cpp`): PCSX2's Linux layout kept, one reserved range with the machine's memory and then the
+  recompilers' code, both direct memory, at 12 GB. Generated code reaches its data with 32-bit displacements, and the app's
+  own variables by their absolute addresses, which are under 2 GB. An address out of reach of both stops the emulator with a
+  message (`common/emitter`, in release builds too) rather than being cut short.
+- The code areas are 112 MB in all, for PCSX2's 305 MB, and pages are 16 KiB.
+- A `std::thread` gets a 4 MB stack (`--wrap=pthread_create` as the archive is made).
+- What needs a desktop (cubeb, SDL, curl, libpcap, a disc drive) answers that it has nothing (`pcsx2x6_ps5_absent.cpp`).
+- One game for each run of the app: it starts again after a game, as ChihiroStation does.
+
+What was seen on a PC, with the software renderer:
+
+- **Tekken 4** (NM00004, TEF1 Ver.D, its DVD as `.iso`, a System 256 BIOS): the attract film with sound, coins, character
+  selection and fights.
+- **Smash Court Pro Tournament** (NM00006) and **Wangan Midnight R** (NM00005) stop at a black screen after their loading and
+  notice screens. Both discs are damaged dumps (each 2048-byte sector holds an 8-byte CD header and has lost its last 8
+  bytes), tried on copies with the lost bytes as zeros; PCSX2X6 refuses them as they are.
+- NM00006 started with its dongle zipped or not and its disc as `.iso.gz` or `.chd`, on a System 246C (2 MB) and a System
+  256 (4 MB) BIOS. With a COH-H31000 BIOS the board's program crashes at once, so the core takes another when there is one.
+- The PS5's layout was tried on a PC too: a build with its 16 KiB pages and small code areas (`PCSX2X6_PS5_LAYOUT`), linked
+  under 2 GB with its memory at 12 GB, plays Tekken 4 the same, with fastmem and without. With the software renderer its
+  fights ran at 50 to 70 frames a second on a 4-core PC, about the game's own 60.
