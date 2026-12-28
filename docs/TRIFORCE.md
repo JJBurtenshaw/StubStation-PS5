@@ -4,7 +4,7 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.4, whose fix is to be tried on a console.** There, 0.1.1 to 0.1.3 started F-Zero AX and crawled after its
+**State: 0.1.5; the fix 0.1.4 brought is to be tried on a console.** There, 0.1.1 to 0.1.3 started F-Zero AX and crawled after its
 second picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media
 board's memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is
 slow at (10 ms more per write gives the same log on a PC). They are now kept in RAM and saved in the background
@@ -19,6 +19,12 @@ a small test program of our own on a made-up Triforce disc:
 With a real game, on the same PC (0.1.1): **F-Zero AX (Rev E)**, a disc image, from its start-up checks through the
 title screen, a coin, the menus and into a race, the machine driven with the trigger; its wheel adjustment kept for the
 next start; a state saved in the race and loaded after starting again.
+
+**Mario Kart Arcade GP (USA)**, a disc image, on the same PC (0.1.5): its title and demo races, a coin, the menus,
+driving in a race, sound, and a state saved in the menus and loaded after starting again. The game stops at "CAMERA
+ERROR" without the cabinet's camera, so it is started with the board's first switch on
+(`HW/Triforce/MarioKartGP.cpp`), which skips its device check: no camera, and no card reader either. It then looks for
+other cabinets for 60 seconds at each start. Mario Kart Arcade GP 2 hasn't been tried.
 
 From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
 made-up MAME-style set, in a folder with a space in its name.

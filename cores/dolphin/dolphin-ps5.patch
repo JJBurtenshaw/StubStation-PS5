@@ -1161,6 +1161,32 @@ index 0ed5ff5d54..4295c4dded 100644
  ControllerEmu::ControlGroup* GetGroup(int pad_num, PadGroup group);
  void Rumble(int pad_num, ControlState strength);
  void ResetRumble(int pad_num);
+diff --git a/Source/Core/Core/HW/Triforce/MarioKartGP.cpp b/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
+index 9b7d2cb0ef..15ba442766 100644
+--- a/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
++++ b/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
+@@ -10,6 +10,7 @@
+ #include "Common/Logging/Log.h"
+ #include "Common/Swap.h"
+ 
++#include "Core/HW/DVD/AMMediaboard.h"
+ #include "Core/HW/GCPad.h"
+ 
+ #include "InputCommon/GCPadStatus.h"
+@@ -29,8 +30,11 @@ void MarioKartGPCommon_IOAdapter::Update()
+   auto* const io_ports = GetIOPorts();
+ 
+   // TODO: Devices (e.g. Camera, Networking) can be disabled but it's not yet fully figured out.
+-  constexpr u8 DISABLE_DEVICES = 0xff;
+-  io_ports->GetStatusSwitches()[0] &= DISABLE_DEVICES;
++  // TriforceStation: with the first switch on, Mario Kart Arcade GP starts without its device check, which stops at
++  // "CAMERA ERROR" where there is no camera (namcam2). The game then has no card reader either.
++  // Mario Kart Arcade GP 2 hasn't been tried with it.
++  if (AMMediaboard::GetGameType() == AMMediaboard::MarioKartGP)
++    io_ports->GetStatusSwitches()[0] &= ~0x01u;
+ 
+   const GCPadStatus pad_status = Pad::GetStatus(0);
+ 
 diff --git a/Source/Core/Core/MemTools.cpp b/Source/Core/Core/MemTools.cpp
 index a7919fbef2..79e9aa590b 100644
 --- a/Source/Core/Core/MemTools.cpp
