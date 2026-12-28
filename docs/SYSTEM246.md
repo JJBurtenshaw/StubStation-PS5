@@ -139,6 +139,19 @@ The log says what each frame over 25 ms spent its time on (`FrameCosts.h`), up t
 VUs' programs recompiled as a fight starts (about 900 blocks, 20 ms, several times over), GPU pipelines made when an effect is first
 seen, and a few waits of 25 to 30 ms for the zipped disc during the intro video, none in a fight.
 
+On the PS5 (0.3.0) Tekken 4 ran at full speed but for stutters as a fight starts, of two kinds, both dealt with in 0.3.1:
+
+- Recompiling took 70 to 110 ms a frame, whatever the number of blocks: PCSX2 lists a block's whole code in its log when COP2
+  code may read an old flag, and each line, flushed to the file, takes the console 0.7 ms. The core leaves the listing out.
+- A GPU pipeline takes about 10 ms, and up to 12 were made in a frame. The core keeps a list of those each game used
+  (`PipelineList.h`, `<saves>/pcsx2x6/cache/pipelines-NM00004.bin`) and makes them on six threads as the game loads; the app comes
+  with Tekken 4's (`cores/pcsx2x6/lists/`: 437, from nine fights, the attract film and a game on a PC, with PCSX2's
+  DisableFramebufferFetch on, as the PS5's driver has none). The list and the driver's cache are saved three seconds after the
+  last new pipeline, not only as the game closes.
+
+A game's folder may hold several of its dongles and discs: a dongle takes the disc of its version and set by their names
+(`FindMedia`: a TE51 Ver.B4 dongle the TE51 DVD0B).
+
 What was seen on a PC, with the software renderer:
 
 - **Tekken 4** (NM00004, TEF1 Ver.D, its DVD as `.iso`, a System 256 BIOS): the attract film with sound, coins, character

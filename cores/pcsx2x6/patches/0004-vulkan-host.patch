@@ -23,7 +23,7 @@ index c9ab32c..b2173ac 100644
  		return m_amtRead;
  	std::unique_lock<std::mutex> lock(m_mtx);
 diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
-index fed43ab..c1c66bc 100644
+index fed43ab..3d4b29a 100644
 --- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
 +++ b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
 @@ -1,6 +1,9 @@
@@ -36,18 +36,21 @@ index fed43ab..c1c66bc 100644
  #include "GS/GS.h"
  #include "GS/GSGL.h"
  #include "GS/GSPerfMon.h"
-@@ -11,6 +14,10 @@
+@@ -11,6 +14,13 @@
  #include "GS/Renderers/Vulkan/VKSwapChain.h"
  #include "GS/Renderers/Common/GSDevice.h"
  
 +#ifdef PCSX2X6_LIBRETRO
++#include "PipelineList.h"
 +#include "VulkanHost.h"
++#include "common/Timer.h"
++#include <atomic>
 +#endif
 +
  #include "BuildVersion.h"
  #include "Host.h"
  #include "ImGui/ImGuiManager.h"
-@@ -400,6 +407,17 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
+@@ -400,6 +410,17 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
  	if (enable_surface && !SupportsExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true))
  		return false;
  
@@ -65,7 +68,7 @@ index fed43ab..c1c66bc 100644
  	// Required extensions.
  	for (const char* extension_name : s_required_device_extensions)
  	{
-@@ -409,8 +427,10 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
+@@ -409,8 +430,10 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
  
  	m_optional_extensions.vk_ext_provoking_vertex = SupportsExtension(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME, false);
  	m_optional_extensions.vk_ext_memory_budget = SupportsExtension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, false);
@@ -76,7 +79,7 @@ index fed43ab..c1c66bc 100644
  	m_optional_extensions.vk_ext_rasterization_order_attachment_access =
  		SupportsExtension(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME, false);
  	m_optional_extensions.vk_ext_attachment_feedback_loop_layout =
-@@ -537,6 +557,12 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
+@@ -537,6 +560,12 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
  		if (!(queue_family_properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))
  			break; // Async compute queue, definitely pick this one
  	}
@@ -89,7 +92,7 @@ index fed43ab..c1c66bc 100644
  	if (m_graphics_queue_family_index == queue_family_count)
  	{
  		Console.Error("VK: Failed to find an acceptable graphics queue.");
-@@ -665,7 +691,14 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
+@@ -665,7 +694,14 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
  		Vulkan::AddPointerToChain(&device_info, &fragment_shader_interlock_ext_feature);
  	}
  
@@ -104,7 +107,7 @@ index fed43ab..c1c66bc 100644
  	if (res != VK_SUCCESS)
  	{
  		LOG_VULKAN_ERROR(res, "vkCreateDevice failed: ");
-@@ -1106,6 +1139,9 @@ void GSDeviceVK::WaitForFenceCounter(u64 fence_counter)
+@@ -1106,6 +1142,9 @@ void GSDeviceVK::WaitForFenceCounter(u64 fence_counter)
  
  void GSDeviceVK::WaitForGPUIdle()
  {
@@ -114,7 +117,7 @@ index fed43ab..c1c66bc 100644
  	vkDeviceWaitIdle(m_device);
  }
  
-@@ -1278,7 +1314,14 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
+@@ -1278,7 +1317,14 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
  		submit_info.pSignalSemaphores = &m_spin_resources[m_current_frame].semaphore;
  	}
  
@@ -129,7 +132,7 @@ index fed43ab..c1c66bc 100644
  	if (res != VK_SUCCESS)
  	{
  		LOG_VULKAN_ERROR(res, "vkQueueSubmit failed: ");
-@@ -1950,6 +1993,9 @@ void GSDeviceVK::SubmitSpinCommand(u32 index, u32 cycles)
+@@ -1950,6 +1996,9 @@ void GSDeviceVK::SubmitSpinCommand(u32 index, u32 cycles)
  		submit_info.pWaitSemaphores = &resources.semaphore;
  		submit_info.pWaitDstStageMask = sema_waits;
  	}
@@ -139,11 +142,25 @@ index fed43ab..c1c66bc 100644
  	vkQueueSubmit(m_spin_queue, 1, &submit_info, resources.fence);
  	resources.in_progress = true;
  	resources.cycles = cycles;
-@@ -2188,12 +2234,29 @@ void GSDeviceVK::Destroy()
+@@ -2170,6 +2219,10 @@ bool GSDeviceVK::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
+ 	if (!CompileImGuiPipeline())
+ 		return false;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	MakeKnownPipelines();
++#endif
++
+ 	InitializeState();
+ 	return true;
+ }
+@@ -2188,12 +2241,32 @@ void GSDeviceVK::Destroy()
  	}
  
  	m_swap_chain.reset();
 +#ifdef PCSX2X6_LIBRETRO
++	if (m_save_thread.joinable())
++		m_save_thread.join();
++	PipelineList::Save();
 +	if (m_device != VK_NULL_HANDLE)
 +	{
 +		for (std::unique_ptr<GSTextureVK>& picture : m_host_pictures)
@@ -169,7 +186,7 @@ index fed43ab..c1c66bc 100644
  	if (m_device != VK_NULL_HANDLE)
  		vkDestroyDevice(m_device, nullptr);
  
-@@ -2360,6 +2423,12 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
+@@ -2360,6 +2433,12 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
  	if (frame_skip)
  		return PresentResult::FrameSkipped;
  
@@ -182,7 +199,7 @@ index fed43ab..c1c66bc 100644
  	// If we're running surfaceless, kick the command buffer so we don't run out of descriptors.
  	if (!m_swap_chain)
  	{
-@@ -2437,8 +2506,78 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
+@@ -2437,8 +2516,83 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
  	return PresentResult::OK;
  }
  
@@ -255,13 +272,18 @@ index fed43ab..c1c66bc 100644
 +	InvalidateCachedState();
 +	if (m_host_picture != NO_HOST_PICTURE && !m_last_submit_failed)
 +		VulkanHost::PictureDone(m_host_picture);
++	if (m_new_pipeline_time != 0 &&
++		Common::Timer::ConvertValueToSeconds(Common::Timer::GetCurrentValue() - m_new_pipeline_time) >= 3.0)
++	{
++		SavePipelines();
++	}
 +	return;
 +#endif
 +
  	RenderImGui();
  
  	VkCommandBuffer cmdbuffer = GetCurrentCommandBuffer();
-@@ -2535,6 +2674,39 @@ void GSDeviceVK::InsertDebugMessage(DebugMessageCategory category, const char* f
+@@ -2535,6 +2689,39 @@ void GSDeviceVK::InsertDebugMessage(DebugMessageCategory category, const char* f
  #endif
  }
  
@@ -301,7 +323,7 @@ index fed43ab..c1c66bc 100644
  bool GSDeviceVK::CreateDeviceAndSwapChain()
  {
  	std::unique_lock lock(s_instance_mutex);
-@@ -2552,6 +2724,15 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
+@@ -2552,6 +2739,15 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
  	if (!AcquireWindow(true))
  		return false;
  
@@ -317,7 +339,7 @@ index fed43ab..c1c66bc 100644
  	m_instance = CreateVulkanInstance(m_window_info, &m_optional_extensions, enable_debug_utils, enable_validation_layer);
  	if (m_instance == VK_NULL_HANDLE)
  	{
-@@ -2609,6 +2790,7 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
+@@ -2609,6 +2805,7 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
  		INFO_LOG("{} GPU requested, using first ({})", is_default_gpu ? "Default" : "No", gpus[0].second.name);
  		m_physical_device = gpus[0].first;
  	}
@@ -325,7 +347,7 @@ index fed43ab..c1c66bc 100644
  
  	// Read device physical memory properties, we need it for allocating buffers
  	vkGetPhysicalDeviceProperties(m_physical_device, &m_device_properties);
-@@ -2969,6 +3151,19 @@ void GSDeviceVK::DoStretchRect(GSTexture* sTex, const GSVector4& sRect, const GS
+@@ -2969,6 +3166,19 @@ void GSDeviceVK::DoStretchRect(GSTexture* sTex, const GSVector4& sRect, const GS
  void GSDeviceVK::PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect,
  	PresentShader shader, float shaderTime, Filter filter)
  {
@@ -345,17 +367,122 @@ index fed43ab..c1c66bc 100644
  	DisplayConstantBuffer cb;
  	cb.SetSource(sRect, sTex->GetSize());
  	cb.SetTarget(dRect, dTex ? dTex->GetSize() : GSVector2i(GetWindowWidth(), GetWindowHeight()));
-@@ -4929,6 +5124,9 @@ VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector
+@@ -4927,7 +5137,7 @@ VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector
+ 	return mod;
+ }
  
- VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
+-VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
++bool GSDeviceVK::SetTFXPipeline(const PipelineSelector& p, Vulkan::GraphicsPipelineBuilder& gpb)
  {
+ 	static constexpr std::array<VkPrimitiveTopology, 3> topology_lookup = {{
+ 		VK_PRIMITIVE_TOPOLOGY_POINT_LIST, // Point
+@@ -4947,9 +5157,8 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
+ 	VkShaderModule vs = GetTFXVertexShader(p.vs);
+ 	VkShaderModule fs = GetTFXFragmentShader(pps);
+ 	if (vs == VK_NULL_HANDLE || fs == VK_NULL_HANDLE)
+-		return VK_NULL_HANDLE;
++		return false;
+ 
+-	Vulkan::GraphicsPipelineBuilder gpb;
+ 	SetPipelineProvokingVertex(m_features, gpb);
+ 
+ 	// Common state
+@@ -5044,6 +5253,18 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
+ 	if (m_features.framebuffer_fetch && p.IsRTFeedbackLoop())
+ 		gpb.AddBlendFlags(VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT);
+ 
++	return true;
++}
++
++VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
++{
 +#ifdef PCSX2X6_LIBRETRO
 +	const FrameCosts::Timer frame_cost(FrameCosts::pipelines);
 +#endif
- 	static constexpr std::array<VkPrimitiveTopology, 3> topology_lookup = {{
- 		VK_PRIMITIVE_TOPOLOGY_POINT_LIST, // Point
- 		VK_PRIMITIVE_TOPOLOGY_LINE_LIST, // Line
-@@ -6376,12 +6574,15 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
++	Vulkan::GraphicsPipelineBuilder gpb;
++	if (!SetTFXPipeline(p, gpb))
++		return VK_NULL_HANDLE;
++
+ 	VkPipeline pipeline = gpb.Create(m_device, g_vulkan_shader_cache->GetPipelineCache(true));
+ 	if (pipeline)
+ 	{
+@@ -5062,9 +5283,75 @@ VkPipeline GSDeviceVK::GetTFXPipeline(const PipelineSelector& p)
+ 
+ 	VkPipeline pipeline = CreateTFXPipeline(p);
+ 	m_tfx_pipelines.emplace(p, pipeline);
++#ifdef PCSX2X6_LIBRETRO
++	if (pipeline != VK_NULL_HANDLE)
++	{
++		PipelineList::Add(std::bit_cast<PipelineList::Entry>(p));
++		m_new_pipeline_time = Common::Timer::GetCurrentValue();
++	}
++#endif
+ 	return pipeline;
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++void GSDeviceVK::MakeKnownPipelines()
++{
++	struct Job
++	{
++		PipelineSelector selector;
++		Vulkan::GraphicsPipelineBuilder builder; // (points into itself, so it stays where it is)
++		VkPipeline pipeline = VK_NULL_HANDLE;
++	};
++
++	// Shaders and render passes on this thread: their tables are its own
++	Common::Timer timer;
++	std::vector<std::unique_ptr<Job>> jobs;
++	for (const PipelineList::Entry& entry : PipelineList::Load())
++	{
++		auto job = std::make_unique<Job>();
++		std::memcpy(&job->selector, entry.data(), sizeof(job->selector));
++		if (!m_tfx_pipelines.contains(job->selector) && SetTFXPipeline(job->selector, job->builder))
++			jobs.push_back(std::move(job));
++	}
++	if (jobs.empty())
++		return;
++	const double shaders_ms = timer.GetTimeMilliseconds();
++
++	const VkPipelineCache cache = g_vulkan_shader_cache->GetPipelineCache(true);
++	std::atomic<size_t> next{0};
++	const auto work = [&] {
++		for (size_t i; (i = next.fetch_add(1)) < jobs.size();)
++			jobs[i]->pipeline = jobs[i]->builder.Create(m_device, cache, false);
++	};
++	std::array<std::thread, 5> threads;
++	for (std::thread& thread : threads)
++		thread = std::thread(work);
++	work();
++	for (std::thread& thread : threads)
++		thread.join();
++
++	for (const std::unique_ptr<Job>& job : jobs)
++	{
++		if (job->pipeline != VK_NULL_HANDLE)
++			m_tfx_pipelines.emplace(job->selector, job->pipeline);
++	}
++	Console.WriteLn("%zu GPU pipelines known from earlier made in %.0f ms, %.0f of them for the shaders", jobs.size(),
++		timer.GetTimeMilliseconds(), shaders_ms);
++	m_new_pipeline_time = Common::Timer::GetCurrentValue(); // (the driver's cache may have grown)
++}
++
++void GSDeviceVK::SavePipelines()
++{
++	if (m_save_thread.joinable())
++		m_save_thread.join();
++	m_new_pipeline_time = 0;
++	m_save_thread = std::thread([] {
++		PipelineList::Save();
++		g_vulkan_shader_cache->FlushPipelineCache();
++	});
++}
++#endif
++
+ bool GSDeviceVK::BindDrawPipeline(const PipelineSelector& p)
+ {
+ 	VkPipeline pipeline = GetTFXPipeline(p);
+@@ -6376,12 +6663,15 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
  	pipe.ds = config.ds != nullptr && !config.ps.HasDepthROV();
  	pipe.line_width = config.line_expand;
  	pipe.feedback_loop_flags = FeedbackLoopFlag_None;
@@ -374,10 +501,18 @@ index fed43ab..c1c66bc 100644
  	}
  	if (pipe.ds && !(pipe.feedback_loop_flags & FeedbackLoopFlag_ReadAndWriteDepth))
 diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
-index 647527f..47b84e0 100644
+index 647527f..63f4ce5 100644
 --- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
 +++ b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
-@@ -396,6 +396,15 @@ public:
+@@ -23,6 +23,7 @@
+ #include <thread>
+ #include <vector>
+ 
++namespace Vulkan { class GraphicsPipelineBuilder; }
+ class VKSwapChain;
+ 
+ class GSDeviceVK final : public GSDevice
+@@ -396,6 +397,22 @@ public:
  
  private:
  	std::unique_ptr<VKSwapChain> m_swap_chain;
@@ -389,11 +524,27 @@ index 647527f..47b84e0 100644
 +	u32 m_host_picture = NO_HOST_PICTURE;
 +	GSTextureVK* GetHostPicture(int width, int height);
 +	void CheckHostPicture(GSTextureVK* picture);
++
++	// The pipelines the game used in earlier runs (PipelineList.h) are made at the start, on several threads. Those made
++	// in play are added to the list; it and the driver's cache are saved shortly after, on a thread.
++	void MakeKnownPipelines();
++	void SavePipelines();
++	u64 m_new_pipeline_time = 0; // 0: none since the last save
++	std::thread m_save_thread;
 +#endif
  	bool m_resize_requested = false;
  	bool m_is_presenting = false;
  
-@@ -533,6 +542,11 @@ public:
+@@ -487,6 +504,8 @@ private:
+ 	VkShaderModule GetTFXVertexShader(GSHWDrawConfig::VSSelector sel);
+ 	VkShaderModule GetTFXFragmentShader(const GSHWDrawConfig::PSSelector& sel);
+ 	VkPipeline CreateTFXPipeline(const PipelineSelector& p);
++	/// Everything of a pipeline up to its creation. False when a shader doesn't compile.
++	bool SetTFXPipeline(const PipelineSelector& p, Vulkan::GraphicsPipelineBuilder& gpb);
+ 	VkPipeline GetTFXPipeline(const PipelineSelector& p);
+ 
+ 	VkShaderModule GetUtilityVertexShader(const std::string& source, const char* replace_main);
+@@ -533,6 +552,11 @@ public:
  	/// Returns true if Vulkan is suitable as a default for the devices in the system.
  	static bool IsSuitableDefaultRenderer();
  
@@ -451,7 +602,7 @@ index e094dd9..5dbea9c 100644
  bool Vulkan::LoadVulkanInstanceFunctions(VkInstance instance)
  {
 diff --git a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
-index 5f8b2ba..6d7ea2d 100644
+index 5f8b2ba..97de2a9 100644
 --- a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
 +++ b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
 @@ -134,6 +134,18 @@ namespace dyn_shaderc
@@ -481,6 +632,73 @@ index 5f8b2ba..6d7ea2d 100644
  }
  
  void dyn_shaderc::Close()
+@@ -338,7 +351,8 @@ VkPipelineCache VKShaderCache::GetPipelineCache(bool set_dirty /*= true*/)
+ 	if (m_pipeline_cache == VK_NULL_HANDLE)
+ 		return VK_NULL_HANDLE;
+ 
+-	m_pipeline_cache_dirty |= set_dirty;
++	if (set_dirty)
++		m_pipeline_cache_dirty = true;
+ 	return m_pipeline_cache;
+ }
+ 
+@@ -533,6 +547,10 @@ bool VKShaderCache::FlushPipelineCache()
+ 	if (m_pipeline_cache == VK_NULL_HANDLE || !m_pipeline_cache_dirty || m_pipeline_cache_filename.empty())
+ 		return false;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	m_pipeline_cache_dirty = false; // (first: during play this is a thread's, and the GS thread may make more meanwhile)
++#endif
++
+ 	size_t data_size;
+ 	VkResult res =
+ 		vkGetPipelineCacheData(GSDeviceVK::GetInstance()->GetDevice(), m_pipeline_cache, &data_size, nullptr);
+@@ -557,7 +575,14 @@ bool VKShaderCache::FlushPipelineCache()
+ 	if (!FileSystem::StatFile(m_pipeline_cache_filename.c_str(), &sd) || sd.Size != static_cast<s64>(data_size))
+ 	{
+ 		Console.WriteLn("Writing %zu bytes to '%s'", data_size, m_pipeline_cache_filename.c_str());
++#ifdef PCSX2X6_LIBRETRO
++		// (the app may be closed at any moment)
++		const std::string part = m_pipeline_cache_filename + ".part";
++		if (!FileSystem::WriteBinaryFile(part.c_str(), data.data(), data.size()) ||
++			!FileSystem::RenamePath(part.c_str(), m_pipeline_cache_filename.c_str()))
++#else
+ 		if (!FileSystem::WriteBinaryFile(m_pipeline_cache_filename.c_str(), data.data(), data.size()))
++#endif
+ 		{
+ 			Console.Error("Failed to write pipeline cache to '%s'", m_pipeline_cache_filename.c_str());
+ 			return false;
+@@ -568,7 +593,9 @@ bool VKShaderCache::FlushPipelineCache()
+ 		Console.WriteLn("Skipping updating pipeline cache '%s' due to no changes.", m_pipeline_cache_filename.c_str());
+ 	}
+ 
++#ifndef PCSX2X6_LIBRETRO
+ 	m_pipeline_cache_dirty = false;
++#endif
+ 	return true;
+ }
+ 
+diff --git a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.h b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.h
+index 5a3a851..d4a58e8 100644
+--- a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.h
++++ b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.h
+@@ -7,6 +7,7 @@
+ 
+ #include "common/HashCombine.h"
+ 
++#include <atomic>
+ #include <cstdio>
+ #include <memory>
+ #include <optional>
+@@ -96,7 +97,7 @@ private:
+ 	CacheIndex m_index;
+ 
+ 	VkPipelineCache m_pipeline_cache = VK_NULL_HANDLE;
+-	bool m_pipeline_cache_dirty = false;
++	std::atomic_bool m_pipeline_cache_dirty{false};
+ };
+ 
+ extern std::unique_ptr<VKShaderCache> g_vulkan_shader_cache;
 diff --git a/pcsx2/x86/iR3000A.cpp b/pcsx2/x86/iR3000A.cpp
 index 9be5fe0..acfcd31 100644
 --- a/pcsx2/x86/iR3000A.cpp
@@ -506,7 +724,7 @@ index 9be5fe0..acfcd31 100644
  	u32 link_next_block = 0;
  
 diff --git a/pcsx2/x86/ix86-32/iR5900.cpp b/pcsx2/x86/ix86-32/iR5900.cpp
-index 9ff533e..86f8dc4 100644
+index 9ff533e..ed2945d 100644
 --- a/pcsx2/x86/ix86-32/iR5900.cpp
 +++ b/pcsx2/x86/ix86-32/iR5900.cpp
 @@ -1,6 +1,9 @@
@@ -519,7 +737,23 @@ index 9ff533e..86f8dc4 100644
  #include "Common.h"
  #include "CDVD/CDVD.h"
  #include "DebugTools/Breakpoints.h"
-@@ -2158,6 +2161,9 @@ static bool recSkipTimeoutLoop(s32 reg, bool is_timeout_loop)
+@@ -1895,6 +1898,7 @@ void recompileNextInstruction(bool delayslot, bool swapped_delay_slot)
+ 					// rd is fs
+ 					if ((_Rd_ == 16 && s & 1) || (_Rd_ == 17 && s & 2) || (_Rd_ == 18 && s & 4))
+ 					{
++#ifndef PCSX2X6_LIBRETRO // (the listing goes to a file line by line: 35 ms a block on the PS5, in the middle of a fight)
+ 						std::string disasm;
+ 						Console.Warning("Possible old value used in COP2 code. If the game is broken, please report to https://github.com/pcsx2/pcsx2.");
+ 						for (u32 i = s_pCurBlockEx->startpc; i < s_nEndBlock; i += 4)
+@@ -1905,6 +1909,7 @@ void recompileNextInstruction(bool delayslot, bool swapped_delay_slot)
+ 																							" ",
+ 								memRead32(i), disasm.c_str());
+ 						}
++#endif
+ 						break;
+ 					}
+ 				s &= ~cop2flags(cpuRegs.code);
+@@ -2158,6 +2163,9 @@ static bool recSkipTimeoutLoop(s32 reg, bool is_timeout_loop)
  
  static void recRecompile(const u32 startpc)
  {

@@ -19,6 +19,7 @@
 #include "FrameCosts.h"
 #include "GSDeviceMemory.h"
 
+#include "PipelineList.h"
 #include "VulkanHost.h"
 #include "R3000A.h"
 #include "R5900.h"
@@ -48,6 +49,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cctype>
 #include <cstdarg>
 #include <cstring>
 #include <deque>
@@ -458,22 +460,66 @@ static std::string GameNumber(const std::string_view name) // "NM00004" from a f
 	return "NM" + std::string(name.substr(2, 5));
 }
 
-// The game's disc or hard disk image beside its dongle: a CHD before an ISO, and an ISO before a gzipped one
-static std::string FindMedia(const std::string& folder, const std::string& number)
+// What a dump's name says after the game's number: "NM00019 TE51, Ver.B4 a026051314505a.bin.gz" is set TE51, version B,
+// and "NM00019 TE51 DVD0B [Ver.5.1] (DVD-ROM).iso.gz" is the disc of that version. A first disc has no letter: A.
+struct DumpName
 {
-	std::string found;
-	for (const char* extension : {".chd", ".iso", ".iso.gz"})
+	std::string set;
+	char version = 'A';
+};
+
+static DumpName ReadDumpName(const std::string_view name)
+{
+	DumpName dump;
+	std::string upper(name.substr(std::min<size_t>(name.size(), 7)));
+	std::transform(upper.begin(), upper.end(), upper.begin(), [](char c) { return static_cast<char>(std::toupper(static_cast<unsigned char>(c))); });
+	const size_t start = upper.find_first_not_of(' ');
+	if (start != std::string::npos)
+		dump.set = upper.substr(start, upper.find_first_of(" ,.", start) - start);
+	for (const std::string_view before : {"VER.", "DVD0", "CD0", "HDD0"})
 	{
-		FileSystem::FindResultsArray results;
-		FileSystem::FindFiles(folder.c_str(), "*", FILESYSTEM_FIND_FILES, &results);
-		for (const FILESYSTEM_FIND_DATA& file : results)
+		const size_t at = upper.find(before);
+		if (at != std::string::npos && at + before.size() < upper.size())
 		{
-			const std::string_view name = Path::GetFileName(file.FileName);
-			if (GameNumber(name) == number && StringUtil::EndsWithNoCase(name, extension) && (found.empty() || file.FileName < found))
-				found = file.FileName;
+			const char letter = upper[at + before.size()];
+			if (letter >= 'A' && letter <= 'Z')
+			{
+				dump.version = letter;
+				break;
+			}
 		}
-		if (!found.empty())
-			break;
+	}
+	return dump;
+}
+
+// The game's disc or hard disk image beside its dongle. Of several, one of the dongle's version (a Ver.B dongle's disc is
+// the DVD0B), then of its set (TE51), then a CHD before an ISO and an ISO before a gzipped one, then the first by name.
+static std::string FindMedia(const std::string& dongle, const std::string& number)
+{
+	const DumpName wanted = ReadDumpName(Path::GetFileName(dongle));
+	FileSystem::FindResultsArray results;
+	FileSystem::FindFiles(std::string(Path::GetDirectory(dongle)).c_str(), "*", FILESYSTEM_FIND_FILES, &results);
+	std::string found;
+	int found_score = -1;
+	for (const FILESYSTEM_FIND_DATA& file : results)
+	{
+		const std::string_view name = Path::GetFileName(file.FileName);
+		if (GameNumber(name) != number)
+			continue;
+		int score = 0;
+		if (StringUtil::EndsWithNoCase(name, ".chd"))
+			score = 2;
+		else if (StringUtil::EndsWithNoCase(name, ".iso"))
+			score = 1;
+		else if (!StringUtil::EndsWithNoCase(name, ".iso.gz"))
+			continue;
+		const DumpName disc = ReadDumpName(name);
+		score += (disc.version == wanted.version ? 8 : 0) + (disc.set == wanted.set ? 4 : 0);
+		if (score > found_score || (score == found_score && file.FileName < found))
+		{
+			found = file.FileName;
+			found_score = score;
+		}
 	}
 	return found;
 }
@@ -533,12 +579,13 @@ static bool WriteGame(const std::string& dongle, std::string* acgame, std::strin
 		*error = "The file's name must start with the game's number, such as NM00004.";
 		return false;
 	}
-	const std::string media = FindMedia(std::string(Path::GetDirectory(dongle)), number);
+	const std::string media = FindMedia(dongle, number);
 	if (media.empty())
 	{
 		*error = number + ": its disc or hard disk image (.chd, .iso or .iso.gz) isn't beside the dongle's file.";
 		return false;
 	}
+	Say(RETRO_LOG_INFO, "dongle %s, disc %s", dongle.c_str(), media.c_str());
 	const std::string root = Path::Combine(s_save_dir, "pcsx2x6");
 	const std::string folder = Path::Combine(root, number);
 	const std::string cards = Path::Combine(root, "memcards");
@@ -576,6 +623,9 @@ static bool WriteGame(const std::string& dongle, std::string* acgame, std::strin
 			};
 		}
 	}
+	PipelineList::SetFiles(Path::Combine(root, "cache/pipelines-" + number + ".bin"),
+		Path::Combine(s_assets_dir, "pipelines/" + number + ".bin"));
+
 	*acgame = Path::Combine(root, number + ".acgame");
 	const std::string text = "[game]\ngameid=" + number + "\n\n[data]\nelf=boot.elf\ndongle=" + number + ".ps2\nmediasrc=" + media + "\n";
 	if (!FileSystem::WriteStringToFile(acgame->c_str(), text))

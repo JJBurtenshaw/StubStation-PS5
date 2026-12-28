@@ -51,6 +51,8 @@ cp "$src/bin/resources/GameIndex.yaml" "$assets/"
 cp -r "$src/bin/resources/fonts" "$assets/"
 mkdir -p "$assets/shaders" # (GLSL, compiled as the game runs)
 cp -r "$src/bin/resources/shaders/vulkan" "$src/bin/resources/shaders/common" "$assets/shaders/"
+mkdir -p "$assets/pipelines" # (the GPU pipelines a game is known to use, made as it loads: PipelineList.h)
+cp "$root"/cores/pcsx2x6/lists/*.bin "$assets/pipelines/"
 if [[ ! -d $assets/boot ]]; then
     curl -sSfL -o "$assets/proverb.zip" "$PROVERB_URL"
     rm -rf "$assets/proverb"

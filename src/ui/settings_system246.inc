@@ -56,13 +56,16 @@ static const Row SYSTEM246_PEOPLE[] = {
 
 static const StationSwap STATION_SWAPS[] = {
     DROP(DISPLAY, "Load HD textures"),
+    DROP(DISPLAY, "Upscale filter"), /* (Upscale's, below) */
     DROP(DISPLAY, "Black frame insertion"), /* no black frame insertion until a fixed 120 Hz is known to work */
     DROP(DISPLAY, "BFI intensity"),
-    /* Graphics: Renderer stays (the GPU, or PCSX2X6's software renderer), and Upscale (CPU) for that one */
+    /* Graphics: Renderer stays (the GPU, or PCSX2X6's software renderer). Upscale only ever touched the software
+     * renderer's picture: Internal resolution is the sharpness control */
     SWAP(GRAPHICS, "Internal resolution", SYSTEM246_RES),
     DROP(GRAPHICS, "Precise geometry (PGXP)"),
     DROP(GRAPHICS, "True colour"),
     DROP(GRAPHICS, "Supersampling"),
+    DROP(GRAPHICS, "Upscale"),
     /* Controls: Vibration and Rumble feel stay (the racers' motor boards and wheels shake the controller) */
     DROP(CONTROLS, "Controller"),
     SWAP(CONTROLS, "Left stick as D-pad", SYSTEM246_PADS),
