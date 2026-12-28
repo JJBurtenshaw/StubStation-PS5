@@ -6,3 +6,4 @@ credit1=KonamiStation-PS5 by JJBurtenshaw
 credit2=the Station interface by AngelXex
 logo=station-logo.png
 accent=#d7263d
+systems=Konami's arcade boards, 1989 to 2002
