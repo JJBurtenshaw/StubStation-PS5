@@ -1386,6 +1386,17 @@ static struct
     bool sandboxed;
 } scan_async;
 
+#if defined(STATION_TRIFORCE)
+/* The folders of the last scan: a MAME set's CHD can be in another one than its zip (cores/dolphin asks) */
+static char known_folders[SCAN_ROOTS_MAX][SCAN_PATH_MAX];
+static int known_folder_count;
+
+const char *game_folder(int index)
+{
+    return index >= 0 && index < known_folder_count ? known_folders[index] : NULL;
+}
+#endif
+
 static int rescan_thread(void *unused)
 {
     (void)unused;
@@ -1730,6 +1741,10 @@ void app_rescan(void)
     }
     for (int n = 0; n < shared_count; ++n)
         roots[root_count++] = nfs_roots[n];
+#if defined(STATION_TRIFORCE)
+    for (known_folder_count = 0; known_folder_count < root_count; ++known_folder_count)
+        str_copy(known_folders[known_folder_count], sizeof(known_folders[0]), roots[known_folder_count]);
+#endif
     char index[SwanStationPS5_PATH_MAX];
     path_join(index, sizeof(index), app.paths.root, "library.txt");
     char serials[SwanStationPS5_PATH_MAX];

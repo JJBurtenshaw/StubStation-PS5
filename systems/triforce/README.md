@@ -33,7 +33,7 @@ These are the games Dolphin knows; how well each plays is Dolphin's.
   **[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus)**, loaded at every boot.
 - **An FTP client**, such as FileZilla with etaHEN's FTP server on port 2121.
 - **Your own dumps**: a decrypted disc image (`.iso`, `.gcm`, `.rvz`, `.ciso`, `.gcz`, `.wia`), or MAME's set of a GD-ROM
-  game, its zip with its disc's `.chd`. MAME's Mario Kart Arcade GP and F-Zero AX Monster Ride sets are flash dumps
+  game, its zip with its disc's `.chd` (Redump's `.cue` and `.bin` files do too). MAME's Mario Kart Arcade GP and F-Zero AX Monster Ride sets are flash dumps
   Dolphin doesn't start: those games need a disc image.
 - No BIOS. `segaboot.gcm`, the board's firmware, adds the test menu.
 
@@ -47,6 +47,7 @@ These are the games Dolphin knows; how well each plays is Dolphin's.
    /data/TriforceStation/games/vs4.zip
    /data/TriforceStation/games/vs4/gdt-0015a.chd
    ```
+   The `vs4` folder can be in another games folder or NFS share than `vs4.zip`, such as MAME's `chds`.
 4. Start TriforceStation again.
 
 Several copies of a game (its regions, by the names of their files: `(USA)`, `(Japan)`) are one game on the shelf, which

@@ -916,6 +916,9 @@ static struct retro_system_av_info av_info;
 static struct retro_disk_control_ext_callback disk;
 static bool disk_available;
 static bool loaded;
+#if defined(STATION_TRIFORCE)
+static char triforce_core_message[256]; /* what the core said while a game was loading: host_load shows it */
+#endif
 static volatile bool core_stopped; /* the core stopped the game on an error it can't go on from (host_core_stopped) */
 #if defined(STATION_EMU_THREAD)
 /* The emulation thread (host_run_frame): while it runs a frame, the core's callbacks land here instead */
@@ -2979,7 +2982,10 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         if (msg && msg[0]) /* the core has few, each for the player (cores/dolphin, show_message): why a game won't start,
                             * F-Zero AX's wheel adjustment */
         {
-            app_toast_for(msg, strlen(msg) > 90 ? 15.0f : 6.0f);
+            if (!loaded)
+                str_copy(triforce_core_message, sizeof(triforce_core_message), msg); /* host_load shows it */
+            else
+                app_toast_for(msg, strlen(msg) > 90 ? 15.0f : 6.0f);
             return true;
         }
 #endif
@@ -4539,6 +4545,9 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 #if defined(STATION_ODIN)
     odin_core_message[0] = '\0';
 #endif
+#if defined(STATION_TRIFORCE)
+    triforce_core_message[0] = '\0';
+#endif
     if (!load_game_drawing(&info))
     {
         snprintf(error, error_size, "%s",
@@ -4547,6 +4556,10 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 #if defined(STATION_ODIN)
         if (odin_core_message[0])
             snprintf(error, error_size, "%s", odin_core_message);
+#endif
+#if defined(STATION_TRIFORCE)
+        if (triforce_core_message[0])
+            snprintf(error, error_size, "%s", triforce_core_message);
 #endif
 #if defined(STATION_MD)
         if (md_core_message[0])
@@ -4579,6 +4592,10 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
     core->get_system_av_info(&av_info);
     apply_devices(settings); /* again, in case loading changed them */
     loaded = true;
+#if defined(STATION_TRIFORCE)
+    if (triforce_core_message[0])
+        app_toast_for(triforce_core_message, 10.0f);
+#endif
 #if defined(STATION_KEYBOARD)
     keyboard_game = naomi_game_keyboard(loading_path);
     memset(keyboard_held, 0, sizeof(keyboard_held));

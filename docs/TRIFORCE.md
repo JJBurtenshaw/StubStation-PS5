@@ -4,7 +4,7 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.9. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
+**State: 0.1.10. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
 Arcade GP 2 (USA) since 0.1.7**, both Mario Karts at full speed at 4x resolution (5 ms and 2.5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
 picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
 memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
@@ -33,6 +33,13 @@ loaded after starting again. It stopped at "CAMERA ERROR" as the first game did.
 "Skip Link Check" are applied by themselves (`SkipMarioKartGP2BootCheck` in `HW/Triforce/MarioKartGP.cpp`), so it doesn't
 count 60 seconds looking for other cabinets either. They are for the revisions of 2007/02/07 (USA) and 2007/02/06
 (Japan, not tried): another gets the board's switch instead, which hasn't been tried with this game, and the log says so.
+
+**Virtua Striker 4 Ver.2006 (Japan, Rev D)**, on the same PC (0.1.10), from Redump's `.cue` and `.bin` files and from a
+CHD, with the key in MAME's `vs42006.zip`: a coin, the team selection, a match with the stick, passes and tackles, sound,
+and a state saved in the match and loaded. Three things stood in its way at a first start: a warning about the board's
+version, until its backup memory has one (written before it starts); its levers to be adjusted, both players' (the app
+does it, `levers_moved` in the core); and all the way up on a stick taken as all the way down, which Dolphin's own lever
+values allowed. It refuses Dolphin's blank IC card ("Invalid card"), so it runs without cards.
 
 From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
 made-up MAME-style set, in a folder with a space in its name.
@@ -81,7 +88,10 @@ Reset start the app again (`STATION_RESTART_TO_RESET`), as in ChihiroStation. Sa
 - **Disc images** Dolphin reads, decrypted: `.iso`, `.gcm`, `.rvz`, `.ciso`, `.gcz`, `.wia`. The shelf knows a game by
   the title in its file's name.
 - **MAME's GD-ROM sets**: `vs4.zip` (its PIC, the disc's key) with `vs4/gdt-0015a.chd` beside it, or in a `chds` folder
-  beside the ROMs folder.
+  beside the ROMs folder, or in any other games folder or share (`vs4/` in it). Redump's `.cue` and `.bin` files do in
+  the CHD's place; the `.cue` is a game of its own too, with the MAME zip beside it, a folder above or in a games folder.
+  When the disc, the zip or the right key is missing, the message says which. A set that can't be loaded doesn't keep the
+  next game from starting.
 - MAME's **Mario Kart Arcade GP**, **GP 2** and **F-Zero AX Monster Ride** sets are dumps of the board's flash memory,
   which Dolphin doesn't start: those games need a disc image.
 

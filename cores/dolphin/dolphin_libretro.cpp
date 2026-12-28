@@ -72,6 +72,7 @@
 #include "Core/PowerPC/PowerPC.h"
 #include "Core/State.h"
 #include "Core/System.h"
+#include "DiscIO/TriforceGDBlob.h"
 #include "InputCommon/GCPadStatus.h"
 #include "UICommon/UICommon.h"
 #include "VideoCommon/Statistics.h"
@@ -88,6 +89,7 @@
 
 /* the app's steering wheel (src/platform/ps5_wheel_game.c) */
 extern "C" bool plat_wheel_read(int* steer, int* gas, int* brake);
+extern "C" const char* game_folder(int index); /* the folders the app looks for games in (src/main.c); null past the last */
 extern "C" void plat_wheel_force(bool on, int spring, int center, int damper, int push, int shake,
                                  int shake_period);
 
@@ -109,6 +111,7 @@ retro_log_printf_t log_cb;
 const retro_hw_render_interface_vulkan* vk;
 std::unique_ptr<BootParameters> g_boot;  // the game, until the host's device is there
 bool g_ui_common_up;
+bool g_booted; // a game has gone on to its start: the process is for it alone
 std::atomic<bool> g_started;   // BootCore went well
 std::atomic<bool> g_picture;   // the game's first picture came
 std::atomic<bool> g_failed;
@@ -387,12 +390,49 @@ void buttons_load()
 
 std::mutex g_pads_mutex;
 std::array<GCPadStatus, PLAYERS> g_pads;
+std::atomic<int> g_levers = -1; // Virtua Striker 4 Ver. 2006's first start: its fields so far; -1: not that, or over
+
+/* Its first start waits at a screen for both players' levers to be moved all the way and then Start, and one player has
+ * no second lever: this does it, some 17 seconds in. */
+constexpr int LEVERS_FROM = 1040;
+constexpr int LEVERS_STEP = 80; /* of fields: half of them held, half let go */
+constexpr int LEVERS_START = LEVERS_FROM + 5 * LEVERS_STEP;
+constexpr int LEVERS_OVER = LEVERS_START + LEVERS_STEP;
+
+GCPadStatus levers_moved(int field)
+{
+  GCPadStatus pad{};
+  pad.stickX = pad.stickY = pad.substickX = pad.substickY = 0x80;
+  if (field % LEVERS_STEP >= LEVERS_STEP / 2)
+    return pad;
+  switch ((field - LEVERS_FROM) / LEVERS_STEP)
+  {
+  case 0:
+    pad.stickY = 0; /* down */
+    break;
+  case 1:
+    pad.stickY = 0xff;
+    break;
+  case 2:
+    pad.stickX = 0;
+    break;
+  case 3:
+    pad.stickX = 0xff;
+    break;
+  case 5:
+    pad.button = PAD_BUTTON_START;
+    break;
+  }
+  return pad;
+}
 
 /* On Dolphin's CPU thread, as the I/O board is read */
 GCPadStatus pad_status(int port)
 {
   if (port < 0 || port >= PLAYERS)
     return {};
+  if (const int field = g_levers; field >= LEVERS_FROM)
+    return levers_moved(field);
   const std::lock_guard lock(g_pads_mutex);
   return g_pads[port];
 }
@@ -822,8 +862,17 @@ void watch_stall(bool finished)
 constexpr int ADJUSTMENT_FIELDS = 2600;
 int g_adjustment = -1; // the fields until then; -1: nothing to say
 
+/* (kept beside the backup memory, once the levers are adjusted) */
+std::string levers_file(const std::string& game_id)
+{
+  return File::GetUserPath(D_TRIUSER_IDX) + "levers_" + game_id;
+}
+
 void adjustment_expect(const std::string& game_id)
 {
+  const std::string title = game_id.substr(1, 2);
+  if ((title == "LJ" || title == "LK" || title == "LL") && !File::Exists(levers_file(game_id)))
+    g_levers = 0;
   if (game_id.substr(1, 2) == "GG" &&
       !File::Exists(File::GetUserPath(D_TRIUSER_IDX) + "tribackup_" + game_id + ".bin"))
     g_adjustment = ADJUSTMENT_FIELDS;
@@ -831,6 +880,17 @@ void adjustment_expect(const std::string& game_id)
 
 void adjustment_field()
 {
+  if (g_levers >= 0)
+  {
+    const int field = ++g_levers;
+    if (field == LEVERS_FROM - 60)
+      show_message("First start: the levers are being adjusted for you. It takes a few seconds.", 480);
+    if (field >= LEVERS_OVER)
+    {
+      g_levers = -1;
+      File::WriteStringToFile(levers_file(SConfig::GetInstance().GetGameID()), "adjusted");
+    }
+  }
   if (g_adjustment >= 0 && --g_adjustment < 0)
   {
     show_message("First start: move the left stick all the way up, down, left and right, press L2 and R2 all the "
@@ -949,6 +1009,7 @@ void context_reset()
   look_install();
   Pad::SetHostStatusFunction(pad_status);
 
+  g_booted = true;
   WindowSystemInfo wsi;
   wsi.type = WindowSystemType::Headless;
   if (!BootManager::BootCore(system_(), std::move(g_boot), wsi))
@@ -1088,7 +1149,7 @@ void retro_get_system_info(retro_system_info* info)
   *info = {};
   info->library_name = "Dolphin (Triforce)";
   info->library_version = "TriforceStation";
-  info->valid_extensions = "iso|gcm|rvz|ciso|gcz|wia|zip|chd";
+  info->valid_extensions = "iso|gcm|rvz|ciso|gcz|wia|zip|chd|cue";
   info->need_fullpath = true;
   info->block_extract = true;
 }
@@ -1105,17 +1166,9 @@ void retro_get_system_av_info(retro_system_av_info* info)
   info->timing.sample_rate = SAMPLE_RATE;
 }
 
-bool retro_load_game(const retro_game_info* game)
+/* Dolphin's own start, before any game's */
+static void start_dolphin()
 {
-  if (!game || !game->path)
-    return false;
-  if (g_ui_common_up)
-  {
-    say("a game has run in this process already"); /* (the header) */
-    return false;
-  }
-  say("loading %s", game->path);
-
   const char* saves = nullptr;
   if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) || !saves)
     saves = DOLPHIN_DATA_ROOT;
@@ -1148,11 +1201,33 @@ bool retro_load_game(const retro_game_info* game)
   wsi.type = WindowSystemType::Headless;
   UICommon::InitControllers(wsi);
   install_firmware();
+}
+
+bool retro_load_game(const retro_game_info* game)
+{
+  if (!game || !game->path)
+    return false;
+  if (g_booted)
+  {
+    say("a game has run in this process already"); /* (the header) */
+    return false;
+  }
+  say("loading %s", game->path);
+  if (!g_ui_common_up)
+    start_dolphin(); /* once: it stays up when a game can't be loaded, for the next one */
+
+  std::vector<std::string> folders;
+  while (const char* const folder = game_folder(static_cast<int>(folders.size())))
+    folders.emplace_back(folder);
+  DiscIO::TriforceGDReader::SetMoreFolders(std::move(folders));
 
   g_boot = BootParameters::GenerateFromFile(std::string(game->path));
   if (!g_boot)
   {
-    show_message("This isn't a Triforce game Dolphin can read: a disc image, or a MAME set with its CHD.");
+    const std::string problem = DiscIO::TriforceGDReader::TakeProblem();
+    show_message(problem.empty() ? "This isn't a Triforce game Dolphin can read: a disc image, or a MAME set with its CHD." :
+                                   problem.c_str(),
+                 600);
     return false;
   }
   if (const auto* const disc = std::get_if<BootParameters::Disc>(&g_boot->parameters);
@@ -1191,7 +1266,7 @@ bool retro_load_game_special(unsigned, const retro_game_info*, size_t)
 void retro_unload_game(void)
 {
   g_boot.reset();
-  if (!g_ui_common_up)
+  if (!g_booted)
     return;
 
   if (g_started)

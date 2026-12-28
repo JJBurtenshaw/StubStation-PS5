@@ -879,7 +879,7 @@ index 0d66890d2b..8e23683341 100644
    memInfo.dwLength = sizeof(MEMORYSTATUSEX);
    GlobalMemoryStatusEx(&memInfo);
 diff --git a/Source/Core/Core/Boot/Boot.cpp b/Source/Core/Core/Boot/Boot.cpp
-index e6ce8accfd..a7627c8e37 100644
+index e6ce8accfd..2274af80c4 100644
 --- a/Source/Core/Core/Boot/Boot.cpp
 +++ b/Source/Core/Core/Boot/Boot.cpp
 @@ -242,7 +242,7 @@ std::unique_ptr<BootParameters> BootParameters::GenerateFromFile(std::vector<std
@@ -887,7 +887,7 @@ index e6ce8accfd..a7627c8e37 100644
    static const std::unordered_set<std::string> disc_image_extensions = {
        {".gcm", ".bin", ".iso", ".tgc", ".wbfs", ".ciso", ".gcz", ".wia", ".rvz", ".nfs", ".dol",
 -       ".elf"}};
-+       ".elf", ".zip", ".chd"}};
++       ".elf", ".zip", ".chd", ".cue"}};
    if (disc_image_extensions.contains(extension))
    {
      std::unique_ptr<DiscIO::VolumeDisc> disc = DiscIO::CreateDiscForCore(path);
@@ -1026,10 +1026,19 @@ index 0b3475ac31..7cba42aad2 100644
          }
  
 diff --git a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp b/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
-index c285d69189..6eefb0ca6f 100644
+index c285d69189..8a1267c1ef 100644
 --- a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
 +++ b/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
-@@ -50,14 +50,14 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
+@@ -3,6 +3,8 @@
+ 
+ #include "Core/HW/EXI/EXI_DeviceBaseboard.h"
+ 
++#include <algorithm>
++#include <array>
+ #include <numeric>
+ #include <string>
+ 
+@@ -50,14 +52,14 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
    std::string backup_filename(fmt::format("{}tribackup_{}.bin", File::GetUserPath(D_TRIUSER_IDX),
                                            SConfig::GetInstance().GetGameID()));
  
@@ -1047,7 +1056,7 @@ index c285d69189..6eefb0ca6f 100644
    {
      PanicAlertFmt("Failed to open {}\nFile might be in use.", backup_filename.c_str());
  
-@@ -66,7 +66,7 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
+@@ -66,14 +68,36 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
      backup_filename = fmt::format("{}tribackup_tmp_{}{}.bin", File::GetUserPath(D_TRIUSER_IDX),
                                    rand(), SConfig::GetInstance().GetGameID());
  
@@ -1056,7 +1065,36 @@ index c285d69189..6eefb0ca6f 100644
    }
  
    // Virtua Striker 4 and Gekitou Pro Yakyuu need a higher FIRM version
-@@ -88,9 +88,8 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
+   // Which is read from the backup data?!
+   if (AMMediaboard::GetGameType() == AMMediaboard::VirtuaStriker4 ||
++      AMMediaboard::GetGameType() == AMMediaboard::VirtuaStriker4_2006 ||
+       AMMediaboard::GetGameType() == AMMediaboard::GekitouProYakyuu)
+   {
++    // TriforceStation: without a backup, the games stop at a warning about the version on their first start, once they
++    // have written this block (twice) without one. They get it before that.
++    if (m_backup.GetSize() == 0)
++    {
++      std::array<u8, 0x200> block{};
++      constexpr std::array<u8, 12> header{'A', 'C', 'B', 'U', '0', '0', '0', '1', 0x00, 0x7d, 0, 0};
++      constexpr std::array<u8, 20> settings{0x63, 0x09, 0x04, 0, 1, 1, 1, 0, 1, 1,
++                                            0,    1,    1,    1, 1, 1, 1, 1, 1, 1};
++      constexpr std::array<u8, 6> unknown{0x20, 0x0e, 0x1a, 0xff, 0xff, 0xff};
++      std::ranges::copy(header, block.begin());
++      block[0x0c] = 1;
++      std::ranges::copy(settings, block.begin() + 0x1c);
++      for (const u32 offset : {0x47, 0x57, 0x67, 0x77})
++        block[offset] = 1;
++      std::ranges::copy(unknown, block.begin() + 0xbc);
++      m_backup.Seek(0);
++      m_backup.WriteBytes(block.data(), block.size());
++      m_backup.WriteBytes(block.data(), block.size());
++      m_backup.Seek(0);
++    }
++
+     const u64 backup_size = m_backup.GetSize();
+     if (backup_size >= 0x20C + 0x1F4)
+     {
+@@ -88,9 +112,8 @@ CEXIBaseboard::CEXIBaseboard(Core::System& system) : IEXIDevice(system)
        Common::BitCastPtr<u16>(data.data() + 0x0A) = Common::swap16(CheckSum(&data[0xC], 0x1F4));
        Common::BitCastPtr<u16>(data.data() + 0x20A) = Common::swap16(CheckSum(&data[0x20C], 0x1F4));
  
@@ -1067,7 +1105,7 @@ index c285d69189..6eefb0ca6f 100644
      }
    }
  }
-@@ -138,9 +137,8 @@ void CEXIBaseboard::DMAWrite(u32 addr, u32 size)
+@@ -138,9 +161,8 @@ void CEXIBaseboard::DMAWrite(u32 addr, u32 size)
    }
    NOTICE_LOG_FMT(SP1, "AM-BB: COMMAND: Backup DMA Write: {:08x} {:x}", addr, size);
  
@@ -1078,7 +1116,7 @@ index c285d69189..6eefb0ca6f 100644
  }
  
  void CEXIBaseboard::DMARead(u32 addr, u32 size)
-@@ -157,7 +155,7 @@ void CEXIBaseboard::DMARead(u32 addr, u32 size)
+@@ -157,7 +179,7 @@ void CEXIBaseboard::DMARead(u32 addr, u32 size)
    }
    NOTICE_LOG_FMT(SP1, "AM-BB: COMMAND: Backup DMA Read: {:08x} {:x}", addr, size);
  
@@ -1087,7 +1125,7 @@ index c285d69189..6eefb0ca6f 100644
    m_backup.ReadBytes(span.data(), size);
  }
  
-@@ -198,14 +196,13 @@ void CEXIBaseboard::TransferByte(u8& byte)
+@@ -198,14 +220,13 @@ void CEXIBaseboard::TransferByte(u8& byte)
      case BackupOffsetSet:
        m_backup_offset = (m_command[1] << 8) | m_command[2];
        DEBUG_LOG_FMT(SP1, "AM-BB: COMMAND: BackupOffsetSet:{:04x}", m_backup_offset);
@@ -1234,6 +1272,50 @@ index 18688336e2..3b9ad4f85e 100644
  // FFB wheel used by FZeroAX and FZeroAXMonster.
  class FZeroAXSteeringWheel final : public SerialDevice
  {
+diff --git a/Source/Core/Core/HW/Triforce/IOPorts.cpp b/Source/Core/Core/HW/Triforce/IOPorts.cpp
+index a393987d0f..824d6525ac 100644
+--- a/Source/Core/Core/HW/Triforce/IOPorts.cpp
++++ b/Source/Core/Core/HW/Triforce/IOPorts.cpp
+@@ -220,8 +220,11 @@ void VirtuaStriker4Common_IOAdapter::Update()
+   if (is_slot_a_locked)
+   {
+     // If slot A is locked, insert slot B.
+-    if (m_card_readers[1]->IsReadyToInsertCard())
++    if (AMMediaboard::GetGameType() != AMMediaboard::VirtuaStriker4_2006 &&
++        m_card_readers[1]->IsReadyToInsertCard())
++    {
+       m_card_readers[1]->InsertCard();
++    }
+   }
+   else
+   {
+@@ -230,9 +233,13 @@ void VirtuaStriker4Common_IOAdapter::Update()
+       m_card_readers[1]->EjectCard();
+   }
+ 
+-  // Insert slot A.
+-  if (m_card_readers[0]->IsReadyToInsertCard())
++  // Insert slot A. VS4_2006 refuses our blank card ("Invalid card") and asks for another one again and again, over its
++  // team selection: it's played without one.
++  if (AMMediaboard::GetGameType() != AMMediaboard::VirtuaStriker4_2006 &&
++      m_card_readers[0]->IsReadyToInsertCard())
++  {
+     m_card_readers[0]->InsertCard();
++  }
+ 
+   const auto analog_inputs = io_ports->GetAnalogInputs();
+ 
+@@ -275,7 +282,9 @@ void VirtuaStriker4Common_IOAdapter::Update()
+       switch_inputs[1] |= 0x40;
+ 
+     // Movement
+-    analog_inputs[(2 * i) + 0] = Common::ExpandValue<u16>(0xff - pad_status.stickY, 8);
++    // The game takes 0x80 minus the vertical value as a signed byte: at 0, all the way up would be all the way down.
++    analog_inputs[(2 * i) + 0] =
++        Common::ExpandValue<u16>(std::max(0xff - pad_status.stickY, 1), 8);
+     analog_inputs[(2 * i) + 1] = Common::ExpandValue<u16>(pad_status.stickX, 8);
+   }
+ }
 diff --git a/Source/Core/Core/HW/Triforce/MarioKartGP.cpp b/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
 index 9b7d2cb0ef..8aaaf2867a 100644
 --- a/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
@@ -1634,7 +1716,7 @@ index e1bf3384a1..b571e513c8 100644
  void SaveFirstSaved(Core::System& system);
  void UndoSaveState(Core::System& system);
 diff --git a/Source/Core/DiscIO/Blob.cpp b/Source/Core/DiscIO/Blob.cpp
-index aad8b60b5e..0e6e889d4c 100644
+index aad8b60b5e..d9531312e5 100644
 --- a/Source/Core/DiscIO/Blob.cpp
 +++ b/Source/Core/DiscIO/Blob.cpp
 @@ -20,6 +20,7 @@
@@ -1654,12 +1736,14 @@ index aad8b60b5e..0e6e889d4c 100644
    case BlobType::SPLIT_PLAIN:
      return translate_str("Multi-part ISO");
    default:
-@@ -227,6 +230,9 @@ std::unique_ptr<BlobReader> CreateBlobReader(const std::string& filename)
+@@ -227,6 +230,11 @@ std::unique_ptr<BlobReader> CreateBlobReader(const std::string& filename)
  
    switch (magic)
    {
 +  case ZIP_MAGIC:
 +  case CHD_MAGIC:
++  case CUE_MAGIC:
++  case REM_CUE_MAGIC:
 +    return TriforceGDReader::Create(filename);
    case CISO_MAGIC:
      return CISOFileReader::Create(std::move(file));
@@ -1699,10 +1783,10 @@ index bfec96dd9d..0dfacc05e8 100644
    pugixml
 diff --git a/Source/Core/DiscIO/TriforceGDBlob.cpp b/Source/Core/DiscIO/TriforceGDBlob.cpp
 new file mode 100644
-index 0000000000..a6dedfee03
+index 0000000000..aa1850895e
 --- /dev/null
 +++ b/Source/Core/DiscIO/TriforceGDBlob.cpp
-@@ -0,0 +1,701 @@
+@@ -0,0 +1,891 @@
 +// Copyright 2026 Dolphin Emulator Project
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
@@ -1712,10 +1796,14 @@ index 0000000000..a6dedfee03
 +#include <cstdio>
 +#include <cstring>
 +#include <filesystem>
++#include <iterator>
 +#include <optional>
 +#include <span>
 +#include <string_view>
++#include <utility>
 +#include <vector>
++
++#include <fmt/format.h>
 +
 +#include <libchdr/cdrom.h>
 +#include <libchdr/chd.h>
@@ -1726,6 +1814,7 @@ index 0000000000..a6dedfee03
 +#include "Common/Align.h"
 +#include "Common/FileSearch.h"
 +#include "Common/FileUtil.h"
++#include "Common/IOFile.h"
 +#include "Common/Logging/Log.h"
 +#include "Common/MinizipUtil.h"
 +#include "Common/ScopeGuard.h"
@@ -2008,6 +2097,15 @@ index 0000000000..a6dedfee03
 +public:
 +  static std::shared_ptr<GDImage> Open(const std::string& path)
 +  {
++    if (IsCue(path))
++    {
++      std::shared_ptr<GDImage> image{new GDImage(nullptr)};
++      if (image->ReadCue(path))
++        return image;
++      ERROR_LOG_FMT(DISCIO, "{}: not a GD-ROM, or a file it names is missing", path);
++      return nullptr;
++    }
++
 +    chd_file* chd = nullptr;
 +    if (const chd_error error = chd_open(path.c_str(), CHD_OPEN_READ, nullptr, &chd);
 +        error != CHDERR_NONE)
@@ -2025,7 +2123,17 @@ index 0000000000..a6dedfee03
 +    return image;
 +  }
 +
-+  ~GDImage() { chd_close(m_chd); }
++  ~GDImage()
++  {
++    if (m_chd)
++      chd_close(m_chd);
++  }
++
++  static bool IsCue(std::string path)
++  {
++    Common::ToLower(&path);
++    return path.ends_with(".cue");
++  }
 +
 +  // The sector's 2,048 bytes of data
 +  bool ReadSector(u32 sector, u8* out)
@@ -2036,10 +2144,12 @@ index 0000000000..a6dedfee03
 +    if (track == m_tracks.end())
 +      return false;
 +
++    const std::lock_guard lock(m_mutex);
++    if (!m_chd)
++      return ReadFromFile(*track, sector - track->first_sector, out);
++
 +    const u32 chd_sector = track->first_chd_sector + (sector - track->first_sector);
 +    const u32 hunk = chd_sector / m_sectors_per_hunk;
-+
-+    const std::lock_guard lock(m_mutex);
 +    if (m_loaded_hunk != hunk)
 +    {
 +      m_loaded_hunk.reset();
@@ -2061,6 +2171,9 @@ index 0000000000..a6dedfee03
 +    u32 sector_count;
 +    u32 first_chd_sector;
 +    u32 data_offset;  // of the data in the sector
++    // Without a CHD, the track's own file
++    std::string path{};
++    u32 sector_size = 0;
 +  };
 +
 +  explicit GDImage(chd_file* chd) : m_chd(chd) {}
@@ -2109,9 +2222,82 @@ index 0000000000..a6dedfee03
 +    return !m_tracks.empty();
 +  }
 +
++  // A cue sheet with a file for each track, as Redump has the discs
++  bool ReadCue(const std::string& cue_path)
++  {
++    std::string text;
++    if (!File::ReadFileToString(cue_path, text))
++      return false;
++
++    const std::filesystem::path folder = StringToPath(cue_path).parent_path();
++    std::string file;
++    u32 sector = 0;
++    for (const std::string& line : SplitString(text, '\n'))
++    {
++      if (const std::size_t first = line.find('"'); line.find("FILE") < first)
++      {
++        const std::size_t last = line.rfind('"');
++        if (last != std::string::npos && last > first)
++          file = PathToString(folder / StringToPath(line.substr(first + 1, last - first - 1)));
++        continue;
++      }
++      int number = 0;
++      char type[32]{};
++      if (std::sscanf(line.c_str(), " TRACK %d %31s", &number, type) != 2)
++        continue;
++
++      const std::string_view kind(type);
++      const u32 sector_size = kind.ends_with("/2048") ? 2048 : 2352;
++      const u64 size = File::GetSize(file);
++      if (size < sector_size)
++      {
++        ERROR_LOG_FMT(DISCIO, "{}: missing or empty", file);
++        return false;
++      }
++      if (number == 3)
++        sector = HIGH_DENSITY_AREA;
++      const u32 sectors = static_cast<u32>(size / sector_size);
++      if (kind.starts_with("MODE1"))
++        m_tracks.push_back({sector, sectors, 0, sector_size == 2352 ? 16u : 0u, file, sector_size});
++      sector += sectors;
++    }
++    return !m_tracks.empty();
++  }
++
++  bool ReadFromFile(const Track& track, u32 sector, u8* out)
++  {
++    // Several at a time: the file can be on a slow share.
++    constexpr u32 SECTORS_AT_ONCE = 32;
++    const u32 first = sector - sector % SECTORS_AT_ONCE;
++    if (m_loaded_hunk != first || m_open_path != track.path)
++    {
++      m_loaded_hunk.reset();
++      if (m_open_path != track.path)
++      {
++        if (!m_file.Open(track.path, "rb"))
++          return false;
++        m_open_path = track.path;
++      }
++      const u32 count = std::min(SECTORS_AT_ONCE, track.sector_count - first);
++      m_hunk.resize(std::size_t{SECTORS_AT_ONCE} * track.sector_size);
++      if (!m_file.Seek(s64{first} * track.sector_size, File::SeekOrigin::Begin) ||
++          !m_file.ReadBytes(m_hunk.data(), std::size_t{count} * track.sector_size))
++      {
++        m_file.ClearError();
++        return false;
++      }
++      m_loaded_hunk = first;
++    }
++    std::memcpy(out, m_hunk.data() + (sector - first) * track.sector_size + track.data_offset,
++                TriforceGDReader::SECTOR_SIZE);
++    return true;
++  }
++
 +  static constexpr u32 HIGH_DENSITY_AREA = 45000;
 +
-+  chd_file* m_chd;
++  chd_file* m_chd;  // null: the tracks are in files of their own
++  File::IOFile m_file;
++  std::string m_open_path;
 +  std::vector<Track> m_tracks;
 +  std::vector<u8> m_hunk;
 +  std::optional<u32> m_loaded_hunk;
@@ -2225,47 +2411,96 @@ index 0000000000..a6dedfee03
 +  return pics;
 +}
 +
-+std::string FirstCHDIn(const std::string& folder)
++std::vector<std::string> s_more_folders;
++std::string s_problem;
++
++// The disc images in a set's folder: CHDs first, then cue sheets
++void AddImagesIn(const std::filesystem::path& folder, std::vector<std::string>* images)
 +{
-+  if (!File::IsDirectory(folder))
-+    return {};
-+  std::vector<std::string> files = Common::DoFileSearch(folder, ".chd");
-+  std::ranges::sort(files);
-+  return files.empty() ? std::string{} : files.front();
++  if (!File::IsDirectory(PathToString(folder)))
++    return;
++  for (const char* const extension : {".chd", ".cue"})
++  {
++    std::vector<std::string> files = Common::DoFileSearch(PathToString(folder), extension);
++    std::ranges::sort(files);
++    images->insert(images->end(), files.begin(), files.end());
++  }
 +}
 +
-+// MAME's places for a set's CHD
-+std::string FindCHD(const std::string& zip_path)
++// MAME's places for a set's CHD, then the same ones in the other folders of games
++std::vector<std::string> FindImages(const std::string& zip_path)
 +{
 +  const std::filesystem::path zip = StringToPath(zip_path);
 +  const std::filesystem::path folder = zip.parent_path();
 +  const std::filesystem::path set = zip.stem();
 +
-+  if (std::string chd = FirstCHDIn(PathToString(folder / set)); !chd.empty())
-+    return chd;
++  std::vector<std::string> images;
++  const auto look_in = [&](const std::filesystem::path& in) {
++    AddImagesIn(in / set, &images);
++    for (const char* const extension : {".chd", ".cue"})
++    {
++      const std::string beside = PathToString(in / set) + extension;
++      if (File::Exists(beside))
++        images.push_back(beside);
++    }
++  };
++
++  look_in(folder);
 +  for (const char* const name : {"chds", "chd", "CHDs", "CHD"})
 +  {
-+    if (std::string chd = FirstCHDIn(PathToString(folder.parent_path() / name / set)); !chd.empty())
-+      return chd;
++    if (images.empty())
++      look_in(folder.parent_path() / name);
 +  }
-+  const std::string beside = PathToString(folder / set) + ".chd";
-+  return File::Exists(beside) ? beside : std::string{};
++  for (const std::string& more : s_more_folders)
++  {
++    if (images.empty())
++      look_in(StringToPath(more));
++    for (const char* const name : {"chds", "chd", "CHDs", "CHD"})
++    {
++      if (images.empty())
++        look_in(StringToPath(more) / name);
++    }
++  }
++  return images;
 +}
 +
-+std::string FindZip(const std::string& chd_path)
++// MAME's names of the GD-ROM games' sets
++constexpr const char* SETS[] = {
++    "avalnc12", "avalnc13", "avalnc25", "avalnc25a", "avalns12", "avalns13", "avalns25", "avalns25a",
++    "avalon20", "avalonc",  "avalonca", "avaloncc",  "avalonce", "avaloncf", "avalons",  "avalonsa",
++    "avalonsc", "avalonse", "avalonsf", "fzeroax",   "fzeroaxc", "fzeroaxd", "gekpurya", "gekpuryb",
++    "tcfboxa",  "tfupdate", "vs2002ex", "vs2002j",   "vs2002t3", "vs4",      "vs42006",  "vs42006b",
++    "vs42k6ex", "vs4e",     "vs4eo",    "vs4j",      "vs4jc",    "vs4o",
++};
++
++// The zips that could have a disc image's key, the likeliest first: MAME's places for it, then, as the image may be
++// under any name, every set of Triforce there is. The key that opens the image tells.
++std::vector<std::string> FindZips(const std::string& image_path)
 +{
-+  const std::filesystem::path chd = StringToPath(chd_path);
-+  const std::filesystem::path set_folder = chd.parent_path();
-+  const std::string set = PathToString(set_folder.filename()) + ".zip";
-+  const std::filesystem::path above = set_folder.parent_path();
-+  for (const std::filesystem::path& candidate :
-+       {above / StringToPath(set), above.parent_path() / "roms" / StringToPath(set),
-+        set_folder / (chd.stem().native() + StringToPath(".zip").native())})
++  const std::filesystem::path image = StringToPath(image_path);
++  const std::filesystem::path folder = image.parent_path();
++  const std::filesystem::path above = folder.parent_path();
++  std::vector<std::string> zips;
++  const auto add = [&](const std::filesystem::path& in, const std::string& set) {
++    std::string zip = PathToString(in / StringToPath(set + ".zip"));
++    if (std::ranges::find(zips, zip) == zips.end() && File::Exists(zip))
++      zips.push_back(std::move(zip));
++  };
++
++  const std::string set = PathToString(folder.filename());
++  add(above, set);
++  add(above.parent_path() / "roms", set);
++  add(folder, PathToString(image.stem()));
++  for (const std::string& more : s_more_folders)
++    add(StringToPath(more), set);
++  for (const char* const name : SETS)
 +  {
-+    if (File::Exists(PathToString(candidate)))
-+      return PathToString(candidate);
++    add(folder, name);
++    add(above, name);
++    for (const std::string& more : s_more_folders)
++      add(StringToPath(more), name);
 +  }
-+  return {};
++  return zips;
 +}
 +
 +template <typename T>
@@ -2286,28 +2521,67 @@ index 0000000000..a6dedfee03
 +  std::string extension;
 +  SplitPath(path, nullptr, nullptr, &extension);
 +  Common::ToLower(&extension);
-+  const bool is_chd = extension == ".chd";
++  const bool is_zip = extension == ".zip";
++  const std::vector<std::string> zips = is_zip ? std::vector<std::string>{path} : FindZips(path);
++  const std::vector<std::string> images =
++      is_zip ? FindImages(path) : std::vector<std::string>{path};
 +
-+  const std::string chd_path = is_chd ? path : FindCHD(path);
-+  const std::string zip_path = is_chd ? FindZip(path) : path;
-+  if (chd_path.empty() || zip_path.empty())
++  const auto file_name = [](const std::string& of) {
++    return PathToString(StringToPath(of).filename());
++  };
++  s_problem.clear();
++  if (images.empty())
 +  {
-+    ERROR_LOG_FMT(DISCIO, "{}: its {} is missing", path, is_chd ? "zip (the key)" : "CHD");
-+    return nullptr;
++    s_problem = fmt::format("{0} has only the key: the game's disc is missing. Put its CHD (or .cue and .bin files) in a folder named {1}, next "
++                            "to {0} or in any of your games folders.",
++                            file_name(path), PathToString(StringToPath(path).stem()));
++  }
++  else if (zips.empty())
++  {
++    s_problem = fmt::format("{}: the game's MAME zip, which has its key, is missing.", file_name(path));
 +  }
 +
-+  const std::shared_ptr<GDImage> image = GDImage::Open(chd_path);
-+  if (!image)
-+    return nullptr;
++  std::vector<std::vector<u8>> pics;
++  for (const std::string& zip : images.empty() ? std::vector<std::string>{} : zips)
++    std::ranges::move(ReadPICs(zip), std::back_inserter(pics));
 +
-+  for (const std::vector<u8>& pic : ReadPICs(zip_path))
++  for (const std::string& image_path : zips.empty() ? std::vector<std::string>{} : images)
 +  {
-+    if (auto reader = CreateWithPIC(image, pic))
-+      return reader;
++    const std::shared_ptr<GDImage> image = GDImage::Open(image_path);
++    if (!image)
++    {
++      s_problem = fmt::format("{} can't be read: it's incomplete, or not a GD-ROM.", file_name(image_path));
++      continue;
++    }
++    for (const std::vector<u8>& pic : pics)
++    {
++      if (auto reader = CreateWithPIC(image, pic))
++      {
++        s_problem.clear();
++        return reader;
++      }
++    }
++    if (s_problem.empty())
++    {
++      s_problem = is_zip ? fmt::format("{} doesn't have the key of {}: they're of different games or versions.",
++                                       file_name(path), file_name(image_path)) :
++                           fmt::format("{}: the game's MAME zip, which has its key, is missing.",
++                                       file_name(image_path));
++    }
 +  }
 +
-+  ERROR_LOG_FMT(DISCIO, "{}: no key in it opens {}", zip_path, chd_path);
++  ERROR_LOG_FMT(DISCIO, "{}: {}", path, s_problem);
 +  return nullptr;
++}
++
++void TriforceGDReader::SetMoreFolders(std::vector<std::string> folders)
++{
++  s_more_folders = std::move(folders);
++}
++
++std::string TriforceGDReader::TakeProblem()
++{
++  return std::exchange(s_problem, {});
 +}
 +
 +std::unique_ptr<TriforceGDReader>
@@ -2406,10 +2680,10 @@ index 0000000000..a6dedfee03
 +}  // namespace DiscIO
 diff --git a/Source/Core/DiscIO/TriforceGDBlob.h b/Source/Core/DiscIO/TriforceGDBlob.h
 new file mode 100644
-index 0000000000..f0cba7e893
+index 0000000000..095497006f
 --- /dev/null
 +++ b/Source/Core/DiscIO/TriforceGDBlob.h
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,83 @@
 +// Copyright 2026 Dolphin Emulator Project
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
@@ -2421,6 +2695,7 @@ index 0000000000..f0cba7e893
 +#include <optional>
 +#include <span>
 +#include <string>
++#include <vector>
 +
 +#include "Common/CommonTypes.h"
 +#include "DiscIO/Blob.h"
@@ -2429,6 +2704,8 @@ index 0000000000..f0cba7e893
 +{
 +static constexpr u32 ZIP_MAGIC = 0x04034b50;  // "PK\3\4" (byteswapped to little endian)
 +static constexpr u32 CHD_MAGIC = 0x6d6f434d;  // "MCom" (byteswapped to little endian)
++static constexpr u32 CUE_MAGIC = 0x454c4946;     // "FILE" (byteswapped to little endian)
++static constexpr u32 REM_CUE_MAGIC = 0x204d4552;  // "REM " (byteswapped to little endian): Redump's, of GD-ROMs
 +
 +class GDImage;
 +
@@ -2438,8 +2715,15 @@ index 0000000000..f0cba7e893
 +{
 +public:
 +  // From the set's zip (its CHD in a folder of the set's name beside it, or in a "chds" folder beside the zip's
-+  // folder), or from the CHD (its zip where MAME has it).
++  // folder), or from the CHD or the cue sheet (its zip where MAME has it, or near it).
++  // A cue sheet with its tracks' files does as well as the CHD.
 +  static std::unique_ptr<TriforceGDReader> Create(const std::string& path);
++
++  // More folders to look for the CHDs and zips in
++  static void SetMoreFolders(std::vector<std::string> folders);
++
++  // Why the last Create() failed, for the user; empty if it didn't
++  static std::string TakeProblem();
 +
 +  BlobType GetBlobType() const override { return BlobType::TRIFORCE_GD; }
 +  std::unique_ptr<BlobReader> CopyReader() const override;
