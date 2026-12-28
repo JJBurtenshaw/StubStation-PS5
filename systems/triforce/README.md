@@ -23,7 +23,7 @@ interface the Station apps share ([StubStation-PS5](https://github.com/JJBurtens
 | **Racing** | F-Zero AX, Mario Kart Arcade GP, Mario Kart Arcade GP 2 |
 | **Football** | Virtua Striker 2002, Virtua Striker 4, Virtua Striker 4 Ver.2006 |
 | **Baseball** | Gekitou Pro Yakyuu |
-| **Cards** | The Key of Avalon (a server and its clients on a network: one alone waits for the others) |
+| **Cards** | The Key of Avalon (a server and its clients on a network: one alone waits for the others; hidden from the shelf unless Settings > Library shows non-working games) |
 
 These are the games Dolphin knows; how well each plays is Dolphin's.
 

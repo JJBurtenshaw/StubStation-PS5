@@ -4,8 +4,8 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.11. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
-Arcade GP 2 (USA) since 0.1.7**, **Virtua Striker 4 Ver.2006 (Japan, Rev D, MAME's set on NFS shares) since 0.1.10**; both Mario Karts at full speed at 4x resolution (5 ms and 2.5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
+**State: 0.1.12. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
+Arcade GP 2 (USA) since 0.1.7**, **Virtua Striker 4 Ver.2006 (Japan, Rev D, MAME's set on NFS shares) since 0.1.10**; Virtua Striker 4, Virtua Striker 2002 and Gekitou Pro Yakyuu (MAME's sets) with 0.1.11; both Mario Karts at full speed at 4x resolution (5 ms and 2.5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
 picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
 memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
 (10 ms more per write gives the same log on a PC). They are now kept in RAM and saved in the background
@@ -40,6 +40,13 @@ and a state saved in the match and loaded. Three things stood in its way at a fi
 version, until its backup memory has one (written before it starts); its levers to be adjusted, both players' (the app
 does it, `levers_moved` in the core); and all the way up on a stick taken as all the way down, which Dolphin's own lever
 values allowed. It refuses Dolphin's blank IC card ("Invalid card"), so it runs without cards.
+
+**Virtua Striker 4** has its levers adjusted the same way at its first start since 0.1.12. That is not tried yet, for want
+of the game here: a console's log has it at a still screen like the later game's (193 draw calls, 195 there) from 10
+seconds in until Start. Virtua Striker 2002 and Gekitou Pro Yakyuu have digital levers, so nothing is done for them.
+
+The Key of Avalon's sets are off the shelf unless Settings > Library > Hide non-working games and non-games is set to
+show them.
 
 From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
 made-up MAME-style set, in a folder with a space in its name.
@@ -85,7 +92,7 @@ Reset start the app again (`STATION_RESTART_TO_RESET`), as in ChihiroStation. Sa
 
 As a game ends, Dolphin's core stops and the board's saves are written; Dolphin's own end (`UICommon::Shutdown`) is left
 out, as the process ends with the game. 0.1.10 crashed in it once on a console, leaving Virtua Striker 4 Ver.2006: a block
-of memory freed twice as the Wii's settings were written. The cause isn't known: AddressSanitizer finds nothing in the
+of memory freed twice as the Wii's settings were written; it hasn't been seen since. The cause isn't known: AddressSanitizer finds nothing in the
 same steps on a PC.
 
 ## Games

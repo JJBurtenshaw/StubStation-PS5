@@ -124,8 +124,11 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
                  "This MAME set is a dump of the board's flash memory, which Dolphin can't start. The game plays from a disc image (.iso, .gcm, .rvz) named after it.");
     }
     else if (strstr(g->title, "Avalon"))
+    {
+        out->non_game = true;
         str_copy(out->about, sizeof(out->about),
-                 "A card game for a table of cabinets, a server and its clients on a network: one alone waits for the others.");
+                 "A card game for linked cabinets: one alone waits for the others. Settings > Library > Hide non-working games and non-games hides it.");
+    }
     return true;
 }
 #endif

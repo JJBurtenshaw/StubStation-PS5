@@ -390,10 +390,11 @@ void buttons_load()
 
 std::mutex g_pads_mutex;
 std::array<GCPadStatus, PLAYERS> g_pads;
-std::atomic<int> g_levers = -1; // Virtua Striker 4 Ver. 2006's first start: its fields so far; -1: not that, or over
+std::atomic<int> g_levers = -1; // a Virtua Striker 4's first start: its fields so far; -1: not that, or over
 
 /* Its first start waits at a screen for both players' levers to be moved all the way and then Start, and one player has
- * no second lever: this does it, some 17 seconds in. */
+ * no second lever: this does it, some 17 seconds in. (Virtua Striker 4 is at that screen from 10 seconds in or less, by
+ * a console's log, until Start. Virtua Striker 2002 and Gekitou Pro Yakyuu have digital levers: nothing to adjust.) */
 constexpr int LEVERS_FROM = 1040;
 constexpr int LEVERS_STEP = 80; /* of fields: half of them held, half let go */
 constexpr int LEVERS_START = LEVERS_FROM + 5 * LEVERS_STEP;
@@ -871,10 +872,25 @@ std::string levers_file(const std::string& game_id)
 void adjustment_expect(const std::string& game_id)
 {
   const std::string title = game_id.substr(1, 2);
-  if ((title == "LJ" || title == "LK" || title == "LL") && !File::Exists(levers_file(game_id)))
-    g_levers = 0;
-  if (game_id.substr(1, 2) == "GG" &&
-      !File::Exists(File::GetUserPath(D_TRIUSER_IDX) + "tribackup_" + game_id + ".bin"))
+  const std::string backup = File::GetUserPath(D_TRIUSER_IDX) + "tribackup_" + game_id + ".bin";
+  const bool striker_2006 = title == "LJ" || title == "LK" || title == "LL";
+  const bool striker_4 =
+      title == "HJ" || title == "HN" || title == "HZ" || title == "JA" || title == "JJ";
+  if (striker_2006 || striker_4)
+  {
+    /* "waiting" is kept until it's done: a game left before that is adjusted at its next start. (A Virtua Striker 4
+     * with a backup memory and no such file was adjusted by its player, before the app did it.) */
+    std::string state;
+    if (!File::ReadFileToString(levers_file(game_id), state))
+      state = striker_2006 || !File::Exists(backup) ? "waiting" : "adjusted";
+    if (state == "waiting")
+    {
+      g_levers = 0;
+      File::CreateFullPath(levers_file(game_id));
+      File::WriteStringToFile(levers_file(game_id), state);
+    }
+  }
+  if (title == "GG" && !File::Exists(backup))
     g_adjustment = ADJUSTMENT_FIELDS;
 }
 
