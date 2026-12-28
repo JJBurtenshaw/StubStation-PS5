@@ -4,7 +4,7 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.0, not run on a console yet.** What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
+**State: 0.1.1, not run on a console yet.** What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
 a small test program of our own on a made-up Triforce disc:
 
 - the libretro core loads it, makes its Vulkan device through the host's interface, boots, and hands over right frames;
@@ -12,8 +12,11 @@ a small test program of our own on a made-up Triforce disc:
 - a save state brings the game back to where it was, and the game stops cleanly;
 - a MAME-style set (a zip with a PIC and a GD-ROM CHD), encrypted with the media board's cipher, opens and boots.
 
-No real game was used, so the games themselves, their controls, and everything that is the PS5's own (below) are to be
-tried on a console.
+With a real game, on the same PC (0.1.1): **F-Zero AX (Rev E)**, a disc image, from its start-up checks through the title
+screen, a coin, the menus and into a race, the machine driven with the trigger; its wheel adjustment kept for the next
+start; a state saved in the race and loaded after starting again.
+
+The other games, the sound by ear, and everything that is the PS5's own (below) are to be tried on a console.
 
 ## The pieces
 
@@ -36,7 +39,8 @@ tried on a console.
   to a ring of images the host shows, and every submit takes the host's queue lock.
 - **Sound** (`AudioCommon`): a "Host" backend, whose mixer the core reads.
 - **Controls** (`Core/HW/GCPad`): the pads' state from a function of the host's.
-- **States** (`Core/State`): saved to and loaded from memory.
+- **States** (`Core/State`): saved to and loaded from memory. They hold no GPU copies, so after loading one the last
+  picture stays until the game draws its next (`VideoCommon/Present.cpp`), where Dolphin would show a fuchsia one.
 - **MAME's sets** (`DiscIO/TriforceGDBlob.*`, `Externals/libchdr`): a GD-ROM's CHD decrypted with the key in its PIC.
 - **Left out on the PS5**: OpenGL, USB and HID, libcurl, IPC.
 
@@ -60,6 +64,12 @@ Reset start the app again (`STATION_RESTART_TO_RESET`), as in ChihiroStation. Sa
 
 `segaboot.gcm` (the board's firmware) in the BIOS folder adds the test menu (Enable Test Menu in the game menu, then
 D-pad up); the games start without it.
+
+**F-Zero AX** says "Motor Initializing." for about 45 seconds at each start. The first time, it then waits for its wheel
+and pedals to be adjusted (the app says how): the left stick all the way up, down, left and right, L2 and R2 all the way,
+then Options. It keeps this in its backup memory (`saves/dolphin/Triforce`).
+
+`GameSettings` in the app's `dolphin-sys` holds what Dolphin sets for each Triforce game (F-Zero AX needs FPRF).
 
 ## To try on the console
 

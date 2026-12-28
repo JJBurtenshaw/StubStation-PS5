@@ -2975,6 +2975,14 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
             return true;
         }
 #endif
+#if defined(STATION_TRIFORCE)
+        if (msg && msg[0]) /* the core has few, each for the player (cores/dolphin, show_message): why a game won't start,
+                            * F-Zero AX's wheel adjustment */
+        {
+            app_toast_for(msg, strlen(msg) > 90 ? 15.0f : 6.0f);
+            return true;
+        }
+#endif
 #if defined(STATION_ODIN)
         if (msg && msg[0] && !loaded && !odin_core_message[0]) /* Odin's first reason for refusing a game: host_load shows it */
             str_copy(odin_core_message, sizeof(odin_core_message), msg);

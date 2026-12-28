@@ -2458,3 +2458,80 @@ index d984e0b675..51115467d3 100644
    s_vulkan_module.Close();
    if (!s_vulkan_module.IsOpen())
      ResetVulkanLibraryFunctionPointers();
+diff --git a/Source/Core/VideoCommon/Present.cpp b/Source/Core/VideoCommon/Present.cpp
+index 41d05f3652..702950b106 100644
+--- a/Source/Core/VideoCommon/Present.cpp
++++ b/Source/Core/VideoCommon/Present.cpp
+@@ -7,6 +7,7 @@
+ #include "Core/Config/GraphicsSettings.h"
+ #include "Core/Config/MainSettings.h"
+ #include "Core/CoreTiming.h"
++#include "Core/HW/Memmap.h"
+ #include "Core/HW/VideoInterface.h"
+ #include "Core/Host.h"
+ #include "Core/System.h"
+@@ -165,11 +166,43 @@ bool Presenter::FetchXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_heigh
+   return old_xfb_id == m_last_xfb_id;
+ }
+ 
++// The XFB was read from RAM, and its first line is TextureCacheBase::UninitializeXFBMemory's filler
++static bool IsMissingXFBCopy(const TCacheEntry& entry, u32 width)
++{
++  if (!entry.is_xfb_container || !entry.references.empty())
++    return false;
++
++  const u32 size = width * 2;
++  const u8* const line =
++      Core::System::GetInstance().GetMemory().GetPointerForRange(entry.addr, size);
++  if (!line)
++    return false;
++  for (u32 i = 0; i < size; i += 2)
++  {
++    if (line[i] != 0x01 || line[i + 1] != 0xFE)
++      return false;
++  }
++  return true;
++}
++
++// TriforceStation: a state holds no GPU copies, so after loading one the frame on show may be nowhere: RAM has only the
++// filler that stands for a copy (fuchsia). The last picture stays until the game draws its next.
++bool Presenter::DropMissingXFB(u32 fb_width)
++{
++  if (!m_xfb_entry || !IsMissingXFBCopy(*m_xfb_entry, fb_width))
++    return false;
++  m_last_xfb_id = std::numeric_limits<u64>::max();
++  return true;
++}
++
+ void Presenter::ViSwap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height, u64 ticks,
+                        TimePoint presentation_time)
+ {
+   bool is_duplicate = FetchXFB(xfb_addr, fb_width, fb_stride, fb_height, ticks);
+ 
++  if (DropMissingXFB(fb_width))
++    return;
++
+   PresentInfo present_info{
+       .present_count = m_present_count++,
+       .emulated_timestamp = ticks,
+@@ -232,6 +265,8 @@ void Presenter::ImmediateSwap(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_
+   const u64 ticks = m_next_swap_estimated_ticks;
+ 
+   FetchXFB(xfb_addr, fb_width, fb_stride, fb_height, ticks);
++  if (DropMissingXFB(fb_width))
++    return;
+ 
+   PresentInfo present_info{
+       .frame_count = m_frame_count++,
+diff --git a/Source/Core/VideoCommon/Present.h b/Source/Core/VideoCommon/Present.h
+index 91ba870967..b12a909015 100644
+--- a/Source/Core/VideoCommon/Present.h
++++ b/Source/Core/VideoCommon/Present.h
+@@ -113,6 +113,7 @@ private:
+   // Fetches the XFB texture from the texture cache.
+   // Returns true the contents have changed since last time
+   bool FetchXFB(u32 xfb_addr, u32 fb_width, u32 fb_stride, u32 fb_height, u64 ticks);
++  bool DropMissingXFB(u32 fb_width);
+ 
+   void ProcessFrameDumping(u64 ticks) const;
+ 

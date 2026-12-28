@@ -144,6 +144,9 @@ rm -rf "$sys"
 mkdir -p "$sys/Resources"
 cp -r "$src/Data/Sys/GC" "$src/Data/Sys/Shaders" "$src/Data/Sys/triforcetdb-en.txt" "$src/Data/Sys/codehandler.bin" "$sys/"
 cp "$src"/Data/Sys/Resources/OSD_Font* "$sys/Resources/"
+# what Dolphin sets for a game (F-Zero AX needs FPRF): the Triforce games' IDs end in Sega's 6E or Namco's 82
+mkdir -p "$sys/GameSettings"
+cp "$src"/Data/Sys/GameSettings/G??[EJPW]6E.ini "$src"/Data/Sys/GameSettings/G??[EJPW]82.ini "$sys/GameSettings/"
 mkdir -p "$out/licenses"
 cp "$src/COPYING" "$out/licenses/"
 {

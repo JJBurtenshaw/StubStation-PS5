@@ -119,9 +119,9 @@ void say(const char* fmt, ...)
     fprintf(stderr, "dolphin: %s\n", line);
 }
 
-void show_message(const char* text)
+void show_message(const char* text, unsigned frames = 480)
 {
-  retro_message message = {text, 480};
+  retro_message message = {text, frames};
   environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
 }
 
@@ -577,6 +577,29 @@ void play_sound()
     audio_batch_cb(samples.data(), count);
 }
 
+/* ---------------------------------------------------------------- F-Zero AX's first start */
+
+/* Without a backup memory yet, F-Zero AX has its wheel and pedals adjusted once its motor check is over, about 45
+ * seconds in, and waits there until they have been moved all the way: say how on this pad */
+constexpr int ADJUSTMENT_FIELDS = 2600;
+int g_adjustment = -1; // the fields until then; -1: nothing to say
+
+void adjustment_expect(const std::string& game_id)
+{
+  if (game_id.substr(1, 2) == "GG" &&
+      !File::Exists(File::GetUserPath(D_TRIUSER_IDX) + "tribackup_" + game_id + ".bin"))
+    g_adjustment = ADJUSTMENT_FIELDS;
+}
+
+void adjustment_field()
+{
+  if (g_adjustment >= 0 && --g_adjustment < 0)
+  {
+    show_message("First start: move the left stick all the way up, down, left and right, press L2 and R2 all the "
+                 "way, then press Options.", 1800);
+  }
+}
+
 /* ---------------------------------------------------------------- the start and the end */
 
 /* The board's firmware (segaboot.gcm: the test menu), from the app's BIOS folder to where Dolphin looks for it */
@@ -851,6 +874,8 @@ bool retro_load_game(const retro_game_info* game)
     return false;
   }
 
+  adjustment_expect(std::get<BootParameters::Disc>(g_boot->parameters).volume->GetGameID());
+
   retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
   environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
   retro_hw_render_callback hw_render{};
@@ -915,7 +940,10 @@ void retro_run(void)
   const bool finished = is_running() && g_gate.run_field(std::chrono::milliseconds(50));
   show_frame();
   if (finished)
+  {
     play_sound();
+    adjustment_field();
+  }
 }
 
 void retro_reset(void)
