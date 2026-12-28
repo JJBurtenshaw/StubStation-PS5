@@ -1,0 +1,2460 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f07f69765f..23c3d189dd 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -571,7 +571,7 @@ if(ENABLE_EVDEV)
+   endif()
+ endif()
+ 
+-if(UNIX)
++if(UNIX AND NOT PS5)
+   message(STATUS "Using named pipes as controller inputs")
+   add_definitions(-DUSE_PIPES=1)
+   message(STATUS "Watching game memory for changes")
+@@ -645,7 +645,7 @@ if(ENABLE_VULKAN)
+   endif()
+ endif()
+ 
+-if(NOT (WIN32 AND _M_ARM_64))
++if(NOT (WIN32 AND _M_ARM_64) AND NOT PS5)
+   # OpenGL is available on all platforms except windows-arm64
+   add_definitions(-DHAS_OPENGL)
+ endif()
+@@ -677,6 +677,8 @@ dolphin_find_optional_system_library_pkgconfig(minizip-ng
+   "minizip-ng>=4.0.4" MINIZIP::minizip-ng Externals/minizip-ng
+ )
+ 
++dolphin_add_bundled_library(chdr Externals/libchdr)
++
+ dolphin_find_optional_system_library(LZO Externals/LZO)
+ 
+ dolphin_find_optional_system_library_pkgconfig(lz4 liblz4>=1.8 LZ4::LZ4 Externals/lz4)
+@@ -697,7 +699,7 @@ if(ENABLE_CUBEB)
+   add_definitions(-DHAVE_CUBEB)
+ endif()
+ 
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT PS5)
+   dolphin_find_optional_system_library(LibUSB Externals/libusb)
+   add_definitions(-D__LIBUSB__)
+ endif()
+@@ -716,9 +718,11 @@ endif()
+ 
+ dolphin_find_optional_system_library(MBEDTLS Externals/mbedtls 2.28)
+ 
+-dolphin_find_optional_system_library(CURL Externals/curl)
++if(NOT PS5)
++  dolphin_find_optional_system_library(CURL Externals/curl)
++endif()
+ 
+-if(NOT ANDROID)
++if(NOT ANDROID AND NOT PS5)
+   dolphin_find_optional_system_library(HIDAPI Externals/hidapi)
+ endif()
+ 
+@@ -758,7 +762,7 @@ endif()
+ dolphin_add_bundled_library(watcher Externals/watcher)
+ 
+ # Any other platform or BSD is currently unsupported by cpp-ipc
+-if(WIN32 OR LINUX OR CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" OR CMAKE_SYSTEM_NAME STREQUAL "QNX")
++if(WIN32 OR LINUX OR (CMAKE_SYSTEM_NAME STREQUAL "FreeBSD" AND NOT PS5) OR CMAKE_SYSTEM_NAME STREQUAL "QNX")
+   dolphin_add_bundled_library(cpp-ipc Externals/cpp-ipc)
+   add_definitions(-DHAVE_CPPIPC)
+ endif()
+diff --git a/Externals/libchdr/CMakeLists.txt b/Externals/libchdr/CMakeLists.txt
+new file mode 100644
+index 0000000000..91646281ed
+--- /dev/null
++++ b/Externals/libchdr/CMakeLists.txt
+@@ -0,0 +1,16 @@
++# libchdr (BSD-3-Clause) with Dolphin's own zlib and zstd: MAME's compressed disc images, for the Triforce's GD-ROMs.
++# Its src, include and deps/lzma-26.02 are put here by the build (tools/build-dolphin.sh).
++project(libchdr C)
++
++file(GLOB CHDR_SOURCES src/*.c)
++add_library(chdr STATIC ${CHDR_SOURCES} deps/lzma-26.02/src/LzmaDec.c)
++target_include_directories(chdr
++  PUBLIC include
++  PRIVATE deps/lzma-26.02/include
++)
++target_compile_definitions(chdr PRIVATE
++  CHDR_SYSTEM_ZLIB CHDR_SYSTEM_ZSTD WANT_RAW_DATA_SECTOR=1 WANT_SUBCODE=0 VERIFY_BLOCK_CRC=0
++)
++target_link_libraries(chdr PRIVATE ZLIB::ZLIB zstd::zstd)
++dolphin_disable_warnings(chdr)
++add_library(chdr::chdr ALIAS chdr)
+diff --git a/Source/CMakeLists.txt b/Source/CMakeLists.txt
+index cdfabd36c8..4ca09745d4 100644
+--- a/Source/CMakeLists.txt
++++ b/Source/CMakeLists.txt
+@@ -112,3 +112,8 @@ if (DSPTOOL)
+ endif()
+ 
+ # TODO: Add DSPSpy. Preferably make it option() and cpack component
++
++# TriforceStation's libretro core, from its own source tree
++if(STATION_CORE_DIR)
++  add_subdirectory("${STATION_CORE_DIR}" station-core)
++endif()
+diff --git a/Source/Core/AudioCommon/AudioCommon.cpp b/Source/Core/AudioCommon/AudioCommon.cpp
+index 6560f41c4f..e93665883c 100644
+--- a/Source/Core/AudioCommon/AudioCommon.cpp
++++ b/Source/Core/AudioCommon/AudioCommon.cpp
+@@ -24,12 +24,22 @@ namespace AudioCommon
+ constexpr int AUDIO_VOLUME_MIN = 0;
+ constexpr int AUDIO_VOLUME_MAX = 100;
+ 
++// For a host program that takes the sound from the mixer itself (Mixer::Mix), at its own pace.
++class HostSoundStream final : public SoundStream
++{
++public:
++  bool Init() override { return true; }
++  bool SetRunning(bool running) override { return true; }
++};
++
+ static std::unique_ptr<SoundStream> CreateSoundStreamForBackend(std::string_view backend)
+ {
+   if (IsCubebBackend(backend) && CubebStream::IsValid())
+     return std::make_unique<CubebStream>();
+   else if (backend == BACKEND_OPENAL && OpenALStream::IsValid())
+     return std::make_unique<OpenALStream>();
++  else if (backend == BACKEND_HOST)
++    return std::make_unique<HostSoundStream>();
+   else if (backend == BACKEND_NULLSOUND)
+     return std::make_unique<NullSound>();
+   else if (backend == BACKEND_OPENSLES && OpenSLESStream::IsValid())
+diff --git a/Source/Core/Common/CMakeLists.txt b/Source/Core/Common/CMakeLists.txt
+index 1526eed264..f61707b712 100644
+--- a/Source/Core/Common/CMakeLists.txt
++++ b/Source/Core/Common/CMakeLists.txt
+@@ -85,7 +85,7 @@ add_library(common
+   HookableEvent.h
+   HostDisassembler.cpp
+   HostDisassembler.h
+-  HttpRequest.cpp
++  $<IF:$<BOOL:${PS5}>,HttpRequestNull.cpp,HttpRequest.cpp>
+   HttpRequest.h
+   Image.cpp
+   Image.h
+@@ -189,7 +189,7 @@ PUBLIC
+   sfml-network
+ 
+ PRIVATE
+-  CURL::libcurl
++  $<$<NOT:$<BOOL:${PS5}>>:CURL::libcurl>
+   FatFs
+   spng::spng
+   watcher
+@@ -246,6 +246,12 @@ elseif(APPLE)
+     Logging/ConsoleListenerNix.cpp
+     MemArenaDarwin.cpp
+   )
++elseif(PS5)
++  target_sources(common PRIVATE
++    Logging/ConsoleListenerNix.cpp
++    LibcPS5.cpp
++    MemArenaPS5.cpp
++  )
+ else()
+   target_sources(common PRIVATE
+     Logging/ConsoleListenerNix.cpp
+diff --git a/Source/Core/Common/FileUtil.cpp b/Source/Core/Common/FileUtil.cpp
+index 50d6b036f4..8d9d6372c0 100644
+--- a/Source/Core/Common/FileUtil.cpp
++++ b/Source/Core/Common/FileUtil.cpp
+@@ -62,6 +62,10 @@ namespace fs = std::filesystem;
+ 
+ namespace File
+ {
++#ifndef ANDROID
++static std::string s_host_sys_directory;
++#endif
++
+ #ifdef ANDROID
+ static std::string s_android_sys_directory;
+ static std::string s_android_driver_directory;
+@@ -779,6 +783,9 @@ static std::string CreateSysDirectoryPath()
+   sys_directory = s_android_sys_directory + DIR_SEP;
+   ASSERT_MSG(COMMON, !s_android_sys_directory.empty(), "Sys directory has not been set");
+ #else
++  if (!s_host_sys_directory.empty())
++    return s_host_sys_directory + DIR_SEP;
++
+   const std::string local_sys_directory = GetExeDirectory() + DIR_SEP SYS_FOLDER_NAME DIR_SEP;
+   if (IsDirectory(local_sys_directory))
+     sys_directory = local_sys_directory;
+@@ -797,6 +804,13 @@ const std::string& GetSysDirectory()
+   return sys_directory;
+ }
+ 
++#ifndef ANDROID
++void SetSysDirectory(const std::string& path)
++{
++  s_host_sys_directory = path;
++}
++#endif
++
+ #ifdef ANDROID
+ void SetSysDirectory(const std::string& path)
+ {
+diff --git a/Source/Core/Common/FileUtil.h b/Source/Core/Common/FileUtil.h
+index 9cb5fb7040..d8fdb86391 100644
+--- a/Source/Core/Common/FileUtil.h
++++ b/Source/Core/Common/FileUtil.h
+@@ -237,8 +237,10 @@ std::string GetThemeDir(const std::string& theme_name);
+ // Returns the path to where the sys file are
+ const std::string& GetSysDirectory();
+ 
+-#ifdef ANDROID
++// Before the first GetSysDirectory
+ void SetSysDirectory(const std::string& path);
++
++#ifdef ANDROID
+ void SetGpuDriverDirectories(const std::string& path, const std::string& lib_path);
+ const std::string GetGpuDriverDirectory(unsigned int dir_index);
+ #endif
+diff --git a/Source/Core/Common/HttpRequestNull.cpp b/Source/Core/Common/HttpRequestNull.cpp
+new file mode 100644
+index 0000000000..6865dace35
+--- /dev/null
++++ b/Source/Core/Common/HttpRequestNull.cpp
+@@ -0,0 +1,64 @@
++// Copyright 2026 TriforceStation
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// TriforceStation: Dolphin itself downloads nothing on the PS5 (no libcurl; covers and updates are the app's): every
++// request fails, as without a network
++
++#include "Common/HttpRequest.h"
++
++namespace Common
++{
++class HttpRequest::Impl
++{
++};
++
++HttpRequest::HttpRequest(std::chrono::milliseconds, ProgressCallback)
++{
++}
++HttpRequest::~HttpRequest() = default;
++
++bool HttpRequest::IsValid() const
++{
++  return false;
++}
++void HttpRequest::SetCookies(const std::string&)
++{
++}
++void HttpRequest::UseIPv4()
++{
++}
++void HttpRequest::FollowRedirects(long)
++{
++}
++s32 HttpRequest::GetLastResponseCode() const
++{
++  return 0;
++}
++std::string HttpRequest::EscapeComponent(const std::string& string)
++{
++  return string;
++}
++std::string HttpRequest::GetHeaderValue(std::string_view) const
++{
++  return {};
++}
++HttpRequest::Response HttpRequest::Get(const std::string&, const Headers&, AllowedReturnCodes)
++{
++  return std::nullopt;
++}
++HttpRequest::Response HttpRequest::Post(const std::string&, std::span<const u8>, const Headers&,
++                                        AllowedReturnCodes)
++{
++  return std::nullopt;
++}
++HttpRequest::Response HttpRequest::Post(const std::string&, std::string_view, const Headers&,
++                                        AllowedReturnCodes)
++{
++  return std::nullopt;
++}
++HttpRequest::Response HttpRequest::PostMultiform(const std::string&, std::span<Multiform>,
++                                                 const Headers&, AllowedReturnCodes)
++{
++  return std::nullopt;
++}
++}  // namespace Common
+diff --git a/Source/Core/Common/LibcPS5.cpp b/Source/Core/Common/LibcPS5.cpp
+new file mode 100644
+index 0000000000..19be3a84b2
+--- /dev/null
++++ b/Source/Core/Common/LibcPS5.cpp
+@@ -0,0 +1,66 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// What Dolphin and its libraries use of FreeBSD's libc that the PS5's has not. The names stay inside Dolphin's archive
++// (tools/build-dolphin.sh makes them local).
++
++#include <cerrno>
++#include <chrono>
++#include <cstdlib>
++#include <cstring>
++#include <ctime>
++#include <locale.h>
++#include <sys/stat.h>
++
++extern "C" {
++
++// The app never leaves the C locale, which is the one Dolphin asks for.
++locale_t uselocale(locale_t)
++{
++  return LC_GLOBAL_LOCALE;
++}
++
++time_t timegm(struct tm* tm)
++{
++  using namespace std::chrono;
++  const auto month_index = tm->tm_year * 12 + tm->tm_mon;
++  const year_month first = year{1900} / January + months{month_index};
++  const sys_days day = sys_days{first / 1} + days{tm->tm_mday - 1};
++  return duration_cast<seconds>(day.time_since_epoch()).count() + tm->tm_hour * 3600 +
++         tm->tm_min * 60 + tm->tm_sec;
++}
++
++char* mkdtemp(char* path)
++{
++  static constexpr char LETTERS[] = "abcdefghijklmnopqrstuvwxyz0123456789";
++  const size_t length = std::strlen(path);
++  if (length < 6 || std::strcmp(path + length - 6, "XXXXXX") != 0)
++  {
++    errno = EINVAL;
++    return nullptr;
++  }
++  for (int attempt = 0; attempt < 100; ++attempt)
++  {
++    u_int32_t bits = arc4random();
++    for (size_t i = length - 6; i < length; ++i, bits /= 36)
++      path[i] = LETTERS[bits % 36];
++    if (mkdir(path, 0700) == 0)
++      return path;
++    if (errno != EEXIST)
++      return nullptr;
++  }
++  return nullptr;
++}
++
++// The resolver's state (<resolv.h>'s _res): the Wii's network, which asks for the DNS servers, takes the failure.
++int __res_init()
++{
++  return -1;
++}
++
++void* __res_state()
++{
++  alignas(16) static unsigned char state[4096];
++  return state;
++}
++}
+diff --git a/Source/Core/Common/MemArena.h b/Source/Core/Common/MemArena.h
+index 188164beff..d3ba4366b1 100644
+--- a/Source/Core/Common/MemArena.h
++++ b/Source/Core/Common/MemArena.h
+@@ -148,6 +148,12 @@ private:
+ 
+   vm_address_t m_region_address = 0;
+   vm_size_t m_region_size = 0;
++#elif defined(__PROSPERO__)
++  // TriforceStation: direct memory (ps5platform/shm.h), which can be mapped any number of times
++  s64 m_shm_direct_start = 0;
++  std::size_t m_shm_size = 0;
++  void* m_reserved_region = nullptr;
++  std::size_t m_reserved_region_size = 0;
+ #else
+   int m_shm_fd = 0;
+   void* m_reserved_region = nullptr;
+diff --git a/Source/Core/Common/MemArenaPS5.cpp b/Source/Core/Common/MemArenaPS5.cpp
+new file mode 100644
+index 0000000000..1a579f6a80
+--- /dev/null
++++ b/Source/Core/Common/MemArenaPS5.cpp
+@@ -0,0 +1,206 @@
++// Copyright 2026 TriforceStation
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// TriforceStation: the emulated memory on the PS5. A title's shared memory comes from its small flexible budget, so
++// the arena is one block of direct memory mapped at each address it is wanted, inside a reserved range
++// (ps5platform/shm.h). Pages are 16 KiB.
++
++#include "Common/MemArena.h"
++
++#include <algorithm>
++#include <cstring>
++
++#include <sys/mman.h>
++
++#include <ps5platform/shm.h>
++
++#include "Common/Align.h"
++#include "Common/Assert.h"
++#include "Common/CommonTypes.h"
++#include "Common/Logging/Log.h"
++#include "Common/MsgHandler.h"
++
++extern "C" int sceKernelMprotect(const void* address, size_t length, int protection);
++
++namespace Common
++{
++constexpr size_t PS5_PAGE_SIZE = 0x4000;
++// A region larger than this isn't tried: it would have to be backed whole (the JIT's 32 GiB table of blocks, which
++// has a smaller one to fall back on)
++constexpr size_t LAZY_REGION_MAX = 0x4000'0000;
++
++MemArena::MemArena() = default;
++MemArena::~MemArena() = default;
++
++void MemArena::GrabSHMSegment(size_t size, std::string_view base_name)
++{
++  ps5_shm shm{};
++  const int rc = ps5_shm_create(size, &shm);
++  if (rc != 0)
++  {
++    ERROR_LOG_FMT(MEMMAP, "{} bytes of direct memory for {} refused: {:#x}", size, base_name,
++                  static_cast<u32>(rc));
++    m_shm_size = 0;
++    return;
++  }
++  m_shm_direct_start = shm.direct_start;
++  m_shm_size = shm.bytes;
++}
++
++void MemArena::ReleaseSHMSegment()
++{
++  if (m_shm_size == 0)
++    return;
++  ps5_shm shm{m_shm_direct_start, m_shm_size};
++  ps5_shm_destroy(&shm);
++  m_shm_size = 0;
++}
++
++void* MemArena::CreateView(s64 offset, size_t size)
++{
++  if (m_shm_size == 0)
++    return nullptr;
++  const ps5_shm shm{m_shm_direct_start, m_shm_size};
++  void* view = nullptr;
++  const int rc = ps5_shm_map(&shm, static_cast<size_t>(offset), size, nullptr,
++                             PS5_SHM_READ | PS5_SHM_WRITE, 0, &view);
++  if (rc != 0)
++  {
++    ERROR_LOG_FMT(MEMMAP, "a view of {:#x} bytes at {:#x} refused: {:#x}", size, offset,
++                  static_cast<u32>(rc));
++    return nullptr;
++  }
++  return view;
++}
++
++void MemArena::ReleaseView(void* view, size_t size)
++{
++  ps5_shm_unmap(view, size, 0);
++}
++
++u8* MemArena::ReserveMemoryRegion(size_t memory_size)
++{
++  void* base = nullptr;
++  const int rc = ps5_vrange_reserve(memory_size, nullptr, 0x10000, &base);
++  if (rc != 0 || !base)
++  {
++    PanicAlertFmt("Failed to reserve enough memory space: {:#x}", static_cast<u32>(rc));
++    return nullptr;
++  }
++  m_reserved_region = base;
++  m_reserved_region_size = memory_size;
++  return static_cast<u8*>(base);
++}
++
++void MemArena::ReleaseMemoryRegion()
++{
++  if (m_reserved_region)
++  {
++    ps5_vrange_release(m_reserved_region, m_reserved_region_size);
++    m_reserved_region = nullptr;
++  }
++}
++
++void* MemArena::MapInMemoryRegion(s64 offset, size_t size, void* base, bool writeable)
++{
++  if (m_shm_size == 0)
++    return nullptr;
++  const ps5_shm shm{m_shm_direct_start, m_shm_size};
++  void* view = nullptr;
++  const int rc =
++      ps5_shm_map(&shm, static_cast<size_t>(offset), size, base,
++                  writeable ? PS5_SHM_READ | PS5_SHM_WRITE : PS5_SHM_READ, PS5_SHM_FIXED, &view);
++  if (rc != 0)
++  {
++    NOTICE_LOG_FMT(MEMMAP, "{:#x} bytes at {} refused: {:#x}", size, fmt::ptr(base),
++                   static_cast<u32>(rc));
++    return nullptr;
++  }
++  return view;
++}
++
++bool MemArena::ChangeMappingProtection(void* view, size_t size, bool writeable)
++{
++  const int rc =
++      sceKernelMprotect(view, size, writeable ? PROT_READ | PROT_WRITE : PROT_READ);
++  if (rc != 0)
++    NOTICE_LOG_FMT(MEMMAP, "mprotect failed: {:#x}", static_cast<u32>(rc));
++  return rc == 0;
++}
++
++void MemArena::UnmapFromMemoryRegion(void* view, size_t size)
++{
++  const int rc = ps5_shm_unmap(view, size, PS5_SHM_KEEP_RESERVED);
++  if (rc != 0)
++    NOTICE_LOG_FMT(MEMMAP, "unmap failed: {:#x}", static_cast<u32>(rc));
++}
++
++size_t MemArena::GetPageSize() const
++{
++  return PS5_PAGE_SIZE;
++}
++
++LazyMemoryRegion::LazyMemoryRegion() = default;
++
++LazyMemoryRegion::~LazyMemoryRegion()
++{
++  Release();
++}
++
++// Not lazy here: anonymous memory is charged to the flexible budget whole as it is mapped, so the region is direct
++// memory, all of it from the start. ps5_shm_unmap and _destroy need where it starts: kept in a page ahead of it.
++struct LazyHeader
++{
++  ps5_shm shm;
++};
++
++void* LazyMemoryRegion::Create(size_t size)
++{
++  ASSERT(!m_memory);
++
++  if (size == 0 || size > LAZY_REGION_MAX)
++    return nullptr;
++
++  LazyHeader header{};
++  int rc = ps5_shm_create(size + PS5_PAGE_SIZE, &header.shm);
++  if (rc != 0)
++  {
++    NOTICE_LOG_FMT(MEMMAP, "Memory allocation of {} bytes failed: {:#x}", size, static_cast<u32>(rc));
++    return nullptr;
++  }
++  void* view = nullptr;
++  rc = ps5_shm_map(&header.shm, 0, header.shm.bytes, nullptr, PS5_SHM_READ | PS5_SHM_WRITE, 0, &view);
++  if (rc != 0)
++  {
++    NOTICE_LOG_FMT(MEMMAP, "Mapping {} bytes failed: {:#x}", size, static_cast<u32>(rc));
++    ps5_shm_destroy(&header.shm);
++    return nullptr;
++  }
++  std::memcpy(view, &header, sizeof(header));
++  m_memory = static_cast<u8*>(view) + PS5_PAGE_SIZE;
++  m_size = size;
++  Clear();
++  return m_memory;
++}
++
++void LazyMemoryRegion::Clear()
++{
++  ASSERT(m_memory);
++  std::memset(m_memory, 0, m_size);
++}
++
++void LazyMemoryRegion::Release()
++{
++  if (m_memory)
++  {
++    void* const view = static_cast<u8*>(m_memory) - PS5_PAGE_SIZE;
++    LazyHeader header;
++    std::memcpy(&header, view, sizeof(header));
++    ps5_shm_unmap(view, header.shm.bytes, 0);
++    ps5_shm_destroy(&header.shm);
++    m_memory = nullptr;
++    m_size = 0;
++  }
++}
++
++}  // namespace Common
+diff --git a/Source/Core/Common/MemoryUtil.cpp b/Source/Core/Common/MemoryUtil.cpp
+index 0d66890d2b..8e23683341 100644
+--- a/Source/Core/Common/MemoryUtil.cpp
++++ b/Source/Core/Common/MemoryUtil.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <cstddef>
+ #include <cstdlib>
++#include <cstring>
+ 
+ #include "Common/CommonFuncs.h"
+ #include "Common/Logging/Log.h"
+@@ -16,10 +17,17 @@
+ #else
+ #include <stdio.h>
+ #include <sys/mman.h>
++#if defined(__PROSPERO__)
++#include <ps5platform/exec.h>
++extern "C" int sceKernelMprotect(const void* address, size_t length, int protection);
++// TriforceStation: the JITs' memory is direct memory, whose protection mprotect doesn't change
++#define mprotect sceKernelMprotect
++#endif
+ #if defined(_M_ARM_64) && defined(__APPLE__)
+ #include <pthread.h>
+ #endif
+-#if defined __APPLE__ || defined __FreeBSD__ || defined __OpenBSD__ || defined __NetBSD__
++#if defined(__PROSPERO__)
++#elif defined __APPLE__ || defined __FreeBSD__ || defined __OpenBSD__ || defined __NetBSD__
+ #include <sys/sysctl.h>
+ #elif defined __HAIKU__
+ #include <OS.h>
+@@ -37,6 +45,10 @@ void* AllocateExecutableMemory(size_t size)
+ {
+ #if defined(_WIN32)
+   void* ptr = VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_EXECUTE_READWRITE);
++#elif defined(__PROSPERO__)
++  // TriforceStation: a title can't map memory executable; direct memory can be made so (ps5platform/exec.h). Near
++  // this program's own code, which the generated code calls.
++  void* ptr = ps5_exec_allocate(size, reinterpret_cast<uintptr_t>(&AllocateExecutableMemory));
+ #else
+   int map_flags = MAP_ANON | MAP_PRIVATE;
+ #if defined(__APPLE__)
+@@ -124,6 +136,13 @@ void* AllocateMemoryPages(size_t size)
+ {
+ #ifdef _WIN32
+   void* ptr = VirtualAlloc(nullptr, size, MEM_COMMIT, PAGE_READWRITE);
++#elif defined(__PROSPERO__)
++  // From the app's heap, which is direct memory: what mmap gives is charged to the small flexible budget.
++  void* ptr = nullptr;
++  if (posix_memalign(&ptr, 0x4000, (size + 0x3fff) & ~size_t{0x3fff}) == 0)
++    std::memset(ptr, 0, size);
++  else
++    ptr = nullptr;
+ #else
+   void* ptr = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_ANON | MAP_PRIVATE, -1, 0);
+ 
+@@ -157,7 +176,10 @@ bool FreeMemoryPages(void* ptr, size_t size)
+ {
+   if (ptr)
+   {
+-#ifdef _WIN32
++#if defined(__PROSPERO__)
++    if (ps5_exec_release(ptr) != 0)
++      free(ptr);
++#elif defined(_WIN32)
+     if (!VirtualFree(ptr, 0, MEM_RELEASE))
+     {
+       PanicAlertFmt("FreeMemoryPages failed!\nVirtualFree: {}", GetLastErrorString());
+@@ -252,7 +274,9 @@ bool UnWriteProtectMemory(void* ptr, size_t size, bool allowExecute)
+ 
+ size_t MemPhysical()
+ {
+-#ifdef _WIN32
++#if defined(__PROSPERO__)
++  return size_t{12} << 30;  // what a title is given
++#elif defined(_WIN32)
+   MEMORYSTATUSEX memInfo;
+   memInfo.dwLength = sizeof(MEMORYSTATUSEX);
+   GlobalMemoryStatusEx(&memInfo);
+diff --git a/Source/Core/Core/Boot/Boot.cpp b/Source/Core/Core/Boot/Boot.cpp
+index e6ce8accfd..a7627c8e37 100644
+--- a/Source/Core/Core/Boot/Boot.cpp
++++ b/Source/Core/Core/Boot/Boot.cpp
+@@ -242,7 +242,7 @@ std::unique_ptr<BootParameters> BootParameters::GenerateFromFile(std::vector<std
+ 
+   static const std::unordered_set<std::string> disc_image_extensions = {
+       {".gcm", ".bin", ".iso", ".tgc", ".wbfs", ".ciso", ".gcz", ".wia", ".rvz", ".nfs", ".dol",
+-       ".elf"}};
++       ".elf", ".zip", ".chd"}};
+   if (disc_image_extensions.contains(extension))
+   {
+     std::unique_ptr<DiscIO::VolumeDisc> disc = DiscIO::CreateDiscForCore(path);
+diff --git a/Source/Core/Core/CMakeLists.txt b/Source/Core/Core/CMakeLists.txt
+index 93102fa0b9..23afb06ed2 100644
+--- a/Source/Core/Core/CMakeLists.txt
++++ b/Source/Core/Core/CMakeLists.txt
+@@ -690,7 +690,7 @@ PUBLIC
+   pugixml
+   sfml-network
+   videonull
+-  videoogl
++  $<$<NOT:$<BOOL:${PS5}>>:videoogl>
+   videosoftware
+ 
+ PRIVATE
+@@ -829,7 +829,7 @@ if(TARGET Hidapi::Hidapi)
+   target_compile_definitions(core PRIVATE -DHAVE_HIDAPI=1)
+ endif()
+ 
+-if(UNIX)
++if(UNIX AND NOT PS5)
+   target_sources(core PRIVATE
+     MemoryWatcher.cpp
+     MemoryWatcher.h
+diff --git a/Source/Core/Core/Config/MainSettings.h b/Source/Core/Core/Config/MainSettings.h
+index 6317a2a0ee..19ca8817fc 100644
+--- a/Source/Core/Core/Config/MainSettings.h
++++ b/Source/Core/Core/Config/MainSettings.h
+@@ -17,6 +17,7 @@
+ // DSP Backend Types
+ #define BACKEND_NULLSOUND _trans("No Audio Output")
+ #define BACKEND_CUBEB "Cubeb"
++#define BACKEND_HOST "Host"
+ #define BACKEND_OPENAL "OpenAL"
+ #define BACKEND_OPENSLES "OpenSLES"
+ #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
+diff --git a/Source/Core/Core/HW/GCPad.cpp b/Source/Core/Core/HW/GCPad.cpp
+index 188882c58a..5f950186de 100644
+--- a/Source/Core/Core/HW/GCPad.cpp
++++ b/Source/Core/Core/HW/GCPad.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "Core/HW/GCPad.h"
+ 
++#include <atomic>
++
+ #include "Common/Common.h"
+ #include "Core/HW/GCPadEmu.h"
+ #include "InputCommon/ControllerEmu/ControlGroup/ControlGroup.h"
+@@ -53,8 +55,18 @@ bool IsInitialized()
+   return !s_config.ControllersNeedToBeCreated();
+ }
+ 
++static std::atomic<HostStatusFunction> s_host_status_function = nullptr;
++
++void SetHostStatusFunction(HostStatusFunction function)
++{
++  s_host_status_function = function;
++}
++
+ GCPadStatus GetStatus(int pad_num)
+ {
++  if (const HostStatusFunction function = s_host_status_function)
++    return function(pad_num);
++
+   return static_cast<GCPad*>(s_config.GetController(pad_num))->GetInput();
+ }
+ 
+diff --git a/Source/Core/Core/HW/GCPad.h b/Source/Core/Core/HW/GCPad.h
+index 0ed5ff5d54..4295c4dded 100644
+--- a/Source/Core/Core/HW/GCPad.h
++++ b/Source/Core/Core/HW/GCPad.h
+@@ -26,6 +26,10 @@ bool IsInitialized();
+ InputConfig* GetConfig();
+ 
+ GCPadStatus GetStatus(int pad_num);
++
++// A host program's own pads, in place of the configured controllers. nullptr: the controllers.
++using HostStatusFunction = GCPadStatus (*)(int pad_num);
++void SetHostStatusFunction(HostStatusFunction function);
+ ControllerEmu::ControlGroup* GetGroup(int pad_num, PadGroup group);
+ void Rumble(int pad_num, ControlState strength);
+ void ResetRumble(int pad_num);
+diff --git a/Source/Core/Core/MemTools.cpp b/Source/Core/Core/MemTools.cpp
+index a7919fbef2..323704e8f9 100644
+--- a/Source/Core/Core/MemTools.cpp
++++ b/Source/Core/Core/MemTools.cpp
+@@ -259,14 +259,14 @@ bool IsExceptionHandlerSupported()
+ #elif defined(_POSIX_VERSION) && !defined(_M_GENERIC)
+ 
+ static struct sigaction old_sa_segv;
+-#if defined(__APPLE__)
++#if defined(__APPLE__) || defined(__PROSPERO__)
+ static struct sigaction old_sa_bus;
+ #endif
+ 
+ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
+ {
+   if (sig != SIGSEGV
+-#if defined(__APPLE__)
++#if defined(__APPLE__) || defined(__PROSPERO__)
+       && sig != SIGBUS
+ #endif
+   )
+@@ -276,7 +276,12 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
+   }
+   auto* const context = static_cast<ucontext_t*>(raw_context);
+   const int sicode = info->si_code;
++#if defined(__PROSPERO__)
++  // TriforceStation: the console's kernel may report a protected or unmapped page as SIGBUS, with its own codes
++  if (sig != SIGBUS && sicode != SEGV_MAPERR && sicode != SEGV_ACCERR)
++#else
+   if (sicode != SEGV_MAPERR && sicode != SEGV_ACCERR)
++#endif
+   {
+     // Huh? Return.
+     return;
+@@ -289,6 +294,10 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
+ #elif defined(__APPLE__)
+   // `uc_mcontext` is already a pointer here.
+   SContext* const ctx = context->uc_mcontext;
++#elif defined(__PROSPERO__)
++  // TriforceStation: the console's ucontext_t has 48 bytes between uc_sigmask and uc_mcontext that FreeBSD's does
++  // not: the registers start 64 bytes in (ps5platform/context.h), whichever SDK's header this is compiled against
++  SContext* const ctx = reinterpret_cast<SContext*>(reinterpret_cast<u8*>(context) + 64);
+ #else
+   SContext* const ctx = &context->uc_mcontext;
+ #endif
+@@ -297,7 +306,7 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
+ 
+   // If JIT didn't handle the signal, restore the original handler and invoke it.
+   const auto& old_sa =
+-#if defined(__APPLE__)
++#if defined(__APPLE__) || defined(__PROSPERO__)
+       (sig == SIGBUS) ? old_sa_bus :
+ #endif
+                         old_sa_segv;
+@@ -321,9 +330,12 @@ void InstallExceptionHandler()
+   struct sigaction sa{};
+   sa.sa_sigaction = &sigsegv_handler;
+   sa.sa_flags = SA_SIGINFO;
++#ifdef __PROSPERO__
++  sa.sa_flags |= SA_ONSTACK;  // (the stack's guard page: JitBase::ProtectStack)
++#endif
+   sigemptyset(&sa.sa_mask);
+   sigaction(SIGSEGV, &sa, &old_sa_segv);
+-#ifdef __APPLE__
++#if defined(__APPLE__) || defined(__PROSPERO__)
+   sigaction(SIGBUS, &sa, &old_sa_bus);
+ #endif
+ }
+@@ -338,7 +350,7 @@ void UninstallExceptionHandler()
+     free(old_stack.ss_sp);
+   }
+   sigaction(SIGSEGV, &old_sa_segv, nullptr);
+-#ifdef __APPLE__
++#if defined(__APPLE__) || defined(__PROSPERO__)
+   sigaction(SIGBUS, &old_sa_bus, nullptr);
+ #endif
+ }
+diff --git a/Source/Core/Core/State.cpp b/Source/Core/Core/State.cpp
+index a58ce7420a..ec58a9fc18 100644
+--- a/Source/Core/Core/State.cpp
++++ b/Source/Core/Core/State.cpp
+@@ -5,6 +5,7 @@
+ 
+ #include <algorithm>
+ #include <filesystem>
++#include <future>
+ #include <map>
+ #include <mutex>
+ #include <shared_mutex>
+@@ -499,6 +500,47 @@ static void SaveAsFromCore(Core::System& system, std::string filename)
+   }
+ }
+ 
++// RunOnCPUThread returns before the function has run.
++static void RunOnCPUThreadAndWait(Core::System& system, const std::function<void()>& function)
++{
++  if (Core::IsCPUThread())
++  {
++    function();
++    return;
++  }
++
++  std::promise<void> done;
++  Core::RunOnCPUThread(system, [&] {
++    function();
++    done.set_value();
++  });
++  done.get_future().wait();
++}
++
++bool SaveToMemory(Core::System& system, std::vector<u8>* state)
++{
++  bool saved = false;
++  RunOnCPUThreadAndWait(system, [&] {
++    Common::UniqueBuffer<u8> buffer{static_cast<std::size_t>(s_last_state_size) * 110 / 100};
++    const std::size_t size = SaveToBuffer(system, buffer);
++    if (size == 0)
++      return;
++    state->assign(buffer.data(), buffer.data() + size);
++    saved = true;
++  });
++  return saved;
++}
++
++bool LoadFromMemory(Core::System& system, std::span<const u8> state)
++{
++  bool loaded = false;
++  RunOnCPUThreadAndWait(system, [&] {
++    // DoState only reads from it.
++    loaded = LoadFromBuffer(system, {const_cast<u8*>(state.data()), state.size()});
++  });
++  return loaded;
++}
++
+ void SaveAs(Core::System& system, std::string filename)
+ {
+   Core::RunOnCPUThread(
+diff --git a/Source/Core/Core/State.h b/Source/Core/Core/State.h
+index e1bf3384a1..b571e513c8 100644
+--- a/Source/Core/Core/State.h
++++ b/Source/Core/Core/State.h
+@@ -7,8 +7,10 @@
+ 
+ #include <cstddef>
+ #include <functional>
++#include <span>
+ #include <string>
+ #include <type_traits>
++#include <vector>
+ 
+ #include "Common/CommonTypes.h"
+ 
+@@ -109,6 +111,10 @@ void LoadSelected(Core::System& system);
+ void SaveAs(Core::System& system, std::string filename);
+ void LoadAs(Core::System& system, std::string filename);
+ 
++// A state in a buffer of the caller's. On any thread; done when they return.
++bool SaveToMemory(Core::System& system, std::vector<u8>* state);
++bool LoadFromMemory(Core::System& system, std::span<const u8> state);
++
+ void LoadLastSaved(Core::System& system, int i = 1);
+ void SaveFirstSaved(Core::System& system);
+ void UndoSaveState(Core::System& system);
+diff --git a/Source/Core/DiscIO/Blob.cpp b/Source/Core/DiscIO/Blob.cpp
+index aad8b60b5e..0e6e889d4c 100644
+--- a/Source/Core/DiscIO/Blob.cpp
++++ b/Source/Core/DiscIO/Blob.cpp
+@@ -20,6 +20,7 @@
+ #include "DiscIO/NFSBlob.h"
+ #include "DiscIO/SplitFileBlob.h"
+ #include "DiscIO/TGCBlob.h"
++#include "DiscIO/TriforceGDBlob.h"
+ #include "DiscIO/WIABlob.h"
+ #include "DiscIO/WbfsBlob.h"
+ 
+@@ -53,6 +54,8 @@ std::string GetName(BlobType blob_type, bool translate)
+     return translate_str("Mod");
+   case BlobType::NFS:
+     return "NFS";
++  case BlobType::TRIFORCE_GD:
++    return "Triforce GD-ROM";
+   case BlobType::SPLIT_PLAIN:
+     return translate_str("Multi-part ISO");
+   default:
+@@ -227,6 +230,9 @@ std::unique_ptr<BlobReader> CreateBlobReader(const std::string& filename)
+ 
+   switch (magic)
+   {
++  case ZIP_MAGIC:
++  case CHD_MAGIC:
++    return TriforceGDReader::Create(filename);
+   case CISO_MAGIC:
+     return CISOFileReader::Create(std::move(file));
+   case GCZ_MAGIC:
+diff --git a/Source/Core/DiscIO/Blob.h b/Source/Core/DiscIO/Blob.h
+index 3551c31d44..81b7bd35f2 100644
+--- a/Source/Core/DiscIO/Blob.h
++++ b/Source/Core/DiscIO/Blob.h
+@@ -42,6 +42,7 @@ enum class BlobType
+   MOD_DESCRIPTOR,
+   NFS,
+   SPLIT_PLAIN,
++  TRIFORCE_GD,
+ };
+ 
+ // If you convert an ISO file to another format and then call GetDataSize on it, what is the result?
+diff --git a/Source/Core/DiscIO/CMakeLists.txt b/Source/Core/DiscIO/CMakeLists.txt
+index bfec96dd9d..0dfacc05e8 100644
+--- a/Source/Core/DiscIO/CMakeLists.txt
++++ b/Source/Core/DiscIO/CMakeLists.txt
+@@ -42,6 +42,8 @@ add_library(discio
+   SplitFileBlob.h
+   TGCBlob.cpp
+   TGCBlob.h
++  TriforceGDBlob.cpp
++  TriforceGDBlob.h
+   Volume.cpp
+   Volume.h
+   VolumeDisc.cpp
+@@ -76,6 +78,7 @@ PUBLIC
+   zstd::zstd
+ 
+ PRIVATE
++  chdr::chdr
+   fmt::fmt
+   MINIZIP::minizip-ng
+   pugixml
+diff --git a/Source/Core/DiscIO/TriforceGDBlob.cpp b/Source/Core/DiscIO/TriforceGDBlob.cpp
+new file mode 100644
+index 0000000000..a6dedfee03
+--- /dev/null
++++ b/Source/Core/DiscIO/TriforceGDBlob.cpp
+@@ -0,0 +1,701 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include "DiscIO/TriforceGDBlob.h"
++
++#include <algorithm>
++#include <cstdio>
++#include <cstring>
++#include <filesystem>
++#include <optional>
++#include <span>
++#include <string_view>
++#include <vector>
++
++#include <libchdr/cdrom.h>
++#include <libchdr/chd.h>
++
++#include <mz.h>
++#include <mz_strm.h>
++
++#include "Common/Align.h"
++#include "Common/FileSearch.h"
++#include "Common/FileUtil.h"
++#include "Common/Logging/Log.h"
++#include "Common/MinizipUtil.h"
++#include "Common/ScopeGuard.h"
++#include "Common/StringUtil.h"
++#include "Common/Swap.h"
++
++namespace DiscIO
++{
++// The media board's DES, from MAME's naomigd.cpp by way of Flycast's gdcartridge.cpp:
++// license:BSD-3-Clause
++// copyright-holders:Olivier Galibert
++namespace DES
++{
++constexpr u32 DES_LEFTSWAP[] = {
++  0x00000000, 0x00000001, 0x00000100, 0x00000101, 0x00010000, 0x00010001, 0x00010100, 0x00010101,
++  0x01000000, 0x01000001, 0x01000100, 0x01000101, 0x01010000, 0x01010001, 0x01010100, 0x01010101
++};
++
++constexpr u32 DES_RIGHTSWAP[] = {
++  0x00000000, 0x01000000, 0x00010000, 0x01010000, 0x00000100, 0x01000100, 0x00010100, 0x01010100,
++  0x00000001, 0x01000001, 0x00010001, 0x01010001, 0x00000101, 0x01000101, 0x00010101, 0x01010101,
++};
++
++constexpr u32 DES_SBOX1[] = {
++  0x00808200, 0x00000000, 0x00008000, 0x00808202, 0x00808002, 0x00008202, 0x00000002, 0x00008000,
++  0x00000200, 0x00808200, 0x00808202, 0x00000200, 0x00800202, 0x00808002, 0x00800000, 0x00000002,
++  0x00000202, 0x00800200, 0x00800200, 0x00008200, 0x00008200, 0x00808000, 0x00808000, 0x00800202,
++  0x00008002, 0x00800002, 0x00800002, 0x00008002, 0x00000000, 0x00000202, 0x00008202, 0x00800000,
++  0x00008000, 0x00808202, 0x00000002, 0x00808000, 0x00808200, 0x00800000, 0x00800000, 0x00000200,
++  0x00808002, 0x00008000, 0x00008200, 0x00800002, 0x00000200, 0x00000002, 0x00800202, 0x00008202,
++  0x00808202, 0x00008002, 0x00808000, 0x00800202, 0x00800002, 0x00000202, 0x00008202, 0x00808200,
++  0x00000202, 0x00800200, 0x00800200, 0x00000000, 0x00008002, 0x00008200, 0x00000000, 0x00808002
++};
++
++constexpr u32 DES_SBOX2[] = {
++  0x40084010, 0x40004000, 0x00004000, 0x00084010, 0x00080000, 0x00000010, 0x40080010, 0x40004010,
++  0x40000010, 0x40084010, 0x40084000, 0x40000000, 0x40004000, 0x00080000, 0x00000010, 0x40080010,
++  0x00084000, 0x00080010, 0x40004010, 0x00000000, 0x40000000, 0x00004000, 0x00084010, 0x40080000,
++  0x00080010, 0x40000010, 0x00000000, 0x00084000, 0x00004010, 0x40084000, 0x40080000, 0x00004010,
++  0x00000000, 0x00084010, 0x40080010, 0x00080000, 0x40004010, 0x40080000, 0x40084000, 0x00004000,
++  0x40080000, 0x40004000, 0x00000010, 0x40084010, 0x00084010, 0x00000010, 0x00004000, 0x40000000,
++  0x00004010, 0x40084000, 0x00080000, 0x40000010, 0x00080010, 0x40004010, 0x40000010, 0x00080010,
++  0x00084000, 0x00000000, 0x40004000, 0x00004010, 0x40000000, 0x40080010, 0x40084010, 0x00084000
++};
++
++constexpr u32 DES_SBOX3[] = {
++  0x00000104, 0x04010100, 0x00000000, 0x04010004, 0x04000100, 0x00000000, 0x00010104, 0x04000100,
++  0x00010004, 0x04000004, 0x04000004, 0x00010000, 0x04010104, 0x00010004, 0x04010000, 0x00000104,
++  0x04000000, 0x00000004, 0x04010100, 0x00000100, 0x00010100, 0x04010000, 0x04010004, 0x00010104,
++  0x04000104, 0x00010100, 0x00010000, 0x04000104, 0x00000004, 0x04010104, 0x00000100, 0x04000000,
++  0x04010100, 0x04000000, 0x00010004, 0x00000104, 0x00010000, 0x04010100, 0x04000100, 0x00000000,
++  0x00000100, 0x00010004, 0x04010104, 0x04000100, 0x04000004, 0x00000100, 0x00000000, 0x04010004,
++  0x04000104, 0x00010000, 0x04000000, 0x04010104, 0x00000004, 0x00010104, 0x00010100, 0x04000004,
++  0x04010000, 0x04000104, 0x00000104, 0x04010000, 0x00010104, 0x00000004, 0x04010004, 0x00010100
++};
++
++constexpr u32 DES_SBOX4[] = {
++  0x80401000, 0x80001040, 0x80001040, 0x00000040, 0x00401040, 0x80400040, 0x80400000, 0x80001000,
++  0x00000000, 0x00401000, 0x00401000, 0x80401040, 0x80000040, 0x00000000, 0x00400040, 0x80400000,
++  0x80000000, 0x00001000, 0x00400000, 0x80401000, 0x00000040, 0x00400000, 0x80001000, 0x00001040,
++  0x80400040, 0x80000000, 0x00001040, 0x00400040, 0x00001000, 0x00401040, 0x80401040, 0x80000040,
++  0x00400040, 0x80400000, 0x00401000, 0x80401040, 0x80000040, 0x00000000, 0x00000000, 0x00401000,
++  0x00001040, 0x00400040, 0x80400040, 0x80000000, 0x80401000, 0x80001040, 0x80001040, 0x00000040,
++  0x80401040, 0x80000040, 0x80000000, 0x00001000, 0x80400000, 0x80001000, 0x00401040, 0x80400040,
++  0x80001000, 0x00001040, 0x00400000, 0x80401000, 0x00000040, 0x00400000, 0x00001000, 0x00401040
++};
++
++constexpr u32 DES_SBOX5[] = {
++  0x00000080, 0x01040080, 0x01040000, 0x21000080, 0x00040000, 0x00000080, 0x20000000, 0x01040000,
++  0x20040080, 0x00040000, 0x01000080, 0x20040080, 0x21000080, 0x21040000, 0x00040080, 0x20000000,
++  0x01000000, 0x20040000, 0x20040000, 0x00000000, 0x20000080, 0x21040080, 0x21040080, 0x01000080,
++  0x21040000, 0x20000080, 0x00000000, 0x21000000, 0x01040080, 0x01000000, 0x21000000, 0x00040080,
++  0x00040000, 0x21000080, 0x00000080, 0x01000000, 0x20000000, 0x01040000, 0x21000080, 0x20040080,
++  0x01000080, 0x20000000, 0x21040000, 0x01040080, 0x20040080, 0x00000080, 0x01000000, 0x21040000,
++  0x21040080, 0x00040080, 0x21000000, 0x21040080, 0x01040000, 0x00000000, 0x20040000, 0x21000000,
++  0x00040080, 0x01000080, 0x20000080, 0x00040000, 0x00000000, 0x20040000, 0x01040080, 0x20000080
++};
++
++constexpr u32 DES_SBOX6[] = {
++  0x10000008, 0x10200000, 0x00002000, 0x10202008, 0x10200000, 0x00000008, 0x10202008, 0x00200000,
++  0x10002000, 0x00202008, 0x00200000, 0x10000008, 0x00200008, 0x10002000, 0x10000000, 0x00002008,
++  0x00000000, 0x00200008, 0x10002008, 0x00002000, 0x00202000, 0x10002008, 0x00000008, 0x10200008,
++  0x10200008, 0x00000000, 0x00202008, 0x10202000, 0x00002008, 0x00202000, 0x10202000, 0x10000000,
++  0x10002000, 0x00000008, 0x10200008, 0x00202000, 0x10202008, 0x00200000, 0x00002008, 0x10000008,
++  0x00200000, 0x10002000, 0x10000000, 0x00002008, 0x10000008, 0x10202008, 0x00202000, 0x10200000,
++  0x00202008, 0x10202000, 0x00000000, 0x10200008, 0x00000008, 0x00002000, 0x10200000, 0x00202008,
++  0x00002000, 0x00200008, 0x10002008, 0x00000000, 0x10202000, 0x10000000, 0x00200008, 0x10002008
++};
++
++constexpr u32 DES_SBOX7[] = {
++  0x00100000, 0x02100001, 0x02000401, 0x00000000, 0x00000400, 0x02000401, 0x00100401, 0x02100400,
++  0x02100401, 0x00100000, 0x00000000, 0x02000001, 0x00000001, 0x02000000, 0x02100001, 0x00000401,
++  0x02000400, 0x00100401, 0x00100001, 0x02000400, 0x02000001, 0x02100000, 0x02100400, 0x00100001,
++  0x02100000, 0x00000400, 0x00000401, 0x02100401, 0x00100400, 0x00000001, 0x02000000, 0x00100400,
++  0x02000000, 0x00100400, 0x00100000, 0x02000401, 0x02000401, 0x02100001, 0x02100001, 0x00000001,
++  0x00100001, 0x02000000, 0x02000400, 0x00100000, 0x02100400, 0x00000401, 0x00100401, 0x02100400,
++  0x00000401, 0x02000001, 0x02100401, 0x02100000, 0x00100400, 0x00000000, 0x00000001, 0x02100401,
++  0x00000000, 0x00100401, 0x02100000, 0x00000400, 0x02000001, 0x02000400, 0x00000400, 0x00100001
++};
++
++constexpr u32 DES_SBOX8[] = {
++  0x08000820, 0x00000800, 0x00020000, 0x08020820, 0x08000000, 0x08000820, 0x00000020, 0x08000000,
++  0x00020020, 0x08020000, 0x08020820, 0x00020800, 0x08020800, 0x00020820, 0x00000800, 0x00000020,
++  0x08020000, 0x08000020, 0x08000800, 0x00000820, 0x00020800, 0x00020020, 0x08020020, 0x08020800,
++  0x00000820, 0x00000000, 0x00000000, 0x08020020, 0x08000020, 0x08000800, 0x00020820, 0x00020000,
++  0x00020820, 0x00020000, 0x08020800, 0x00000800, 0x00000020, 0x08020020, 0x00000800, 0x00020820,
++  0x08000800, 0x00000020, 0x08000020, 0x08020000, 0x08020020, 0x08000000, 0x00020000, 0x08000820,
++  0x00000000, 0x08020820, 0x00020020, 0x08000020, 0x08020000, 0x08000800, 0x08000820, 0x00000000,
++  0x08020820, 0x00020800, 0x00020800, 0x00000820, 0x00000820, 0x00020020, 0x08000000, 0x08020800
++};
++
++constexpr u32 DES_MASK_TABLE[] = {
++  0x24000000, 0x10000000, 0x08000000, 0x02080000, 0x01000000,
++  0x00200000, 0x00100000, 0x00040000, 0x00020000, 0x00010000,
++  0x00002000, 0x00001000, 0x00000800, 0x00000400, 0x00000200,
++  0x00000100, 0x00000020, 0x00000010, 0x00000008, 0x00000004,
++  0x00000002, 0x00000001, 0x20000000, 0x10000000, 0x08000000,
++  0x04000000, 0x02000000, 0x01000000, 0x00200000, 0x00100000,
++  0x00080000, 0x00040000, 0x00020000, 0x00010000, 0x00002000,
++  0x00001000, 0x00000808, 0x00000400, 0x00000200, 0x00000100,
++  0x00000020, 0x00000011, 0x00000004, 0x00000002
++};
++
++constexpr u8 DES_ROTATE_TABLE[16] = {
++  1, 1, 2, 2, 2, 2, 2, 2, 1, 2, 2, 2, 2, 2, 2, 1
++};
++
++static void Permutate(u32 &a, u32 &b, u32 m, int shift)
++{
++  u32 temp = ((a>>shift) ^ b) & m;
++  a ^= temp<<shift;
++  b ^= temp;
++}
++
++static void GenerateSubkeys(const u64 key, u32* subkeys)
++{
++  u32 l = key >> 32;
++  u32 r = key;
++
++  Permutate(r, l, 0x0f0f0f0f, 4);
++  Permutate(r, l, 0x10101010, 0);
++
++  l = (DES_LEFTSWAP[(l >> 0)  & 0xf] << 3) |
++    (DES_LEFTSWAP[(l >> 8)  & 0xf] << 2) |
++    (DES_LEFTSWAP[(l >> 16) & 0xf] << 1) |
++    (DES_LEFTSWAP[(l >> 24) & 0xf] << 0) |
++    (DES_LEFTSWAP[(l >> 5)  & 0xf] << 7) |
++    (DES_LEFTSWAP[(l >> 13) & 0xf] << 6) |
++    (DES_LEFTSWAP[(l >> 21) & 0xf] << 5) |
++    (DES_LEFTSWAP[(l >> 29) & 0xf] << 4);
++
++  r = (DES_RIGHTSWAP[(r >> 1)  & 0xf] << 3) |
++    (DES_RIGHTSWAP[(r >> 9)  & 0xf] << 2) |
++    (DES_RIGHTSWAP[(r >> 17) & 0xf] << 1) |
++    (DES_RIGHTSWAP[(r >> 25) & 0xf] << 0) |
++    (DES_RIGHTSWAP[(r >> 4)  & 0xf] << 7) |
++    (DES_RIGHTSWAP[(r >> 12) & 0xf] << 6) |
++    (DES_RIGHTSWAP[(r >> 20) & 0xf] << 5) |
++    (DES_RIGHTSWAP[(r >> 28) & 0xf] << 4);
++
++  l &= 0x0fffffff;
++  r &= 0x0fffffff;
++
++
++  for(int round = 0; round < 16; round++) {
++    l = ((l << DES_ROTATE_TABLE[round]) | (l >> (28 - DES_ROTATE_TABLE[round]))) & 0x0fffffff;
++    r = ((r << DES_ROTATE_TABLE[round]) | (r >> (28 - DES_ROTATE_TABLE[round]))) & 0x0fffffff;
++
++    subkeys[round*2] =
++      ((l << 4)  & DES_MASK_TABLE[0]) |
++      ((l << 28) & DES_MASK_TABLE[1]) |
++      ((l << 14) & DES_MASK_TABLE[2]) |
++      ((l << 18) & DES_MASK_TABLE[3]) |
++      ((l << 6)  & DES_MASK_TABLE[4]) |
++      ((l << 9)  & DES_MASK_TABLE[5]) |
++      ((l >> 1)  & DES_MASK_TABLE[6]) |
++      ((l << 10) & DES_MASK_TABLE[7]) |
++      ((l << 2)  & DES_MASK_TABLE[8]) |
++      ((l >> 10) & DES_MASK_TABLE[9]) |
++      ((r >> 13) & DES_MASK_TABLE[10])|
++      ((r >> 4)  & DES_MASK_TABLE[11])|
++      ((r << 6)  & DES_MASK_TABLE[12])|
++      ((r >> 1)  & DES_MASK_TABLE[13])|
++      ((r >> 14) & DES_MASK_TABLE[14])|
++      ((r >> 0)  & DES_MASK_TABLE[15])|
++      ((r >> 5)  & DES_MASK_TABLE[16])|
++      ((r >> 10) & DES_MASK_TABLE[17])|
++      ((r >> 3)  & DES_MASK_TABLE[18])|
++      ((r >> 18) & DES_MASK_TABLE[19])|
++      ((r >> 26) & DES_MASK_TABLE[20])|
++      ((r >> 24) & DES_MASK_TABLE[21]);
++
++    subkeys[round*2+1] =
++      ((l << 15) & DES_MASK_TABLE[22])|
++      ((l << 17) & DES_MASK_TABLE[23])|
++      ((l << 10) & DES_MASK_TABLE[24])|
++      ((l << 22) & DES_MASK_TABLE[25])|
++      ((l >> 2)  & DES_MASK_TABLE[26])|
++      ((l << 1)  & DES_MASK_TABLE[27])|
++      ((l << 16) & DES_MASK_TABLE[28])|
++      ((l << 11) & DES_MASK_TABLE[29])|
++      ((l << 3)  & DES_MASK_TABLE[30])|
++      ((l >> 6)  & DES_MASK_TABLE[31])|
++      ((l << 15) & DES_MASK_TABLE[32])|
++      ((l >> 4)  & DES_MASK_TABLE[33])|
++      ((r >> 2)  & DES_MASK_TABLE[34])|
++      ((r << 8)  & DES_MASK_TABLE[35])|
++      ((r >> 14) & DES_MASK_TABLE[36])|
++      ((r >> 9)  & DES_MASK_TABLE[37])|
++      ((r >> 0)  & DES_MASK_TABLE[38])|
++      ((r << 7)  & DES_MASK_TABLE[39])|
++      ((r >> 7)  & DES_MASK_TABLE[40])|
++      ((r >> 3)  & DES_MASK_TABLE[41])|
++      ((r << 2)  & DES_MASK_TABLE[42])|
++      ((r >> 21) & DES_MASK_TABLE[43]);
++  }
++}
++
++static u64 Decrypt(u64 src, const u32* des_subkeys)
++{
++  u32 r = (src & 0x00000000ffffffffULL) >> 0;
++  u32 l = (src & 0xffffffff00000000ULL) >> 32;
++
++  Permutate(l, r, 0x0f0f0f0f, 4);
++  Permutate(l, r, 0x0000ffff, 16);
++  Permutate(r, l, 0x33333333, 2);
++  Permutate(r, l, 0x00ff00ff, 8);
++  Permutate(l, r, 0x55555555, 1);
++
++  int subkey = 30;
++
++  for(int i = 0; i < 32 ; i+=4) {
++    u32 temp;
++
++    temp = ((r<<1) | (r>>31)) ^ des_subkeys[subkey];
++    l ^= DES_SBOX8[ (temp>>0)  & 0x3f ];
++    l ^= DES_SBOX6[ (temp>>8)  & 0x3f ];
++    l ^= DES_SBOX4[ (temp>>16) & 0x3f ];
++    l ^= DES_SBOX2[ (temp>>24) & 0x3f ];
++    subkey++;
++
++    temp = ((r>>3) | (r<<29)) ^ des_subkeys[subkey];
++    l ^= DES_SBOX7[ (temp>>0)  & 0x3f ];
++    l ^= DES_SBOX5[ (temp>>8)  & 0x3f ];
++    l ^= DES_SBOX3[ (temp>>16) & 0x3f ];
++    l ^= DES_SBOX1[ (temp>>24) & 0x3f ];
++    subkey++;
++    subkey -= 4;
++
++    temp = ((l<<1) | (l>>31)) ^ des_subkeys[subkey];
++    r ^= DES_SBOX8[ (temp>>0)  & 0x3f ];
++    r ^= DES_SBOX6[ (temp>>8)  & 0x3f ];
++    r ^= DES_SBOX4[ (temp>>16) & 0x3f ];
++    r ^= DES_SBOX2[ (temp>>24) & 0x3f ];
++    subkey++;
++
++    temp = ((l>>3) | (l<<29)) ^ des_subkeys[subkey];
++    r ^= DES_SBOX7[ (temp>>0)  & 0x3f ];
++    r ^= DES_SBOX5[ (temp>>8)  & 0x3f ];
++    r ^= DES_SBOX3[ (temp>>16) & 0x3f ];
++    r ^= DES_SBOX1[ (temp>>24) & 0x3f ];
++    subkey++;
++    subkey -= 4;
++  }
++
++  Permutate(r, l, 0x55555555, 1);
++  Permutate(l, r, 0x00ff00ff, 8);
++  Permutate(l, r, 0x33333333, 2);
++  Permutate(r, l, 0x0000ffff, 16);
++  Permutate(r, l, 0x0f0f0f0f, 4);
++
++  return (u64(r) << 32) | u64(l);
++}
++
++}  // namespace DES
++
++// The GD-ROM's data tracks, read by the disc's own sector numbers.
++class GDImage final
++{
++public:
++  static std::shared_ptr<GDImage> Open(const std::string& path)
++  {
++    chd_file* chd = nullptr;
++    if (const chd_error error = chd_open(path.c_str(), CHD_OPEN_READ, nullptr, &chd);
++        error != CHDERR_NONE)
++    {
++      ERROR_LOG_FMT(DISCIO, "{}: {}", path, chd_error_string(error));
++      return nullptr;
++    }
++
++    std::shared_ptr<GDImage> image{new GDImage(chd)};
++    if (!image->ReadTracks())
++    {
++      ERROR_LOG_FMT(DISCIO, "{}: not a GD-ROM", path);
++      return nullptr;
++    }
++    return image;
++  }
++
++  ~GDImage() { chd_close(m_chd); }
++
++  // The sector's 2,048 bytes of data
++  bool ReadSector(u32 sector, u8* out)
++  {
++    const auto track = std::ranges::find_if(m_tracks, [&](const Track& t) {
++      return sector >= t.first_sector && sector - t.first_sector < t.sector_count;
++    });
++    if (track == m_tracks.end())
++      return false;
++
++    const u32 chd_sector = track->first_chd_sector + (sector - track->first_sector);
++    const u32 hunk = chd_sector / m_sectors_per_hunk;
++
++    const std::lock_guard lock(m_mutex);
++    if (m_loaded_hunk != hunk)
++    {
++      m_loaded_hunk.reset();
++      if (chd_read(m_chd, hunk, m_hunk.data()) != CHDERR_NONE)
++        return false;
++      m_loaded_hunk = hunk;
++    }
++    std::memcpy(out,
++                m_hunk.data() + (chd_sector % m_sectors_per_hunk) * CD_FRAME_SIZE +
++                    track->data_offset,
++                TriforceGDReader::SECTOR_SIZE);
++    return true;
++  }
++
++private:
++  struct Track
++  {
++    u32 first_sector;
++    u32 sector_count;
++    u32 first_chd_sector;
++    u32 data_offset;  // of the data in the sector
++  };
++
++  explicit GDImage(chd_file* chd) : m_chd(chd) {}
++
++  bool ReadTracks()
++  {
++    const chd_header* const header = chd_get_header(m_chd);
++    if (!header || header->hunkbytes == 0 || header->hunkbytes % CD_FRAME_SIZE != 0)
++      return false;
++    m_hunk.resize(header->hunkbytes);
++    m_sectors_per_hunk = header->hunkbytes / CD_FRAME_SIZE;
++
++    u32 sector = 0;
++    u32 chd_sector = 0;
++    for (u32 index = 0; index < CD_MAX_TRACKS; ++index)
++    {
++      char text[512]{};
++      if (chd_get_metadata(m_chd, GDROM_TRACK_METADATA_TAG, index, text, sizeof(text) - 1, nullptr,
++                           nullptr, nullptr) != CHDERR_NONE)
++      {
++        break;
++      }
++
++      int number = 0;
++      int frames = 0;
++      char type[32]{};
++      if (std::sscanf(text, "TRACK:%d TYPE:%31s SUBTYPE:%*s FRAMES:%d", &number, type, &frames) !=
++              3 ||
++          frames <= 0)
++      {
++        return false;
++      }
++
++      // The high-density area always starts here, whatever the padding before it.
++      if (number == 3)
++        sector = HIGH_DENSITY_AREA;
++
++      // MODE1_RAW has the sector's sync and header first, MODE1 only the data.
++      const bool is_raw = std::string_view(type).find("RAW") != std::string_view::npos;
++      m_tracks.push_back({sector, static_cast<u32>(frames), chd_sector, is_raw ? 16u : 0u});
++
++      // CHDs pad each track to a multiple of four frames.
++      sector += frames;
++      chd_sector += Common::AlignUp(static_cast<u32>(frames), 4u);
++    }
++    return !m_tracks.empty();
++  }
++
++  static constexpr u32 HIGH_DENSITY_AREA = 45000;
++
++  chd_file* m_chd;
++  std::vector<Track> m_tracks;
++  std::vector<u8> m_hunk;
++  std::optional<u32> m_loaded_hunk;
++  u32 m_sectors_per_hunk = 1;
++  std::mutex m_mutex;
++};
++
++namespace
++{
++constexpr u32 HIGH_DENSITY_VOLUME_DESCRIPTOR = 45000 + 16;
++constexpr u32 GAMECUBE_DISC_MAGIC = 0xc2339f3d;
++constexpr u32 GAMECUBE_DISC_MAGIC_OFFSET = 0x1c;
++
++// The dump of the PIC itself, or MAME's older 80 bytes of what it says.
++constexpr std::size_t PIC_SIZE = 0x4000;
++constexpr std::size_t PIC_DATA_SIZE = 0x50;
++
++struct PICData
++{
++  std::string file_name;
++  u64 key = 0;
++};
++
++struct DiscFile
++{
++  u32 first_sector;
++  u32 size;
++};
++
++u32 ReadLE32(const u8* data)
++{
++  u32 value;
++  std::memcpy(&value, data, sizeof(value));
++  return value;
++}
++
++std::optional<PICData> ParsePIC(std::span<const u8> pic)
++{
++  PICData result;
++  std::array<char, 15> name{};
++  if (pic.size() >= PIC_SIZE)
++  {
++    // One byte in each of the PIC's instructions (RETLW)
++    for (int i = 0; i < 7; ++i)
++    {
++      name[i] = pic[0x7c0 + i * 2];
++      name[i + 7] = pic[0x7e0 + i * 2];
++      result.key |= u64(pic[0x780 + i * 2]) << (56 - i * 8);
++    }
++    result.key |= pic[0x7a0];
++  }
++  else if (pic.size() == PIC_DATA_SIZE)
++  {
++    std::memcpy(name.data(), pic.data() + 33, 7);
++    std::memcpy(name.data() + 7, pic.data() + 25, 7);
++    for (int i = 0; i < 7; ++i)
++      result.key |= u64(pic[0x31 + i]) << (56 - i * 8);
++    result.key |= pic[0x29];
++  }
++  else
++  {
++    return std::nullopt;
++  }
++  result.file_name = name.data();
++  return result;
++}
++
++// A file in the one directory sector that Sega's discs have; with an empty name, the first .BIN
++std::optional<DiscFile> FindFile(std::span<const u8> directory, std::string_view name)
++{
++  for (std::size_t pos = 0; pos + 34 <= directory.size() && directory[pos] != 0;
++       pos += directory[pos])
++  {
++    const bool is_directory = (directory[pos + 25] & 2) != 0;
++    const std::size_t name_length = directory[pos + 32];
++    if (is_directory || pos + 33 + name_length > directory.size())
++      continue;
++
++    std::string_view entry{reinterpret_cast<const char*>(&directory[pos + 33]), name_length};
++    entry = entry.substr(0, entry.find(';'));
++    if (name.empty() ? entry.ends_with(".BIN") : entry == name)
++      return DiscFile{ReadLE32(&directory[pos + 2]), ReadLE32(&directory[pos + 10])};
++  }
++  return std::nullopt;
++}
++
++// The dumps in a set's zip that could be the PIC's: a merged set has its clones' too.
++std::vector<std::vector<u8>> ReadPICs(const std::string& zip_path)
++{
++  std::vector<std::vector<u8>> pics;
++  void* zip_reader = mz_zip_reader_create();
++  if (!zip_reader)
++    return pics;
++  Common::ScopeGuard guard{[&] { mz_zip_reader_delete(&zip_reader); }};
++  if (mz_zip_reader_open_file(zip_reader, zip_path.c_str()) != MZ_OK)
++    return pics;
++
++  for (int result = mz_zip_reader_goto_first_entry(zip_reader); result == MZ_OK;
++       result = mz_zip_reader_goto_next_entry(zip_reader))
++  {
++    mz_zip_file* info = nullptr;
++    if (mz_zip_reader_entry_get_info(zip_reader, &info) != MZ_OK)
++      continue;
++    const auto size = static_cast<std::size_t>(info->uncompressed_size);
++    if (size != PIC_SIZE && size != PIC_DATA_SIZE)
++      continue;
++    std::vector<u8> pic(size);
++    if (Common::ReadFileFromZip(zip_reader, &pic))
++      pics.push_back(std::move(pic));
++  }
++  return pics;
++}
++
++std::string FirstCHDIn(const std::string& folder)
++{
++  if (!File::IsDirectory(folder))
++    return {};
++  std::vector<std::string> files = Common::DoFileSearch(folder, ".chd");
++  std::ranges::sort(files);
++  return files.empty() ? std::string{} : files.front();
++}
++
++// MAME's places for a set's CHD
++std::string FindCHD(const std::string& zip_path)
++{
++  const std::filesystem::path zip = StringToPath(zip_path);
++  const std::filesystem::path folder = zip.parent_path();
++  const std::filesystem::path set = zip.stem();
++
++  if (std::string chd = FirstCHDIn(PathToString(folder / set)); !chd.empty())
++    return chd;
++  for (const char* const name : {"chds", "chd", "CHDs", "CHD"})
++  {
++    if (std::string chd = FirstCHDIn(PathToString(folder.parent_path() / name / set)); !chd.empty())
++      return chd;
++  }
++  const std::string beside = PathToString(folder / set) + ".chd";
++  return File::Exists(beside) ? beside : std::string{};
++}
++
++std::string FindZip(const std::string& chd_path)
++{
++  const std::filesystem::path chd = StringToPath(chd_path);
++  const std::filesystem::path set_folder = chd.parent_path();
++  const std::string set = PathToString(set_folder.filename()) + ".zip";
++  const std::filesystem::path above = set_folder.parent_path();
++  for (const std::filesystem::path& candidate :
++       {above / StringToPath(set), above.parent_path() / "roms" / StringToPath(set),
++        set_folder / (chd.stem().native() + StringToPath(".zip").native())})
++  {
++    if (File::Exists(PathToString(candidate)))
++      return PathToString(candidate);
++  }
++  return {};
++}
++
++template <typename T>
++void SwapAll(u8* data, std::size_t size)
++{
++  for (std::size_t i = 0; i < size; i += sizeof(T))
++  {
++    T value;
++    std::memcpy(&value, data + i, sizeof(T));
++    value = Common::FromBigEndian(value);
++    std::memcpy(data + i, &value, sizeof(T));
++  }
++}
++}  // namespace
++
++std::unique_ptr<TriforceGDReader> TriforceGDReader::Create(const std::string& path)
++{
++  std::string extension;
++  SplitPath(path, nullptr, nullptr, &extension);
++  Common::ToLower(&extension);
++  const bool is_chd = extension == ".chd";
++
++  const std::string chd_path = is_chd ? path : FindCHD(path);
++  const std::string zip_path = is_chd ? FindZip(path) : path;
++  if (chd_path.empty() || zip_path.empty())
++  {
++    ERROR_LOG_FMT(DISCIO, "{}: its {} is missing", path, is_chd ? "zip (the key)" : "CHD");
++    return nullptr;
++  }
++
++  const std::shared_ptr<GDImage> image = GDImage::Open(chd_path);
++  if (!image)
++    return nullptr;
++
++  for (const std::vector<u8>& pic : ReadPICs(zip_path))
++  {
++    if (auto reader = CreateWithPIC(image, pic))
++      return reader;
++  }
++
++  ERROR_LOG_FMT(DISCIO, "{}: no key in it opens {}", zip_path, chd_path);
++  return nullptr;
++}
++
++std::unique_ptr<TriforceGDReader>
++TriforceGDReader::CreateWithPIC(const std::shared_ptr<GDImage>& image, std::span<const u8> pic)
++{
++  const std::optional<PICData> pic_data = ParsePIC(pic);
++  if (!pic_data)
++    return nullptr;
++
++  // The volume descriptor, its path table, the root directory
++  std::array<u8, SECTOR_SIZE> buffer;
++  std::array<u8, SECTOR_SIZE> directory;
++  if (!image->ReadSector(HIGH_DENSITY_VOLUME_DESCRIPTOR, buffer.data()) ||
++      std::memcmp(buffer.data() + 1, "CD001", 5) != 0 ||
++      !image->ReadSector(ReadLE32(&buffer[0x8c]), buffer.data()) ||
++      !image->ReadSector(ReadLE32(&buffer[2]), directory.data()))
++  {
++    return nullptr;
++  }
++
++  std::optional<DiscFile> file = FindFile(directory, pic_data->file_name);
++  if (file && file->size == 0x100)
++  {
++    // A small file that names the real one
++    if (!image->ReadSector(file->first_sector, buffer.data()))
++      return nullptr;
++    std::array<char, 24> name{};
++    std::memcpy(name.data(), &buffer[0xc0], name.size() - 1);
++    file = FindFile(directory, name.data());
++  }
++  if (!file)
++    file = FindFile(directory, "");
++  if (!file || file->size < SECTOR_SIZE)
++    return nullptr;
++
++  Subkeys subkeys;
++  DES::GenerateSubkeys(Common::swap64(pic_data->key), subkeys.data());
++
++  // The right key gives a GameCube disc's header.
++  for (const ByteOrder byte_order :
++       {ByteOrder::Plain, ByteOrder::Swap32, ByteOrder::Swap16, ByteOrder::Swap64})
++  {
++    std::unique_ptr<TriforceGDReader> reader{
++        new TriforceGDReader(image, file->first_sector, file->size, subkeys, byte_order)};
++    if (reader->ReadSwapped<u32>(GAMECUBE_DISC_MAGIC_OFFSET) == GAMECUBE_DISC_MAGIC)
++      return reader;
++  }
++  return nullptr;
++}
++
++TriforceGDReader::TriforceGDReader(std::shared_ptr<GDImage> image, u32 first_sector, u64 file_size,
++                                   const Subkeys& subkeys, ByteOrder byte_order)
++    : m_image(std::move(image)), m_first_sector(first_sector), m_file_size(file_size),
++      m_data_size(Common::AlignUp(file_size, u64{SECTOR_SIZE})), m_subkeys(subkeys),
++      m_byte_order(byte_order)
++{
++  SetSectorSize(SECTOR_SIZE);
++  SetChunkSize(16);
++}
++
++std::unique_ptr<BlobReader> TriforceGDReader::CopyReader() const
++{
++  return std::unique_ptr<TriforceGDReader>(
++      new TriforceGDReader(m_image, m_first_sector, m_file_size, m_subkeys, m_byte_order));
++}
++
++bool TriforceGDReader::GetBlock(u64 block_num, u8* out)
++{
++  if (!m_image->ReadSector(m_first_sector + static_cast<u32>(block_num), out))
++    return false;
++
++  for (u32 i = 0; i < SECTOR_SIZE; i += sizeof(u64))
++  {
++    u64 value;
++    std::memcpy(&value, out + i, sizeof(value));
++    value = DES::Decrypt(value, m_subkeys.data());
++    std::memcpy(out + i, &value, sizeof(value));
++  }
++
++  switch (m_byte_order)
++  {
++  case ByteOrder::Plain:
++    break;
++  case ByteOrder::Swap16:
++    SwapAll<u16>(out, SECTOR_SIZE);
++    break;
++  case ByteOrder::Swap32:
++    SwapAll<u32>(out, SECTOR_SIZE);
++    break;
++  case ByteOrder::Swap64:
++    SwapAll<u64>(out, SECTOR_SIZE);
++    break;
++  }
++  return true;
++}
++}  // namespace DiscIO
+diff --git a/Source/Core/DiscIO/TriforceGDBlob.h b/Source/Core/DiscIO/TriforceGDBlob.h
+new file mode 100644
+index 0000000000..f0cba7e893
+--- /dev/null
++++ b/Source/Core/DiscIO/TriforceGDBlob.h
+@@ -0,0 +1,73 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include <array>
++#include <memory>
++#include <mutex>
++#include <optional>
++#include <span>
++#include <string>
++
++#include "Common/CommonTypes.h"
++#include "DiscIO/Blob.h"
++
++namespace DiscIO
++{
++static constexpr u32 ZIP_MAGIC = 0x04034b50;  // "PK\3\4" (byteswapped to little endian)
++static constexpr u32 CHD_MAGIC = 0x6d6f434d;  // "MCom" (byteswapped to little endian)
++
++class GDImage;
++
++// A Triforce game as MAME keeps it: the GD-ROM's CHD, holding the encrypted contents of the media board's memory, and
++// the security PIC's dump in a zip, which has the file's name and the key. It reads as the decrypted GameCube disc.
++class TriforceGDReader final : public SectorReader
++{
++public:
++  // From the set's zip (its CHD in a folder of the set's name beside it, or in a "chds" folder beside the zip's
++  // folder), or from the CHD (its zip where MAME has it).
++  static std::unique_ptr<TriforceGDReader> Create(const std::string& path);
++
++  BlobType GetBlobType() const override { return BlobType::TRIFORCE_GD; }
++  std::unique_ptr<BlobReader> CopyReader() const override;
++
++  u64 GetRawSize() const override { return m_file_size; }
++  u64 GetDataSize() const override { return m_data_size; }
++  DataSizeType GetDataSizeType() const override { return DataSizeType::Accurate; }
++
++  u64 GetBlockSize() const override { return SECTOR_SIZE; }
++  bool HasFastRandomAccessInBlock() const override { return false; }
++  std::string GetCompressionMethod() const override { return "CHD"; }
++  std::optional<int> GetCompressionLevel() const override { return std::nullopt; }
++
++  static constexpr u32 SECTOR_SIZE = 2048;
++
++private:
++  using Subkeys = std::array<u32, 32>;
++
++  // How the decrypted bytes sit in the media board's memory, as the GameCube reads them.
++  enum class ByteOrder
++  {
++    Plain,
++    Swap16,
++    Swap32,
++    Swap64,
++  };
++
++  TriforceGDReader(std::shared_ptr<GDImage> image, u32 first_sector, u64 file_size,
++                   const Subkeys& subkeys, ByteOrder byte_order);
++
++  static std::unique_ptr<TriforceGDReader> CreateWithPIC(const std::shared_ptr<GDImage>& image,
++                                                         std::span<const u8> pic);
++
++  bool GetBlock(u64 block_num, u8* out) override;
++
++  std::shared_ptr<GDImage> m_image;
++  u32 m_first_sector;
++  u64 m_file_size;
++  u64 m_data_size;
++  Subkeys m_subkeys;
++  ByteOrder m_byte_order;
++};
++}  // namespace DiscIO
+diff --git a/Source/Core/InputCommon/CMakeLists.txt b/Source/Core/InputCommon/CMakeLists.txt
+index 5cc6b66ca6..c45df54bf2 100644
+--- a/Source/Core/InputCommon/CMakeLists.txt
++++ b/Source/Core/InputCommon/CMakeLists.txt
+@@ -1,7 +1,7 @@
+ add_library(inputcommon
+   DynamicInputTextureManager.cpp
+   DynamicInputTextureManager.h
+-  GCAdapter.cpp
++  $<IF:$<BOOL:${PS5}>,GCAdapterNull.cpp,GCAdapter.cpp>
+   GCAdapter.h
+   ImageOperations.cpp
+   ImageOperations.h
+@@ -144,7 +144,7 @@ elseif(ANDROID)
+   )
+ endif()
+ 
+-if(NOT ANDROID)
++if(TARGET LibUSB::LibUSB)
+   target_link_libraries(inputcommon PUBLIC LibUSB::LibUSB)
+ endif()
+ 
+@@ -166,7 +166,7 @@ if(LIBEVDEV_FOUND AND LIBUDEV_FOUND)
+   )
+ endif()
+ 
+-if(UNIX)
++if(UNIX AND NOT PS5)
+   target_sources(inputcommon PRIVATE
+     ControllerInterface/Pipes/Pipes.cpp
+     ControllerInterface/Pipes/Pipes.h
+diff --git a/Source/Core/InputCommon/GCAdapterNull.cpp b/Source/Core/InputCommon/GCAdapterNull.cpp
+new file mode 100644
+index 0000000000..92062089d0
+--- /dev/null
++++ b/Source/Core/InputCommon/GCAdapterNull.cpp
+@@ -0,0 +1,48 @@
++// Copyright 2026 TriforceStation
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// TriforceStation: no GameCube controller adapter on the PS5 (there is no libusb); the pads are the app's
++
++#include "InputCommon/GCAdapter.h"
++
++#include "InputCommon/GCPadStatus.h"
++
++namespace GCAdapter
++{
++void Init()
++{
++}
++void ResetRumble()
++{
++}
++void Shutdown()
++{
++}
++void SetAdapterCallback(std::function<void(void)>)
++{
++}
++GCPadStatus Input(int)
++{
++  return {};
++}
++void Output(int, u8)
++{
++}
++bool IsDetected(const char** error_message)
++{
++  if (error_message)
++    *error_message = nullptr;
++  return false;
++}
++bool DeviceConnected(int)
++{
++  return false;
++}
++void ResetDeviceType(int)
++{
++}
++double GetCurrentPollRate()
++{
++  return 0;
++}
++}  // namespace GCAdapter
+diff --git a/Source/Core/VideoBackends/CMakeLists.txt b/Source/Core/VideoBackends/CMakeLists.txt
+index 9d20d6d2b5..c6ee3c4330 100644
+--- a/Source/Core/VideoBackends/CMakeLists.txt
++++ b/Source/Core/VideoBackends/CMakeLists.txt
+@@ -1,4 +1,6 @@
+-add_subdirectory(OGL)
++if(NOT PS5)
++  add_subdirectory(OGL)
++endif()
+ add_subdirectory(Null)
+ add_subdirectory(Software)
+ 
+diff --git a/Source/Core/VideoBackends/Vulkan/CMakeLists.txt b/Source/Core/VideoBackends/Vulkan/CMakeLists.txt
+index e3e29924fc..aa603f9bb2 100644
+--- a/Source/Core/VideoBackends/Vulkan/CMakeLists.txt
++++ b/Source/Core/VideoBackends/Vulkan/CMakeLists.txt
+@@ -33,6 +33,8 @@ add_library(videovulkan
+   VKVertexManager.h
+   VulkanContext.cpp
+   VulkanContext.h
++  VulkanHost.cpp
++  VulkanHost.h
+   VulkanLoader.cpp
+   VulkanLoader.h
+ )
+diff --git a/Source/Core/VideoBackends/Vulkan/CommandBufferManager.cpp b/Source/Core/VideoBackends/Vulkan/CommandBufferManager.cpp
+index c82417eb8c..b576dcefc6 100644
+--- a/Source/Core/VideoBackends/Vulkan/CommandBufferManager.cpp
++++ b/Source/Core/VideoBackends/Vulkan/CommandBufferManager.cpp
+@@ -10,6 +10,7 @@
+ #include "Common/MsgHandler.h"
+ 
+ #include "VideoBackends/Vulkan/VulkanContext.h"
++#include "VideoBackends/Vulkan/VulkanHost.h"
+ #include "VideoCommon/Constants.h"
+ #include "vulkan/vulkan_core.h"
+ 
+@@ -426,8 +427,11 @@ void CommandBufferManager::SubmitCommandBuffer(u32 command_buffer_index,
+     submit_info.pSignalSemaphores = &m_present_semaphores[present_image_index];
+   }
+ 
+-  VkResult res =
+-      vkQueueSubmit(g_vulkan_context->GetGraphicsQueue(), 1, &submit_info, resources.fence);
++  VkResult res;
++  {
++    const Host::QueueLock queue_lock;
++    res = vkQueueSubmit(g_vulkan_context->GetGraphicsQueue(), 1, &submit_info, resources.fence);
++  }
+   if (res != VK_SUCCESS)
+   {
+     LOG_VULKAN_ERROR(res, "vkQueueSubmit failed: ");
+diff --git a/Source/Core/VideoBackends/Vulkan/VKGfx.cpp b/Source/Core/VideoBackends/Vulkan/VKGfx.cpp
+index c88e422c98..295bf8b82d 100644
+--- a/Source/Core/VideoBackends/Vulkan/VKGfx.cpp
++++ b/Source/Core/VideoBackends/Vulkan/VKGfx.cpp
+@@ -38,13 +38,16 @@ VKGfx::VKGfx(std::unique_ptr<SwapChain> swap_chain, float backbuffer_scale)
+   // Various initialization routines will have executed commands on the command buffer.
+   // Execute what we have done before beginning the first frame.
+   ExecuteCommandBuffer(true, false);
++
++  if (Host::IsActive() && !CreateHostFrames())
++    PanicAlertFmt("Failed to create the host's frames");
+ }
+ 
+ VKGfx::~VKGfx() = default;
+ 
+ bool VKGfx::IsHeadless() const
+ {
+-  return m_swap_chain == nullptr;
++  return m_swap_chain == nullptr && !Host::IsActive();
+ }
+ 
+ std::unique_ptr<AbstractTexture> VKGfx::CreateTexture(const TextureConfig& config,
+@@ -217,8 +220,61 @@ void VKGfx::WaitForGPUIdle()
+   ExecuteCommandBuffer(false, true);
+ }
+ 
++bool VKGfx::CreateHostFrames()
++{
++  const TextureConfig config(Host::GetFrameWidth(), Host::GetFrameHeight(), 1, 1, 1,
++                             AbstractTextureFormat::RGBA8, AbstractTextureFlag_RenderTarget,
++                             AbstractTextureType::Texture_2D);
++  for (int i = 0; i < Host::FRAME_SLOTS; ++i)
++  {
++    m_host_textures[i] = VKTexture::Create(config, "Host frame");
++    if (!m_host_textures[i])
++      return false;
++    m_host_framebuffers[i] = VKFramebuffer::Create(m_host_textures[i].get(), nullptr, {});
++    if (!m_host_framebuffers[i])
++      return false;
++  }
++  return true;
++}
++
++bool VKGfx::BindHostFrame()
++{
++  StateTracker::GetInstance()->EndRenderPass();
++
++  m_host_slot = Host::BeginFrame();
++  VKTexture* const texture = m_host_textures[m_host_slot].get();
++  if (!texture || !m_host_framebuffers[m_host_slot])
++    return false;
++
++  // From SHADER_READ_ONLY rather than UNDEFINED after the first use: the barrier then waits for the host's reads.
++  texture->TransitionToLayout(g_command_buffer_mgr->GetCurrentCommandBuffer(),
++                              VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
++  SetAndClearFramebuffer(m_host_framebuffers[m_host_slot].get(),
++                         ClearColor{{0.0f, 0.0f, 0.0f, 1.0f}});
++  return true;
++}
++
++void VKGfx::PresentHostFrame()
++{
++  StateTracker::GetInstance()->EndRenderPass();
++
++  VKTexture* const texture = m_host_textures[m_host_slot].get();
++  texture->TransitionToLayout(g_command_buffer_mgr->GetCurrentCommandBuffer(),
++                              VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
++
++  // Not on the worker thread: the host may only draw the image once these commands are on the queue.
++  g_command_buffer_mgr->SubmitCommandBuffer(false, false, true);
++  Host::EndFrame({texture->GetImage(), texture->GetView(), texture->GetWidth(),
++                  texture->GetHeight(), m_host_slot});
++
++  StateTracker::GetInstance()->InvalidateCachedState();
++}
++
+ bool VKGfx::BindBackbuffer(const ClearColor& clear_color)
+ {
++  if (Host::IsActive())
++    return BindHostFrame();
++
+   StateTracker::GetInstance()->EndRenderPass();
+ 
+   g_command_buffer_mgr->WaitForWorkerThreadIdle();
+@@ -308,6 +364,12 @@ bool VKGfx::BindBackbuffer(const ClearColor& clear_color)
+ 
+ void VKGfx::PresentBackbuffer()
+ {
++  if (Host::IsActive())
++  {
++    PresentHostFrame();
++    return;
++  }
++
+   // End drawing to backbuffer
+   StateTracker::GetInstance()->EndRenderPass();
+ 
+@@ -336,7 +398,7 @@ void VKGfx::PresentBackbuffer()
+ 
+ void VKGfx::SetFullscreen(bool enable_fullscreen)
+ {
+-  if (!m_swap_chain->IsFullscreenSupported())
++  if (!m_swap_chain || !m_swap_chain->IsFullscreenSupported())
+     return;
+ 
+   m_swap_chain->SetNextFullscreenState(enable_fullscreen);
+@@ -617,6 +679,12 @@ void VKGfx::DispatchComputeShader(const AbstractShader* shader, u32 groupsize_x,
+ 
+ SurfaceInfo VKGfx::GetSurfaceInfo() const
+ {
++  if (Host::IsActive())
++  {
++    return {Host::GetFrameWidth(), Host::GetFrameHeight(), m_backbuffer_scale,
++            AbstractTextureFormat::RGBA8};
++  }
++
+   return {m_swap_chain ? m_swap_chain->GetWidth() : 1u,
+           m_swap_chain ? m_swap_chain->GetHeight() : 0u, m_backbuffer_scale,
+           m_swap_chain ? m_swap_chain->GetTextureFormat() : AbstractTextureFormat::Undefined};
+diff --git a/Source/Core/VideoBackends/Vulkan/VKGfx.h b/Source/Core/VideoBackends/Vulkan/VKGfx.h
+index e044bf59ca..c0a538a5ad 100644
+--- a/Source/Core/VideoBackends/Vulkan/VKGfx.h
++++ b/Source/Core/VideoBackends/Vulkan/VKGfx.h
+@@ -9,6 +9,7 @@
+ 
+ #include "Common/CommonTypes.h"
+ #include "VideoBackends/Vulkan/Constants.h"
++#include "VideoBackends/Vulkan/VulkanHost.h"
+ #include "VideoCommon/AbstractGfx.h"
+ #include "VideoCommon/Constants.h"
+ 
+@@ -96,7 +97,15 @@ private:
+   void OnSwapChainResized();
+   void BindFramebuffer(VKFramebuffer* fb);
+ 
++  // Frames for a host program instead of a swap chain (VulkanHost.h)
++  bool CreateHostFrames();
++  bool BindHostFrame();
++  void PresentHostFrame();
++
+   std::unique_ptr<SwapChain> m_swap_chain;
++  std::array<std::unique_ptr<VKTexture>, Host::FRAME_SLOTS> m_host_textures;
++  std::array<std::unique_ptr<VKFramebuffer>, Host::FRAME_SLOTS> m_host_framebuffers;
++  int m_host_slot = -1;
+   float m_backbuffer_scale;
+ 
+   // Keep a copy of sampler states to avoid cache lookups every draw
+diff --git a/Source/Core/VideoBackends/Vulkan/VKMain.cpp b/Source/Core/VideoBackends/Vulkan/VKMain.cpp
+index 6338e52e3d..28b20140d9 100644
+--- a/Source/Core/VideoBackends/Vulkan/VKMain.cpp
++++ b/Source/Core/VideoBackends/Vulkan/VKMain.cpp
+@@ -15,6 +15,7 @@
+ #include "VideoBackends/Vulkan/VKSwapChain.h"
+ #include "VideoBackends/Vulkan/VKVertexManager.h"
+ #include "VideoBackends/Vulkan/VulkanContext.h"
++#include "VideoBackends/Vulkan/VulkanHost.h"
+ 
+ #include "VideoCommon/TextureCacheBase.h"
+ #include "VideoCommon/VideoConfig.h"
+@@ -25,10 +26,34 @@
+ 
+ namespace Vulkan
+ {
++// Host::CreateDevice has made the device already, so everything is known from it.
++static void PopulateHostBackendInfo()
++{
++  VulkanContext::PopulateBackendInfo(&g_backend_info);
++  if (!g_vulkan_context)
++    return;
++
++  VulkanContext::PopulateBackendInfoAdapters(&g_backend_info,
++                                             {g_vulkan_context->GetPhysicalDevice()});
++  VulkanContext::PopulateBackendInfoFeatures(&g_backend_info, g_vulkan_context->GetPhysicalDevice(),
++                                             g_vulkan_context->GetDeviceInfo());
++  VulkanContext::PopulateBackendInfoMultisampleModes(
++      &g_backend_info, g_vulkan_context->GetPhysicalDevice(), g_vulkan_context->GetDeviceInfo());
++  g_backend_info.bSupportsUnrestrictedDepthRange =
++      g_vulkan_context->SupportsDeviceExtension(VK_EXT_DEPTH_CLAMP_CONTROL_EXTENSION_NAME) &&
++      g_vulkan_context->SupportsDeviceExtension(VK_EXT_DEPTH_RANGE_UNRESTRICTED_EXTENSION_NAME);
++}
++
+ void VideoBackend::InitBackendInfo(const WindowSystemInfo& wsi)
+ {
+   VulkanContext::PopulateBackendInfo(&g_backend_info);
+ 
++  if (Host::IsActive())
++  {
++    PopulateHostBackendInfo();
++    return;
++  }
++
+   if (LoadVulkanLibrary())
+   {
+     u32 vk_api_version = 0;
+@@ -88,8 +113,57 @@ static bool ShouldEnableDebugUtils(bool enable_validation_layers)
+   return enable_validation_layers || IsHostGPULoggingEnabled();
+ }
+ 
++static bool InitializeObjects()
++{
++  g_object_cache = std::make_unique<ObjectCache>();
++  if (!g_object_cache->Initialize())
++  {
++    PanicAlertFmt("Failed to initialize Vulkan object cache.");
++    return false;
++  }
++
++  g_command_buffer_mgr = std::make_unique<CommandBufferManager>(g_Config.bBackendMultithreading);
++  if (!g_command_buffer_mgr->Initialize(0))
++  {
++    PanicAlertFmt("Failed to create Vulkan command buffers");
++    return false;
++  }
++
++  if (!StateTracker::CreateInstance())
++  {
++    PanicAlertFmt("Failed to create state tracker");
++    return false;
++  }
++
++  return true;
++}
++
++bool VideoBackend::InitializeForHost()
++{
++  if (!g_vulkan_context)
++  {
++    PanicAlertFmt("The host's Vulkan device is missing.");
++    return false;
++  }
++
++  PopulateHostBackendInfo();
++  UpdateActiveConfig();
++
++  if (!InitializeObjects())
++  {
++    Shutdown();
++    return false;
++  }
++
++  return InitializeShared(std::make_unique<VKGfx>(nullptr, 1.0f), std::make_unique<VertexManager>(),
++                          std::make_unique<PerfQuery>(), std::make_unique<VKBoundingBox>());
++}
++
+ bool VideoBackend::Initialize(const WindowSystemInfo& wsi)
+ {
++  if (Host::IsActive())
++    return InitializeForHost();
++
+   if (!LoadVulkanLibrary())
+   {
+     PanicAlertFmt("Failed to load Vulkan library.");
+@@ -239,7 +313,10 @@ bool VideoBackend::Initialize(const WindowSystemInfo& wsi)
+ void VideoBackend::Shutdown()
+ {
+   if (g_vulkan_context)
++  {
++    const Host::QueueLock queue_lock;
+     vkDeviceWaitIdle(g_vulkan_context->GetDevice());
++  }
+ 
+   if (g_object_cache)
+     g_object_cache->Shutdown();
+diff --git a/Source/Core/VideoBackends/Vulkan/VideoBackend.h b/Source/Core/VideoBackends/Vulkan/VideoBackend.h
+index 2f4187d61b..fa003a5e1f 100644
+--- a/Source/Core/VideoBackends/Vulkan/VideoBackend.h
++++ b/Source/Core/VideoBackends/Vulkan/VideoBackend.h
+@@ -12,6 +12,7 @@ class VideoBackend : public VideoBackendBase
+ {
+ public:
+   bool Initialize(const WindowSystemInfo& wsi) override;
++  bool InitializeForHost();
+   void Shutdown() override;
+ 
+   std::string GetConfigName() const override { return CONFIG_NAME; }
+diff --git a/Source/Core/VideoBackends/Vulkan/VulkanContext.cpp b/Source/Core/VideoBackends/Vulkan/VulkanContext.cpp
+index bd4c823e6a..5004e00dc3 100644
+--- a/Source/Core/VideoBackends/Vulkan/VulkanContext.cpp
++++ b/Source/Core/VideoBackends/Vulkan/VulkanContext.cpp
+@@ -12,6 +12,8 @@
+ #include "Common/Logging/Log.h"
+ #include "Common/MsgHandler.h"
+ 
++#include "VideoBackends/Vulkan/VulkanHost.h"
++
+ #include "VideoCommon/DriverDetails.h"
+ #include "VideoCommon/VideoCommon.h"
+ 
+@@ -133,6 +135,10 @@ VulkanContext::VulkanContext(VkInstance instance, VkPhysicalDevice physical_devi
+ 
+ VulkanContext::~VulkanContext()
+ {
++  // The host's screen still uses the device, and the instance is the host's own.
++  if (Host::IsActive() && m_device != VK_NULL_HANDLE)
++    return;
++
+   if (m_allocator != VK_NULL_HANDLE)
+     vmaDestroyAllocator(m_allocator);
+   if (m_device != VK_NULL_HANDLE)
+@@ -141,7 +147,8 @@ VulkanContext::~VulkanContext()
+   if (m_debug_utils_messenger != VK_NULL_HANDLE)
+     DisableDebugUtils();
+ 
+-  vkDestroyInstance(m_instance, nullptr);
++  if (!Host::IsActive())
++    vkDestroyInstance(m_instance, nullptr);
+ }
+ 
+ bool VulkanContext::CheckValidationLayerAvailablility()
+@@ -650,7 +657,7 @@ bool VulkanContext::SelectDeviceExtensions(bool enable_surface)
+     return false;
+   };
+ 
+-  if (enable_surface && !AddExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true))
++  if ((enable_surface || Host::IsActive()) && !AddExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true))
+     return false;
+ 
+ #ifdef SUPPORTS_VULKAN_EXCLUSIVE_FULLSCREEN
+diff --git a/Source/Core/VideoBackends/Vulkan/VulkanHost.cpp b/Source/Core/VideoBackends/Vulkan/VulkanHost.cpp
+new file mode 100644
+index 0000000000..12b528eba7
+--- /dev/null
++++ b/Source/Core/VideoBackends/Vulkan/VulkanHost.cpp
+@@ -0,0 +1,102 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include "VideoBackends/Vulkan/VulkanHost.h"
++
++#include <mutex>
++
++#include "VideoBackends/Vulkan/VulkanContext.h"
++
++namespace Vulkan::Host
++{
++static Callbacks s_callbacks;
++static bool s_active = false;
++static u32 s_width = 640;
++static u32 s_height = 480;
++
++static std::mutex s_frame_mutex;
++static Frame s_ready;         // finished, not taken yet
++static int s_shown = -1;      // the slot the host has
++static int s_last_slot = -1;  // the slot drawn into last
++
++bool CreateDevice(const Callbacks& callbacks, Device* device)
++{
++  s_callbacks = callbacks;
++  s_active = true;
++
++  if (!LoadVulkanLibrary() || !LoadVulkanInstanceFunctions(callbacks.instance))
++  {
++    s_active = false;
++    return false;
++  }
++
++  g_vulkan_context = VulkanContext::Create(callbacks.instance, callbacks.gpu, VK_NULL_HANDLE, false,
++                                           false, VK_API_VERSION_1_1);
++  if (!g_vulkan_context)
++  {
++    s_active = false;
++    return false;
++  }
++
++  device->device = g_vulkan_context->GetDevice();
++  device->queue = g_vulkan_context->GetGraphicsQueue();
++  device->queue_family = g_vulkan_context->GetGraphicsQueueFamilyIndex();
++  return true;
++}
++
++bool IsActive()
++{
++  return s_active;
++}
++
++const Callbacks& GetCallbacks()
++{
++  return s_callbacks;
++}
++
++void SetFrameSize(u32 width, u32 height)
++{
++  s_width = width;
++  s_height = height;
++}
++
++u32 GetFrameWidth()
++{
++  return s_width;
++}
++
++u32 GetFrameHeight()
++{
++  return s_height;
++}
++
++int BeginFrame()
++{
++  std::lock_guard lock(s_frame_mutex);
++  // The host has at most one slot and one is ready at most, so one of the others is always free.
++  int slot = s_last_slot;
++  do
++  {
++    slot = (slot + 1) % FRAME_SLOTS;
++  } while (slot == s_shown || slot == s_ready.slot);
++  s_last_slot = slot;
++  return slot;
++}
++
++void EndFrame(const Frame& frame)
++{
++  std::lock_guard lock(s_frame_mutex);
++  s_ready = frame;
++}
++
++bool TakeFrame(Frame* frame)
++{
++  std::lock_guard lock(s_frame_mutex);
++  if (s_ready.slot < 0)
++    return false;
++  *frame = s_ready;
++  s_shown = s_ready.slot;
++  s_ready = {};
++  return true;
++}
++}  // namespace Vulkan::Host
+diff --git a/Source/Core/VideoBackends/Vulkan/VulkanHost.h b/Source/Core/VideoBackends/Vulkan/VulkanHost.h
+new file mode 100644
+index 0000000000..e5946d74ec
+--- /dev/null
++++ b/Source/Core/VideoBackends/Vulkan/VulkanHost.h
+@@ -0,0 +1,74 @@
++// Copyright 2026 Dolphin Emulator Project
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include "Common/CommonTypes.h"
++
++#include "VideoBackends/Vulkan/VulkanLoader.h"
++
++// Rendering for a host program that owns the Vulkan instance, the screen and the queue's lock, instead of for a
++// window: the device is made on the host's instance, and each finished frame is an image handed to the host.
++namespace Vulkan::Host
++{
++struct Frame
++{
++  VkImage image = VK_NULL_HANDLE;
++  VkImageView view = VK_NULL_HANDLE;  // 2D, RGBA8, in SHADER_READ_ONLY_OPTIMAL
++  u32 width = 0;
++  u32 height = 0;
++  int slot = -1;
++};
++
++struct Callbacks
++{
++  PFN_vkGetInstanceProcAddr get_instance_proc_addr = nullptr;
++  VkInstance instance = VK_NULL_HANDLE;
++  VkPhysicalDevice gpu = VK_NULL_HANDLE;
++  void (*lock_queue)() = nullptr;
++  void (*unlock_queue)() = nullptr;
++};
++
++struct Device
++{
++  VkDevice device = VK_NULL_HANDLE;
++  VkQueue queue = VK_NULL_HANDLE;
++  u32 queue_family = 0;
++};
++
++// Before the core boots, with UICommon initialized: the device, on the host's instance and GPU.
++bool CreateDevice(const Callbacks& callbacks, Device* device);
++bool IsActive();
++const Callbacks& GetCallbacks();
++
++// The size of the frames. Before the core boots.
++void SetFrameSize(u32 width, u32 height);
++u32 GetFrameWidth();
++u32 GetFrameHeight();
++
++// The renderer's side: a slot to draw the next frame into (never the one the host shows), then the finished frame.
++constexpr int FRAME_SLOTS = 4;
++int BeginFrame();
++void EndFrame(const Frame& frame);
++
++// The host's side: the newest frame, if there is one it hasn't had. The one it had before may be drawn into again
++// from here on, so the host's own draw of it has to be submitted by then.
++bool TakeFrame(Frame* frame);
++
++class QueueLock
++{
++public:
++  QueueLock()
++  {
++    if (GetCallbacks().lock_queue)
++      GetCallbacks().lock_queue();
++  }
++  ~QueueLock()
++  {
++    if (GetCallbacks().unlock_queue)
++      GetCallbacks().unlock_queue();
++  }
++  QueueLock(const QueueLock&) = delete;
++  QueueLock& operator=(const QueueLock&) = delete;
++};
++}  // namespace Vulkan::Host
+diff --git a/Source/Core/VideoBackends/Vulkan/VulkanLoader.cpp b/Source/Core/VideoBackends/Vulkan/VulkanLoader.cpp
+index d984e0b675..51115467d3 100644
+--- a/Source/Core/VideoBackends/Vulkan/VulkanLoader.cpp
++++ b/Source/Core/VideoBackends/Vulkan/VulkanLoader.cpp
+@@ -4,6 +4,8 @@
+ #define VMA_IMPLEMENTATION
+ #include "VideoBackends/Vulkan/VulkanLoader.h"
+ 
++#include "VideoBackends/Vulkan/VulkanHost.h"
++
+ #if defined(ANDROID)
+ #include <adrenotools/driver.h>
+ #include <dlfcn.h>
+@@ -94,6 +96,22 @@ static bool OpenVulkanLibrary(bool force_system_library)
+ 
+ bool LoadVulkanLibrary(bool force_system_library)
+ {
++  if (Host::IsActive())
++  {
++    // The host has the library open already, or the driver linked in.
++    vkGetInstanceProcAddr = Host::GetCallbacks().get_instance_proc_addr;
++    const VkInstance instance = Host::GetCallbacks().instance;
++#define VULKAN_MODULE_ENTRY_POINT(name, required)                                                  \
++  if (PFN_vkVoidFunction function = vkGetInstanceProcAddr(instance, #name);                        \
++      function || (function = vkGetInstanceProcAddr(nullptr, #name)))                              \
++  {                                                                                                \
++    name = reinterpret_cast<PFN_##name>(function);                                                 \
++  }
++#include "VideoBackends/Vulkan/VulkanEntryPoints.inl"
++#undef VULKAN_MODULE_ENTRY_POINT
++    return vkGetInstanceProcAddr != nullptr && vkGetDeviceProcAddr != nullptr;
++  }
++
+   if (!s_vulkan_module.IsOpen() && !OpenVulkanLibrary(force_system_library))
+     return false;
+ 
+@@ -113,6 +131,9 @@ bool LoadVulkanLibrary(bool force_system_library)
+ 
+ void UnloadVulkanLibrary()
+ {
++  if (Host::IsActive())
++    return;
++
+   s_vulkan_module.Close();
+   if (!s_vulkan_module.IsOpen())
+     ResetVulkanLibraryFunctionPointers();

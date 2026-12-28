@@ -67,8 +67,8 @@
 #include <string.h>
 #include <time.h>
 #include "embed.h" /* (EmbedProgressFn: copy_file's, which OdinStation uses too) */
-#if defined(STATION_CHIHIRO)
-/* ChihiroStation's cabinet buttons, as the D-pad gave them (play's arcade pads): frames left of each, per pad */
+#if defined(STATION_CHIHIRO) || defined(STATION_TRIFORCE)
+/* ChihiroStation's (and TriforceStation's) cabinet buttons, as the D-pad gave them (play's arcade pads): frames left of each, per pad */
 static int arcade_test_frames[SwanStationPS5_MAX_PADS], arcade_service_frames[SwanStationPS5_MAX_PADS];
 /* the pads as the core gets them: L3 and R3 are the cabinet's Test and Service there, so the sticks' own clicks are
  * taken off and only the D-pad's Test and Service put on */
@@ -2145,7 +2145,7 @@ static bool opened_by_daemon;  /* the disc daemon started the app (payload/discd
 static char launch_rom[SwanStationPS5_PATH_MAX];
 static bool exit_after_game;
 static bool started_from_argument;
-#if defined(STATION_XBASED)
+#if defined(STATION_RESTART_TO_RESET)
 static uint64_t launch_pending_until; /* a reset or a state's game not on the shelf yet (its NFS share still read) */
 #endif
 static uint64_t app_started_us;
@@ -2375,15 +2375,21 @@ static bool speed_changed; /* fast forward or rewind: not the game's normal spee
 
 static BlackFramePhase black_frame_phase;
 
-#if defined(STATION_XBASED)
-/* ChihiroStation: from the boot until the game's first picture, a card at the bottom with a moving bar (xbased
- * says nothing of how far along it is: it reads the disc as the game asks) */
+#if defined(STATION_XBASED) || defined(STATION_DOLPHIN)
+/* ChihiroStation, TriforceStation: from the boot until the game's first picture, a card at the bottom with a moving bar
+ * (the core says nothing of how far along it is: it reads the disc as the game asks) */
+#if defined(STATION_DOLPHIN)
+bool dolphin_retro_triforce_booting(void);
+#define core_booting dolphin_retro_triforce_booting
+#else
 bool xbased_retro_chihiro_booting(void);
+#define core_booting xbased_retro_chihiro_booting
+#endif
 
 static void draw_core_loading(void)
 {
     static uint64_t since;
-    if (!xbased_retro_chihiro_booting())
+    if (!core_booting())
     {
         since = 0;
         return;
@@ -2485,7 +2491,7 @@ void app_draw_game(uint8_t dim)
         controls_draw_maracas(&app.settings);
 #endif
         draw_timer();
-#if defined(STATION_XBASED)
+#if defined(STATION_XBASED) || defined(STATION_DOLPHIN)
         draw_core_loading();
 #endif
     }
@@ -3632,7 +3638,7 @@ static void game_help_draw(void)
         lines[n][0] = "{Up}", lines[n++][1] = tr("Test menu");
         lines[n][0] = "{Down}", lines[n++][1] = tr("Service");
     }
-#if !defined(STATION_CHIHIRO) && !defined(STATION_NAOMI) /* (theirs is the D-pad's alone: R3 never reaches a game) */
+#if !defined(STATION_CHIHIRO) && !defined(STATION_NAOMI) && !defined(STATION_TRIFORCE) /* (theirs is the D-pad's alone: R3 never reaches a game) */
     else
         lines[n][0] = "{R3}", lines[n++][1] = tr("Service");
 #endif
@@ -4233,10 +4239,13 @@ static void restart_for_clean_memory(void)
 #endif
 }
 
-#if defined(STATION_XBASED)
+#if defined(STATION_RESTART_TO_RESET)
 /* A Chihiro state loads only as its game boots, and a game boots once in a process: the title starts again, and the
- * "load-state" file (the game's path, then the state's) has it start that game into the state. */
+ * "load-state" file (the game's path, then the state's) has it start that game into the state. TriforceStation: a reset
+ * alone (its states load as the game runs). */
+#if defined(STATION_XBASED)
 void xbased_retro_chihiro_state_at_boot(const char *path);
+#endif
 
 void app_restart_into_state(const char *state_path)
 {
@@ -4283,8 +4292,10 @@ static void take_load_state(void)
     if (!game[0] || launch_rom[0])
         return;
     str_copy(launch_rom, sizeof(launch_rom), game);
+#if defined(STATION_XBASED)
     if (state[0])
         xbased_retro_chihiro_state_at_boot(state);
+#endif
     SwanStationPS5_log("%s: %s starts%s%s", state[0] ? "load state" : "reset", game, state[0] ? " into " : "", state);
 }
 #endif
@@ -4425,9 +4436,9 @@ void app_stop_game(void)
     }
     else if (app.global.restart_after_game)
         restart_for_clean_memory();
-#if defined(STATION_XBASED) || defined(STATION_NAOMI)
+#if defined(STATION_XBASED) || defined(STATION_NAOMI) || defined(STATION_DOLPHIN)
     else if (true)
-        restart_for_clean_memory(); /* ChihiroStation: xbased can't start another game in the same process (its
+        restart_for_clean_memory(); /* ChihiroStation, TriforceStation: the core can't start another game in the same process (its
                                      * threads, its guest's memory, its GPU device): the app starts again.
                                      * NaomiStation: Flycast's memory isn't all given back either, and the next
                                      * GD-ROM game's load ran out of it (the system closed the app): likewise */
@@ -4882,8 +4893,8 @@ static void game_screen(PadState *pads)
          * half of the menu's L3 + R3, pressed on the way to opening the menu. Service comes from the D-pad (below) */
         pads[i].buttons &= ~BIT(BTN_R3);
 #endif
-#if defined(STATION_CHIHIRO)
-        /* ChihiroStation: no stick ever reaches Test, Service or a coin. L3 and R3 go to no cabinet button (L3 still
+#if defined(STATION_CHIHIRO) || defined(STATION_TRIFORCE)
+        /* ChihiroStation, TriforceStation: no stick ever reaches Test, Service or a coin. L3 and R3 go to no cabinet button (L3 still
          * centres the gun games' sight, read above before it is taken off: arcade_cabinet_buttons). Test and Service
          * come only from the D-pad itself, read here before the stick can drive it, and only with Enable Test Menu on
          * for the game (the game menu): a press of Up is Test, of Down Service, and the game sees neither. Off, the
@@ -4966,6 +4977,8 @@ static void game_screen(PadState *pads)
         const int saturn_pad = i < 2 ? controls_saturn_pad(i, &app.settings) : SATURN_CONTROL_PAD;
         bool map = app.settings.stick_dpad != STICK_DPAD_OFF && saturn_pad != SATURN_3D_PAD &&
                    saturn_pad != SATURN_ARCADE_RACER;
+#elif defined(STATION_TRIFORCE)
+        bool map = false; /* the core knows which cabinets have a digital lever: a driving game's D-pad is its own */
 #elif defined(SwanStationPS5_STATION)
         bool map = app.settings.stick_dpad != STICK_DPAD_OFF; /* a digital pad: the stick drives the D-pad */
 #else
@@ -4982,7 +4995,7 @@ static void game_screen(PadState *pads)
         }
     }
     controls_apply(pads, &app.settings, app.dt);
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_TRIFORCE)
     arcade_cabinet_buttons(pads);
 #endif
     host_set_pads(pads);
@@ -6232,7 +6245,7 @@ int main(int argc, char **argv)
     if (!app.storage_error[0])
         app_rescan();
     shelf_select_game(app.global.last_game);
-#if defined(STATION_XBASED)
+#if defined(STATION_RESTART_TO_RESET)
     take_load_state();
 #endif
     if (launch_rom[0] && !app.storage_error[0])
@@ -6247,7 +6260,7 @@ int main(int argc, char **argv)
             app_start_game(index, false);
             started_from_argument = app.screen == SCREEN_GAME;
         }
-#if defined(STATION_XBASED)
+#if defined(STATION_RESTART_TO_RESET)
         else
             launch_pending_until = plat_ticks_us() + 30000000ull; /* (started once the shelf has it: below) */
 #endif
@@ -6504,7 +6517,7 @@ resume:;
                               8.0f);
         }
 #endif
-#if defined(STATION_XBASED)
+#if defined(STATION_RESTART_TO_RESET)
         /* the game a reset or a state started the title again for, once the library holds it (its NFS share is
          * read after the shelf opens), for 30 seconds at most */
         if (launch_pending_until && app.screen == SCREEN_LIBRARY)

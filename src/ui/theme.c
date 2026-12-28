@@ -260,6 +260,69 @@ static const Theme THEMES[THEME_COUNT] = {
         .light = true,
         .font_regular = "fonts/Roboto-400.ttf", .font_bold = "fonts/Roboto-600.ttf"},
 };
+#elif defined(STATION_TRIFORCE)
+/* TriforceStation's own: Triforce (the default: the three makers' board, gold on near-black), GameCube (the console the
+ * board is made of: indigo), Mute City (F-Zero AX's: neon on a grid), Pitch (Virtua Striker's floodlit green), Midnight
+ * (true black) and Cabinet (light: white with a red plumber's accents). The slots are the arcade shelf's (theme.h). */
+const char *const THEME_NAMES[THEME_COUNT] = {"Triforce", "GameCube", "Mute City", "Pitch", "Midnight", "Cabinet"};
+const char *const THEME_ABOUT[THEME_COUNT] = {
+    "Gold on near-black, under a lamp.",
+    "The GameCube's indigo and silver: the title screens on a lit stage.",
+    "Neon cyan and violet on a dark grid floor.",
+    "A football pitch at night: green under the floodlights.",
+    "True black for OLED screens, with white accents. With Background set to Black, the whole screen too.",
+    "Light: a white cabinet panel with red buttons."};
+
+static const Theme THEMES[THEME_COUNT] = {
+    [THEME_MODEL3] = { /* Triforce */
+        .bg = 0xff12100au, .bg_deep = 0xff090805u, .card = 0xff1f1b10u, .card_soft = 0xe01f1b10u,
+        .row_selected = 0xff43340eu, .focus = 0xffe9b52eu, .pill = 0xff282214u, .switch_on = 0xffd9a520u,
+        .switch_off = 0xff463e2au, .text = 0xfffbf5e4u, .text_dim = 0xffb0a586u, .text_soft = 0xffe8dfc6u,
+        .hint = 0xffb6ab8cu, .gold = 0xffffd45cu, .danger = 0xffff8070u, .good = 0xff9fd68au,
+        .divider = 0xff302918u, .cover_outline = 0xffe9b52eu, .backdrop_tint = 0xffe0b040u, .backdrop = BACKDROP_LAMP,
+        .plain_selection = true,
+        .font_regular = "fonts/Montserrat-500.ttf", .font_bold = "fonts/Montserrat-700.ttf"},
+    [THEME_REAL3D] = { /* GameCube */
+        .bg = 0xff100f20u, .bg_deep = 0xff090814u, .card = 0xff1c1a36u, .card_soft = 0xe01c1a36u,
+        .row_selected = 0xff34306au, .focus = 0xff9d92ffu, .pill = 0xff232046u, .switch_on = 0xff7a6cf0u,
+        .switch_off = 0xff403c66u, .text = 0xfff2f0ffu, .text_dim = 0xffa09bc4u, .text_soft = 0xffd8d4f0u,
+        .hint = 0xffa8a3ccu, .gold = 0xffe9c86au, .danger = 0xffff8a80u, .good = 0xff7fd3a8u,
+        .divider = 0xff292650u, .cover_outline = 0xff9d92ffu, .backdrop_tint = 0xff8a7ff0u, .backdrop = BACKDROP_STAGE,
+        .plain_selection = true,
+        .font_regular = "fonts/IBMPlexSans-400.ttf", .font_bold = "fonts/IBMPlexSans-600.ttf"},
+    [THEME_NEON] = { /* Mute City */
+        .bg = 0xff0a0818u, .bg_deep = 0xff05040eu, .card = 0xff15112cu, .card_soft = 0xe015112cu,
+        .row_selected = 0xff2c2060u, .focus = 0xff35e0ffu, .pill = 0xff1b1638u, .switch_on = 0xffb14dffu,
+        .switch_off = 0xff3a3260u, .text = 0xfff0f4ffu, .text_dim = 0xff9a96c8u, .text_soft = 0xffd2d2f2u,
+        .hint = 0xffa29ed0u, .gold = 0xffffd23fu, .danger = 0xffff6f8au, .good = 0xff5ff2a0u,
+        .divider = 0xff221c46u, .cover_outline = 0xff35e0ffu, .backdrop_tint = 0xff35c8ffu, .backdrop = BACKDROP_GRID,
+        .plain_selection = true,
+        .font_regular = "fonts/ChakraPetch-500.ttf", .font_bold = "fonts/ChakraPetch-700.ttf"},
+    [THEME_SUNSET] = { /* Pitch */
+        .bg = 0xff0a130cu, .bg_deep = 0xff050a06u, .card = 0xff132217u, .card_soft = 0xe0132217u,
+        .row_selected = 0xff1f4a2au, .focus = 0xff7ee05au, .pill = 0xff182b1du, .switch_on = 0xff4fb83au,
+        .switch_off = 0xff33493au, .text = 0xfff0f8eeu, .text_dim = 0xff92ad95u, .text_soft = 0xffd2e4d2u,
+        .hint = 0xff9ab59du, .gold = 0xffffd45cu, .danger = 0xffff8070u, .good = 0xff7ee05au,
+        .divider = 0xff1d3324u, .cover_outline = 0xff7ee05au, .backdrop_tint = 0xff6cc858u, .backdrop = BACKDROP_FLOOR,
+        .plain_selection = true,
+        .font_regular = "fonts/WorkSans-400.ttf", .font_bold = "fonts/Fraunces-600.ttf"},
+    [THEME_MIDNIGHT] = {
+        .bg = 0xff000000u, .bg_deep = 0xff000000u, .card = 0xff0c0c0eu, .card_soft = 0xe00c0c0eu,
+        .row_selected = 0xff1c1c22u, .focus = 0xffffffffu, .pill = 0xff141418u, .switch_on = 0xffffffffu,
+        .switch_off = 0xff333338u, .text = 0xfff2f2f2u, .text_dim = 0xff8a8a90u, .text_soft = 0xffcfcfd4u,
+        .hint = 0xff8a8a90u, .gold = 0xffe6c35cu, .danger = 0xffff6b6bu, .good = 0xff6fd38au,
+        .divider = 0xff1e1e22u, .cover_outline = 0xffffffffu, .backdrop_tint = 0xff0e0e10u, .backdrop = BACKDROP_FLAT,
+        .plain_selection = true,
+        .font_regular = "fonts/Inter-400.ttf", .font_bold = "fonts/Inter-600.ttf"},
+    [THEME_SILVER] = { /* Cabinet */
+        .bg = 0xfff3f3f5u, .bg_deep = 0xffe5e5e9u, .card = 0xffffffffu, .card_soft = 0xf0ffffffu,
+        .row_selected = 0xffffdcdau, .focus = 0xffd3241cu, .pill = 0xffe9e9edu, .switch_on = 0xffd3241cu,
+        .switch_off = 0xffc2c2cau, .text = 0xff1d1d22u, .text_dim = 0xff60606au, .text_soft = 0xff383840u,
+        .hint = 0xff5c5c66u, .gold = 0xffb87a00u, .danger = 0xffb01810u, .good = 0xff23864eu,
+        .divider = 0xffd4d4dau, .cover_outline = 0xffd3241cu, .backdrop_tint = 0xfff3f3f5u, .backdrop = BACKDROP_FLAT,
+        .light = true,
+        .font_regular = "fonts/DMSans-400.ttf", .font_bold = "fonts/DMSans-700.ttf"},
+};
 #elif defined(STATION_ARCADE_SHELF) && defined(STATION_NAOMI)
 /* NaomiStation's own: Naomi Orange (the default, the board's logo), Naomi 2 (its blue and silver), Atomiswave (Sammy's
  * board: aqua on a grid), GD-ROM (the disc's gold on black), Midnight (true black) and Cabinet (light: a white
@@ -632,7 +695,11 @@ static const struct
 
 static const char *const BACKDROPS[] = {"stage", "grid", "flat", "lamp", "floor", "granite"};
 
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_TRIFORCE)
+#define EXAMPLE_SHELF "TriforceStation's"
+#define EXAMPLE_BASES "Triforce, GameCube, Mute City, Pitch, Midnight or Cabinet"
+#define EXAMPLE_BASE "Triforce"
+#elif defined(STATION_CHIHIRO)
 #define EXAMPLE_SHELF "ChihiroStation's"
 #define EXAMPLE_BASES "Xbox, Chihiro, Debug Kit, GD-ROM, Midnight or Crystal"
 #define EXAMPLE_BASE "Xbox"

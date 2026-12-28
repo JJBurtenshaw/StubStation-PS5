@@ -891,9 +891,11 @@ static const Row STATION_LIGHTBAR[] = {
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(lightbar), STATION_LIGHTBARS, 3, 0, NULL},
 };
 
+#if !defined(STATION_TRIFORCE) /* (no Left stick as D-pad row there) */
 static const char *const STATION_STICK[] = {"Off", "On"}; /* a switch: Off, then On */
 
 static const unsigned char STATION_STICK_ORDER[] = {STICK_DPAD_OFF, STICK_DPAD_AUTO};
+#endif
 
 static const Row STATION_GAME_MENU[] = {
     {"Game menu", "Game menu combination", "The buttons that open the game menu during a game: {Touchpad} + {R3}, {L3} + {R3} or {Options} + {Touchpad}. How long they must be held is set in Game menu hold time.",

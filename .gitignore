@@ -43,3 +43,5 @@ ymirstation-kit/
 third_party/flycast/
 systems/odin/assets/odin-games.json
 systems/odin/assets/shaders/
+# TriforceStation: Dolphin's own data, copied by tools/build-dolphin.sh
+systems/triforce/assets/dolphin-sys/

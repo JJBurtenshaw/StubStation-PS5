@@ -715,6 +715,34 @@ void xbased_retro_cheat_reset(void);
 void xbased_retro_cheat_set(unsigned, bool, const char *);
 static const CoreApi XBASED = CORE_API("xbased", xbased_);
 #define APP_CORE (&XBASED)
+#elif defined(STATION_DOLPHIN)
+/* TriforceStation: Dolphin's Triforce emulation (tools/build-dolphin.sh), through TriforceStation's own libretro core for
+ * it (cores/dolphin/dolphin_libretro.cpp), renamed dolphin_retro_*. It draws through Vulkan on a device it makes through
+ * the negotiation interface, from threads of its own (the queue's lock: hw_start), and hands over each finished frame
+ * (set_image). */
+void dolphin_retro_set_environment(retro_environment_t);
+void dolphin_retro_set_video_refresh(retro_video_refresh_t);
+void dolphin_retro_set_audio_sample(retro_audio_sample_t);
+void dolphin_retro_set_audio_sample_batch(retro_audio_sample_batch_t);
+void dolphin_retro_set_input_poll(retro_input_poll_t);
+void dolphin_retro_set_input_state(retro_input_state_t);
+void dolphin_retro_init(void);
+void dolphin_retro_deinit(void);
+bool dolphin_retro_load_game(const struct retro_game_info *);
+void dolphin_retro_unload_game(void);
+void dolphin_retro_get_system_av_info(struct retro_system_av_info *);
+void dolphin_retro_set_controller_port_device(unsigned, unsigned);
+void dolphin_retro_run(void);
+void dolphin_retro_reset(void);
+size_t dolphin_retro_serialize_size(void);
+bool dolphin_retro_serialize(void *, size_t);
+bool dolphin_retro_unserialize(const void *, size_t);
+void *dolphin_retro_get_memory_data(unsigned);
+size_t dolphin_retro_get_memory_size(unsigned);
+void dolphin_retro_cheat_reset(void);
+void dolphin_retro_cheat_set(unsigned, bool, const char *);
+static const CoreApi DOLPHIN = CORE_API("Dolphin", dolphin_);
+#define APP_CORE (&DOLPHIN)
 #elif defined(STATION_TEST_CORE)
 /* StubStation, and a new system until its emulator is in: the built-in test core (src/core/stub_core.c),
  * stub_retro_*. The emulator takes its place:
@@ -2429,7 +2457,7 @@ static void hw_queue_noop(void *handle)
 {
     (void)handle; /* one thread submits: no lock needed */
 }
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_TRIFORCE)
 static void hw_queue_lock(void *handle)
 {
     (void)handle;
@@ -2499,9 +2527,9 @@ static bool hw_start(char *error, size_t size)
     hw_interface.get_sync_index_mask = hw_get_sync_index_mask;
     hw_interface.set_command_buffers = hw_set_command_buffers;
     hw_interface.wait_sync_index = hw_wait_sync_index;
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_TRIFORCE)
     (void)hw_queue_noop;
-    hw_interface.lock_queue = hw_queue_lock; /* xbased submits from its render and present threads */
+    hw_interface.lock_queue = hw_queue_lock; /* xbased and Dolphin submit from threads of their own */
     hw_interface.unlock_queue = hw_queue_unlock;
 #else
     hw_interface.lock_queue = hw_queue_noop;
@@ -2992,6 +3020,8 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         const bool renders = core == &SWANSTATION || core == &FLYCAST;
 #elif defined(STATION_XBASED)
         const bool renders = core == &SWANSTATION || core == &XBASED;
+#elif defined(STATION_DOLPHIN)
+        const bool renders = core == &SWANSTATION || core == &DOLPHIN;
 #else
         const bool renders = core == &SWANSTATION;
 #endif
@@ -4289,6 +4319,19 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 {
     host_unload();
     host_paths = paths;
+#if defined(STATION_DOLPHIN)
+    {
+        /* Internal resolution, as ChihiroStation's: Auto (0) by the TV's mode, 4x on 4K, 3x on 1440p, 2x below; else
+         * Native..4x (1..4) */
+        void dolphin_retro_triforce_render_scale(int scale);
+        void dolphin_retro_triforce_sys_dir(const char *path);
+        char sys_dir[SwanStationPS5_PATH_MAX];
+        plat_asset_path(sys_dir, sizeof(sys_dir), "dolphin-sys");
+        dolphin_retro_triforce_sys_dir(sys_dir);
+        const int pick = settings ? settings->xbased_res : 0, sh = plat_screen_height();
+        dolphin_retro_triforce_render_scale(pick >= 1 && pick <= 4 ? pick : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2);
+    }
+#endif
 #if defined(STATION_XBASED)
     {
         void xbased_retro_chihiro_free_play(bool on);
@@ -5088,7 +5131,7 @@ void host_run_frame(void)
     }
 }
 
-#if defined(STATION_XBASED)
+#if defined(STATION_RESTART_TO_RESET)
 void app_restart_into_state(const char *state_path);
 #endif
 
@@ -5102,8 +5145,8 @@ void host_reset(void)
     }
 #endif
     emu_sync();
-#if defined(STATION_XBASED)
-    /* xbased can't start its game again in this process: the title starts again with it (main.c) */
+#if defined(STATION_RESTART_TO_RESET)
+    /* the core can't start its game again in this process: the title starts again with it (main.c) */
     if (loaded)
         app_restart_into_state(NULL);
     return;

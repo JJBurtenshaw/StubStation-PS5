@@ -1,0 +1,1029 @@
+/*
+ * TriforceStation - Dolphin's Triforce emulation as a libretro core, for the PS5 (tools/build-dolphin.sh puts it in
+ * build/dolphin-ps5/libdolphin.a with Dolphin, its functions renamed dolphin_retro_*; src/core/host.c drives it).
+ *
+ * The game: a disc image Dolphin reads (.iso, .gcm, .rvz, .ciso, .gcz...) or a MAME set, the zip that holds its
+ * security PIC with the GD-ROM's CHD in a folder of the set's name (Dolphin's DiscIO/TriforceGDBlob.cpp, ours).
+ * Dolphin sees a Triforce disc by its boot.id and fits the board's own hardware by itself: the media board, the
+ * baseboard, the JVS I/O board, the card readers.
+ *
+ * The picture: Dolphin's Vulkan renderer on a device made on the host's instance and GPU, as the host asks for it
+ * through the negotiation interface (create_device); each finished frame is an image of a small ring, handed over
+ * with set_image. Dolphin submits from threads of its own to the one queue, under the host's lock (lock_queue).
+ * The pace: the host's. Dolphin's own speed limit is off; its CPU thread stops at the end of each video field until
+ * the next retro_run lets it go on (Gate), so the game stands still when the host asks for no frames (the menu).
+ * The sound: taken from Dolphin's mixer, a field's worth each retro_run.
+ * The controls: GameCube pads as Dolphin's I/O board reads them, each game's own controls on the PS5 buttons its
+ * Buttons page gives them. Select is a coin; the cabinet's Test and Service are L3 and R3 as the host sends them
+ * (src/main.c, arcade_cabinet_buttons: never from a stick).
+ *
+ * The GPU device stays the screen's after the game ends, so a game starts once in a process: closing it restarts the
+ * app (src/main.c).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "VideoBackends/Vulkan/VulkanHost.h"
+
+#include <libretro.h>
+#include <libretro_vulkan.h>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#include "AudioCommon/Mixer.h"
+#include "AudioCommon/SoundStream.h"
+#include "Common/CommonPaths.h"
+#include "Common/Config/Config.h"
+#include "Common/FileUtil.h"
+#include "Common/Logging/LogManager.h"
+#include "Common/MsgHandler.h"
+#include "Common/WindowSystemInfo.h"
+#include "Core/Boot/Boot.h"
+#include "Core/BootManager.h"
+#include "Core/Config/GraphicsSettings.h"
+#include "Core/Config/MainSettings.h"
+#include "Core/ConfigManager.h"
+#include "Core/Core.h"
+#include "Core/HW/DVD/AMMediaboard.h"
+#include "Core/HW/GCPad.h"
+#include "Core/HW/ProcessorInterface.h"
+#include "Core/HW/VideoInterface.h"
+#include "Core/Host.h"
+#include "Core/State.h"
+#include "Core/System.h"
+#include "InputCommon/GCPadStatus.h"
+#include "UICommon/UICommon.h"
+#include "VideoCommon/VideoBackendBase.h"
+#include "VideoCommon/VideoConfig.h"
+#include "VideoCommon/VideoEvents.h"
+
+#ifndef DOLPHIN_DATA_ROOT
+#define DOLPHIN_DATA_ROOT "/data/TriforceStation"
+#endif
+#ifndef DOLPHIN_SYS_DIR
+#define DOLPHIN_SYS_DIR "/app0/assets/dolphin-sys"
+#endif
+
+/* the app's steering wheel (src/platform/ps5_wheel_game.c) */
+extern "C" bool plat_wheel_read(int* steer, int* gas, int* brake);
+extern "C" void plat_wheel_force(bool on, int spring, int center, int damper, int push, int shake,
+                                 int shake_period);
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+
+constexpr double FIELD_RATE = 60.0 / 1.001;
+constexpr u32 SAMPLE_RATE = 48000;
+constexpr int PLAYERS = 2;
+
+retro_environment_t environ_cb;
+retro_video_refresh_t video_cb;
+retro_audio_sample_batch_t audio_batch_cb;
+retro_input_poll_t input_poll_cb;
+retro_input_state_t input_state_cb;
+retro_log_printf_t log_cb;
+
+const retro_hw_render_interface_vulkan* vk;
+std::unique_ptr<BootParameters> g_boot;  // the game, until the host's device is there
+bool g_ui_common_up;
+std::atomic<bool> g_started;   // BootCore went well
+std::atomic<bool> g_picture;   // the game's first picture came
+std::atomic<bool> g_failed;
+Clock::time_point g_boot_time;
+u32 g_scale = 2;
+std::string g_sys_dir = DOLPHIN_SYS_DIR; // Dolphin's own data (Data/Sys)
+
+void say(const char* fmt, ...)
+{
+  char line[1024];
+  va_list args;
+  va_start(args, fmt);
+  vsnprintf(line, sizeof(line), fmt, args);
+  va_end(args);
+  if (log_cb)
+    log_cb(RETRO_LOG_INFO, "dolphin: %s\n", line);
+  else
+    fprintf(stderr, "dolphin: %s\n", line);
+}
+
+void show_message(const char* text)
+{
+  retro_message message = {text, 480};
+  environ_cb(RETRO_ENVIRONMENT_SET_MESSAGE, &message);
+}
+
+Core::System& system_()
+{
+  return Core::System::GetInstance();
+}
+
+bool is_running()
+{
+  return g_started && Core::IsRunning(system_());
+}
+
+/* A state asked for as the game starts (Quick resume): Dolphin's threads take a moment to come up */
+bool wait_running()
+{
+  for (int i = 0; i < 2000 && g_started && !Core::IsRunning(system_()) &&
+                  !Core::IsUninitialized(system_());
+       ++i)
+  {
+    Core::HostDispatchJobs(system_());
+    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+  }
+  return is_running();
+}
+
+/* ---------------------------------------------------------------- the pace */
+
+/* The CPU thread waits here at the end of each field (field_end), until the host has asked for the next (run_field) */
+class Gate
+{
+public:
+  void field_end()
+  {
+    std::unique_lock lock(m_mutex);
+    ++m_fields;
+    m_allowed = false;
+    m_changed.notify_all();
+    m_changed.wait(lock, [this] { return m_allowed || m_open > 0; });
+  }
+
+  /* One more field: true when it finished in time. A field that takes longer goes on by itself, and the next call
+   * waits for that one. */
+  bool run_field(std::chrono::milliseconds most)
+  {
+    std::unique_lock lock(m_mutex);
+    const u64 before = m_seen;
+    m_allowed = true;
+    m_changed.notify_all();
+    m_changed.wait_for(lock, most, [&] { return m_fields != before; });
+    const bool finished = m_fields != before;
+    m_seen = m_fields;
+    return finished;
+  }
+
+  /* Open: the CPU thread never waits (a state, the game's end: other threads wait for it to stop somewhere else) */
+  void open()
+  {
+    const std::lock_guard lock(m_mutex);
+    ++m_open;
+    m_changed.notify_all();
+  }
+  void close()
+  {
+    const std::lock_guard lock(m_mutex);
+    --m_open;
+  }
+
+private:
+  std::mutex m_mutex;
+  std::condition_variable m_changed;
+  u64 m_fields = 0;
+  u64 m_seen = 0;
+  int m_open = 0;
+  bool m_allowed = false;
+};
+
+Gate g_gate;
+Common::EventHook g_field_hook;
+
+struct GateOpen
+{
+  GateOpen() { g_gate.open(); }
+  ~GateOpen() { g_gate.close(); }
+  GateOpen(const GateOpen&) = delete;
+  GateOpen& operator=(const GateOpen&) = delete;
+};
+
+/* ---------------------------------------------------------------- Dolphin's log and alerts */
+
+class HostLog final : public Common::Log::LogListener
+{
+public:
+  void Log(Common::Log::LogLevel level, const char* msg) override
+  {
+    if (!log_cb)
+      return;
+    const retro_log_level to = level == Common::Log::LogLevel::LERROR   ? RETRO_LOG_ERROR :
+                               level == Common::Log::LogLevel::LWARNING ? RETRO_LOG_WARN :
+                                                                          RETRO_LOG_INFO;
+    std::string_view line(msg);
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+      line.remove_suffix(1);
+    log_cb(to, "%.*s\n", static_cast<int>(line.size()), line.data());
+  }
+};
+
+/* No dialogs here: an alert goes in the log, and the answer to a question is yes (go on) */
+bool on_alert(const char* caption, const char* text, bool yes_no, Common::MsgType style)
+{
+  say("%s: %s", caption, text);
+  return true;
+}
+
+/* ---------------------------------------------------------------- the game's buttons (the game menu's Buttons) */
+
+/* The PS5's buttons a control can be on, in the game menu's order (src/embed.h, EMBED_PAD_BUTTONS): Cross, Circle,
+ * Square, Triangle, L1, R1, L2, R2, None */
+constexpr std::array<unsigned, 8> PAD_IDS = {
+    RETRO_DEVICE_ID_JOYPAD_B, RETRO_DEVICE_ID_JOYPAD_A, RETRO_DEVICE_ID_JOYPAD_Y,
+    RETRO_DEVICE_ID_JOYPAD_X, RETRO_DEVICE_ID_JOYPAD_L, RETRO_DEVICE_ID_JOYPAD_R,
+    RETRO_DEVICE_ID_JOYPAD_L2, RETRO_DEVICE_ID_JOYPAD_R2};
+enum PadButtonIndex
+{
+  CROSS,
+  CIRCLE,
+  SQUARE,
+  TRIANGLE,
+  L1,
+  R1,
+  L2,
+  R2,
+  NONE
+};
+
+/* What a control is on the GameCube pad that Dolphin's I/O board reads (Core/HW/Triforce): a button, or a trigger */
+constexpr u32 GAS = 0x10000;   // the right trigger, as far as it is pressed
+constexpr u32 BRAKE = 0x20000; // the left one
+
+struct Control
+{
+  const char* name;
+  u32 gc;
+  int pad;  // the PS5 button at first
+};
+
+constexpr Control F_ZERO[] = {{"Accelerate", GAS, R2},
+                              {"Brake", BRAKE, L2},
+                              {"Boost", PAD_BUTTON_A, CROSS},
+                              {"Left paddle", PAD_BUTTON_X, L1},
+                              {"Right paddle", PAD_BUTTON_Y, R1}};
+constexpr Control MARIO_KART[] = {{"Accelerate", GAS, R2},
+                                  {"Brake", BRAKE, L2},
+                                  {"Item", PAD_BUTTON_A, CROSS},
+                                  {"Cancel", PAD_BUTTON_B, CIRCLE}};
+constexpr Control STRIKER_2002[] = {{"Short pass", PAD_BUTTON_A, CROSS},
+                                    {"Long pass", PAD_BUTTON_X, CIRCLE},
+                                    {"Shoot", PAD_BUTTON_B, SQUARE}};
+constexpr Control STRIKER_4[] = {{"Short pass", PAD_BUTTON_A, CROSS},
+                                 {"Long pass", PAD_BUTTON_X, CIRCLE},
+                                 {"Shoot", PAD_BUTTON_B, SQUARE},
+                                 {"Dash", PAD_BUTTON_Y, R1}};
+constexpr Control BASEBALL[] = {{"Button A", PAD_BUTTON_B, CROSS},
+                                {"Button B", PAD_BUTTON_A, CIRCLE},
+                                {"Gekitou", PAD_TRIGGER_L, SQUARE}};
+constexpr Control AVALON[] = {{"Touch the screen", GAS, R2},
+                              {"Switch 1", PAD_BUTTON_A, CROSS},
+                              {"Switch 2", PAD_BUTTON_B, CIRCLE}};
+
+constexpr std::size_t MOST_CONTROLS = 5;
+std::span<const Control> g_controls;
+std::array<int, MOST_CONTROLS> g_map{};
+std::string g_map_file;
+bool g_drives;        // a steering wheel and pedals
+bool g_stick_is_dpad; // the cabinet has a digital lever
+
+void buttons_defaults()
+{
+  for (std::size_t i = 0; i < g_controls.size(); ++i)
+    g_map[i] = g_controls[i].pad;
+}
+
+void buttons_save()
+{
+  FILE* const f = fopen(g_map_file.c_str(), "w");
+  if (!f)
+    return;
+  for (std::size_t i = 0; i < g_controls.size(); ++i)
+    fprintf(f, "%zu=%d\n", i, g_map[i]);
+  fclose(f);
+}
+
+/* The booted game's controls, and the player's choices for them */
+void buttons_load()
+{
+  switch (AMMediaboard::GetGameType())
+  {
+  case AMMediaboard::FZeroAX:
+  case AMMediaboard::FZeroAXMonster:
+    g_controls = F_ZERO;
+    g_drives = true;
+    break;
+  case AMMediaboard::MarioKartGP:
+  case AMMediaboard::MarioKartGP2:
+    g_controls = MARIO_KART;
+    g_drives = true;
+    break;
+  case AMMediaboard::VirtuaStriker4:
+  case AMMediaboard::VirtuaStriker4_2006:
+    g_controls = STRIKER_4;
+    break;
+  case AMMediaboard::GekitouProYakyuu:
+    g_controls = BASEBALL;
+    g_stick_is_dpad = true;
+    break;
+  case AMMediaboard::KeyOfAvalon:
+    g_controls = AVALON;
+    break;
+  default:
+    g_controls = STRIKER_2002;
+    g_stick_is_dpad = true;
+    break;
+  }
+  buttons_defaults();
+
+  const std::string folder = DOLPHIN_DATA_ROOT "/buttons/";
+  File::CreateFullPath(folder);
+  g_map_file = folder + SConfig::GetInstance().GetGameID() + ".ini";
+  if (FILE* const f = fopen(g_map_file.c_str(), "r"))
+  {
+    unsigned index;
+    int pad;
+    while (fscanf(f, "%u=%d", &index, &pad) == 2)
+    {
+      if (index < g_controls.size() && pad >= 0 && pad <= NONE)
+        g_map[index] = pad;
+    }
+    fclose(f);
+  }
+}
+
+/* ---------------------------------------------------------------- the pads */
+
+std::mutex g_pads_mutex;
+std::array<GCPadStatus, PLAYERS> g_pads;
+
+/* On Dolphin's CPU thread, as the I/O board is read */
+GCPadStatus pad_status(int port)
+{
+  if (port < 0 || port >= PLAYERS)
+    return {};
+  const std::lock_guard lock(g_pads_mutex);
+  return g_pads[port];
+}
+
+bool pressed(unsigned port, unsigned id)
+{
+  return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
+}
+
+int stick(unsigned port, unsigned index, unsigned id)
+{
+  return input_state_cb(port, RETRO_DEVICE_ANALOG, index, id);
+}
+
+/* How far a PS5 button is down, 0 to 255: the triggers' travel, the others all or nothing */
+u8 pad_value(unsigned port, int pad)
+{
+  if (pad < 0 || pad >= NONE)
+    return 0;
+  const unsigned id = PAD_IDS[pad];
+  if (pad == L2 || pad == R2)
+  {
+    const int travel =
+        input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, id);
+    if (travel > 0)
+      return static_cast<u8>(travel >> 7);
+  }
+  return pressed(port, id) ? 0xff : 0;
+}
+
+/* libretro's -32768..32767 on the pad's 0..255 */
+u8 axis(int value)
+{
+  return static_cast<u8>(std::clamp((value + 32768) >> 8, 0, 255));
+}
+
+void read_pads()
+{
+  input_poll_cb();
+  std::array<GCPadStatus, PLAYERS> pads{};
+  bool coin = false;
+  for (unsigned p = 0; p < PLAYERS; ++p)
+  {
+    GCPadStatus& s = pads[p];
+    int x = stick(p, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
+    const int y = stick(p, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_Y);
+
+    for (std::size_t i = 0; i < g_controls.size(); ++i)
+    {
+      const u8 value = pad_value(p, g_map[i]);
+      if (g_controls[i].gc == GAS)
+        s.triggerRight = std::max(s.triggerRight, value);
+      else if (g_controls[i].gc == BRAKE)
+        s.triggerLeft = std::max(s.triggerLeft, value);
+      else if (value >= 0x40)
+        s.button |= static_cast<u16>(g_controls[i].gc);
+    }
+
+    if (p == 0 && g_drives)
+    {
+      /* a steering wheel, unless the stick is held over; the pedal pressed further counts */
+      int steer, gas, brake;
+      if (plat_wheel_read(&steer, &gas, &brake))
+      {
+        if (std::abs(x) < 8000)
+          x = steer;
+        s.triggerRight = std::max(s.triggerRight, static_cast<u8>(std::clamp(gas >> 8, 0, 255)));
+        s.triggerLeft = std::max(s.triggerLeft, static_cast<u8>(std::clamp(brake >> 8, 0, 255)));
+      }
+    }
+
+    constexpr int LEVER = 16000;
+    if (pressed(p, RETRO_DEVICE_ID_JOYPAD_UP) || (g_stick_is_dpad && y < -LEVER))
+      s.button |= PAD_BUTTON_UP;
+    if (pressed(p, RETRO_DEVICE_ID_JOYPAD_DOWN) || (g_stick_is_dpad && y > LEVER))
+      s.button |= PAD_BUTTON_DOWN;
+    if (pressed(p, RETRO_DEVICE_ID_JOYPAD_LEFT) || (g_stick_is_dpad && x < -LEVER))
+      s.button |= PAD_BUTTON_LEFT;
+    if (pressed(p, RETRO_DEVICE_ID_JOYPAD_RIGHT) || (g_stick_is_dpad && x > LEVER))
+      s.button |= PAD_BUTTON_RIGHT;
+    if (pressed(p, RETRO_DEVICE_ID_JOYPAD_START))
+      s.button |= PAD_BUTTON_START;
+
+    s.stickX = axis(x);
+    s.stickY = axis(-y);
+    s.substickX = axis(stick(p, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X));
+    s.substickY = axis(-stick(p, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y));
+
+    /* The cabinet's own buttons are the first pad's: Dolphin reads a coin there alone */
+    coin |= pressed(p, RETRO_DEVICE_ID_JOYPAD_SELECT);
+  }
+
+  if (coin)
+    pads[0].switches |= SWITCH_COIN;
+  if (pressed(0, RETRO_DEVICE_ID_JOYPAD_R3))
+    pads[0].switches |= SWITCH_SERVICE;
+  static bool test_was_down;
+  const bool test = pressed(0, RETRO_DEVICE_ID_JOYPAD_L3);
+  if (test && AMMediaboard::GetTestMenu())
+    pads[0].switches |= SWITCH_TEST;
+  else if (test && !test_was_down)
+    show_message("The test menu needs the board's firmware: segaboot.gcm in the BIOS folder.");
+  test_was_down = test;
+
+  const std::lock_guard lock(g_pads_mutex);
+  g_pads = pads;
+}
+
+/* ---------------------------------------------------------------- the picture */
+
+void lock_queue()
+{
+  if (vk && vk->lock_queue)
+    vk->lock_queue(vk->handle);
+}
+
+void unlock_queue()
+{
+  if (vk && vk->unlock_queue)
+    vk->unlock_queue(vk->handle);
+}
+
+bool create_device(retro_vulkan_context* context, VkInstance instance, VkPhysicalDevice gpu,
+                   VkSurfaceKHR, PFN_vkGetInstanceProcAddr get_instance_proc_addr, const char**,
+                   unsigned, const char**, unsigned, const VkPhysicalDeviceFeatures*)
+{
+  Vulkan::Host::Callbacks callbacks;
+  callbacks.get_instance_proc_addr = get_instance_proc_addr;
+  callbacks.instance = instance;
+  callbacks.gpu = gpu;
+  callbacks.lock_queue = lock_queue;
+  callbacks.unlock_queue = unlock_queue;
+
+  Vulkan::Host::Device device;
+  if (!Vulkan::Host::CreateDevice(callbacks, &device))
+  {
+    say("Vulkan: Dolphin's device couldn't be made");
+    return false;
+  }
+  *context = {};
+  context->gpu = gpu;
+  context->device = device.device;
+  context->queue = device.queue;
+  context->queue_family_index = device.queue_family;
+  context->presentation_queue = device.queue;
+  context->presentation_queue_family_index = device.queue_family;
+  return true;
+}
+
+const retro_hw_render_context_negotiation_interface_vulkan negotiation = {
+    RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN,
+    RETRO_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE_VULKAN_VERSION,
+    nullptr,
+    create_device,
+    nullptr,
+};
+
+void show_frame()
+{
+  Vulkan::Host::Frame frame;
+  const unsigned width = Vulkan::Host::GetFrameWidth();
+  const unsigned height = Vulkan::Host::GetFrameHeight();
+  if (!vk || !Vulkan::Host::TakeFrame(&frame))
+  {
+    video_cb(nullptr, width, height, 0);
+    return;
+  }
+
+  static retro_vulkan_image image;
+  image = {};
+  image.image_view = frame.view;
+  image.image_layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+  image.create_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+  image.create_info.image = frame.image;
+  image.create_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
+  image.create_info.format = VK_FORMAT_R8G8B8A8_UNORM;
+  image.create_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+  vk->set_image(vk->handle, &image, 0, nullptr, VK_QUEUE_FAMILY_IGNORED);
+  video_cb(RETRO_HW_FRAME_BUFFER_VALID, frame.width, frame.height, 0);
+
+  /* (Dolphin presents one blank frame of its own as its renderer starts, before the game runs) */
+  if (!g_picture && is_running())
+  {
+    g_picture = true;
+    say("the game's first picture, %.1f s after booting",
+        std::chrono::duration<double>(Clock::now() - g_boot_time).count());
+  }
+}
+
+/* ---------------------------------------------------------------- the sound */
+
+void play_sound()
+{
+  static double due;
+  due += SAMPLE_RATE / FIELD_RATE;
+  const auto count = static_cast<std::size_t>(due);
+  due -= static_cast<double>(count);
+
+  static std::array<s16, 2 * 1024> samples;
+  SoundStream* const stream = system_().GetSoundStream();
+  if (stream && audio_batch_cb && stream->GetMixer()->Mix(samples.data(), count) == count)
+    audio_batch_cb(samples.data(), count);
+}
+
+/* ---------------------------------------------------------------- the start and the end */
+
+/* The board's firmware (segaboot.gcm: the test menu), from the app's BIOS folder to where Dolphin looks for it */
+void install_firmware()
+{
+  const char* bios = nullptr;
+  if (!environ_cb(RETRO_ENVIRONMENT_GET_SYSTEM_DIRECTORY, &bios) || !bios)
+    return;
+  const std::string from = std::string(bios) + "/segaboot.gcm";
+  const std::string to = File::GetUserPath(D_TRIUSER_IDX) + "segaboot.gcm";
+  if (!File::Exists(from) || (File::Exists(to) && File::GetSize(from) == File::GetSize(to)))
+    return;
+  say("the board's firmware, %s: %s", from.c_str(), File::Copy(from, to, true) ? "installed" : "not copied");
+}
+
+void configure()
+{
+  Config::SetBase(Config::MAIN_GFX_BACKEND, std::string("Vulkan"));
+  Config::SetBase(Config::MAIN_AUDIO_BACKEND, std::string(BACKEND_HOST));
+  Config::SetBase(Config::MAIN_AUDIO_BUFFER_SIZE, 32);
+  Config::SetBase(Config::MAIN_AUDIO_MUTE_ON_DISABLED_SPEED_LIMIT, false);
+  Config::SetBase(Config::MAIN_EMULATION_SPEED, 0.0f); /* the Gate is the limit */
+  Config::SetBase(Config::MAIN_SKIP_IPL, true);
+  Config::SetBase(Config::MAIN_CPU_THREAD, true);
+  Config::SetBase(Config::MAIN_DSP_HLE, true);
+  Config::SetBase(Config::MAIN_OSD_MESSAGES, false);
+  Config::SetBase(Config::MAIN_USE_PANIC_HANDLERS, true); /* to on_alert */
+  Config::SetBase(Config::MAIN_INPUT_BACKGROUND_INPUT, true);
+
+  Config::SetBase(Config::GFX_EFB_SCALE, static_cast<int>(g_scale));
+  Config::SetBase(Config::GFX_VSYNC, false);
+  /* a shader not made yet is drawn by the ubershaders meanwhile, so the game never waits for one */
+  Config::SetBase(Config::GFX_SHADER_COMPILATION_MODE, ShaderCompilationMode::AsynchronousUberShaders);
+  Config::SetBase(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, false);
+  /* the whole of the board's picture on the whole frame, which the app shows as 4:3 */
+  Config::SetBase(Config::GFX_ASPECT_RATIO, AspectMode::Stretch);
+  /* states without the GPU's copies: they are remade as the game draws, and would make a state's size (which the app
+   * asks once for a game) change by tens of MB */
+  Config::SetBase(Config::GFX_SAVE_TEXTURE_CACHE_TO_STATE, false);
+  Vulkan::Host::SetFrameSize(640 * g_scale, 480 * g_scale);
+}
+
+void context_reset()
+{
+  if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &vk) || !vk ||
+      vk->interface_type != RETRO_HW_RENDER_INTERFACE_VULKAN)
+  {
+    say("no Vulkan interface from the host");
+    vk = nullptr;
+    g_failed = true;
+    return;
+  }
+  if (g_started || !g_boot)
+    return;
+
+  g_boot_time = Clock::now();
+  g_field_hook = GetVideoEvents().vi_end_field_event.Register([] { g_gate.field_end(); });
+  Pad::SetHostStatusFunction(pad_status);
+
+  WindowSystemInfo wsi;
+  wsi.type = WindowSystemType::Headless;
+  if (!BootManager::BootCore(system_(), std::move(g_boot), wsi))
+  {
+    say("the game didn't boot");
+    g_failed = true;
+    return;
+  }
+  buttons_load();
+  g_started = true;
+  say("booting %s (%s)", SConfig::GetInstance().GetTitleDescription().c_str(),
+      SConfig::GetInstance().GetGameID().c_str());
+}
+
+void context_destroy()
+{
+  vk = nullptr;
+}
+}  // namespace
+
+/* ---------------------------------------------------------------- what Dolphin asks of its host (Core/Host.h) */
+
+std::vector<std::string> Host_GetPreferredLocales()
+{
+  return {};
+}
+bool Host_UIBlocksControllerState()
+{
+  return false;
+}
+bool Host_RendererHasFocus()
+{
+  return true;
+}
+bool Host_RendererHasFullFocus()
+{
+  return true;
+}
+bool Host_RendererIsFullscreen()
+{
+  return true;
+}
+bool Host_TASInputHasFocus()
+{
+  return false;
+}
+void Host_Message(HostMessageID)
+{
+}
+void Host_PPCSymbolsChanged()
+{
+}
+void Host_PPCBreakpointsChanged()
+{
+}
+void Host_RequestRenderWindowSize(int, int)
+{
+}
+void Host_UpdateDisasmDialog()
+{
+}
+void Host_JitCacheInvalidation()
+{
+}
+void Host_JitProfileDataWiped()
+{
+}
+void Host_UpdateTitle(const std::string&)
+{
+}
+void Host_YieldToUI()
+{
+}
+void Host_TitleChanged()
+{
+}
+void Host_UpdateDiscordClientID(const std::string&)
+{
+}
+bool Host_UpdateDiscordPresenceRaw(const std::string&, const std::string&, const std::string&,
+                                   const std::string&, const std::string&, const std::string&,
+                                   const int64_t, const int64_t, const int, const int)
+{
+  return false;
+}
+std::unique_ptr<GBAHostInterface> Host_CreateGBAHost(std::weak_ptr<HW::GBA::Core>)
+{
+  return nullptr;
+}
+
+/* ---------------------------------------------------------------- libretro */
+
+extern "C" {
+
+void retro_set_environment(retro_environment_t cb)
+{
+  environ_cb = cb;
+  retro_log_callback logging;
+  if (cb(RETRO_ENVIRONMENT_GET_LOG_INTERFACE, &logging))
+    log_cb = logging.log;
+}
+void retro_set_video_refresh(retro_video_refresh_t cb)
+{
+  video_cb = cb;
+}
+void retro_set_audio_sample(retro_audio_sample_t)
+{
+}
+void retro_set_audio_sample_batch(retro_audio_sample_batch_t cb)
+{
+  audio_batch_cb = cb;
+}
+void retro_set_input_poll(retro_input_poll_t cb)
+{
+  input_poll_cb = cb;
+}
+void retro_set_input_state(retro_input_state_t cb)
+{
+  input_state_cb = cb;
+}
+void retro_set_controller_port_device(unsigned, unsigned)
+{
+}
+void retro_init(void)
+{
+}
+void retro_deinit(void)
+{
+}
+unsigned retro_api_version(void)
+{
+  return RETRO_API_VERSION;
+}
+
+void retro_get_system_info(retro_system_info* info)
+{
+  *info = {};
+  info->library_name = "Dolphin (Triforce)";
+  info->library_version = "TriforceStation";
+  info->valid_extensions = "iso|gcm|rvz|ciso|gcz|wia|zip|chd";
+  info->need_fullpath = true;
+  info->block_extract = true;
+}
+
+void retro_get_system_av_info(retro_system_av_info* info)
+{
+  *info = {};
+  info->geometry.base_width = 640 * g_scale;
+  info->geometry.base_height = 480 * g_scale;
+  info->geometry.max_width = 640 * g_scale;
+  info->geometry.max_height = 480 * g_scale;
+  info->geometry.aspect_ratio = 4.0f / 3.0f;
+  info->timing.fps = FIELD_RATE;
+  info->timing.sample_rate = SAMPLE_RATE;
+}
+
+bool retro_load_game(const retro_game_info* game)
+{
+  if (!game || !game->path)
+    return false;
+  if (g_ui_common_up)
+  {
+    say("a game has run in this process already"); /* (the header) */
+    return false;
+  }
+  say("loading %s", game->path);
+
+  const char* saves = nullptr;
+  if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) || !saves)
+    saves = DOLPHIN_DATA_ROOT;
+  File::SetSysDirectory(g_sys_dir);
+  UICommon::SetUserDirectory(std::string(saves) + "/dolphin/");
+  UICommon::CreateDirectories();
+
+  Common::RegisterMsgAlertHandler(on_alert);
+  UICommon::Init();
+  g_ui_common_up = true;
+
+  auto* const log = Common::Log::LogManager::GetInstance();
+  log->RegisterListener(Common::Log::LogListener::LOG_WINDOW_LISTENER, std::make_unique<HostLog>());
+  log->EnableListener(Common::Log::LogListener::LOG_WINDOW_LISTENER, true);
+  log->EnableListener(Common::Log::LogListener::CONSOLE_LISTENER, false);
+  log->EnableListener(Common::Log::LogListener::FILE_LISTENER, false);
+  log->SetConfigLogLevel(Common::Log::LogLevel::LWARNING);
+  for (const auto type : {Common::Log::LogType::BOOT, Common::Log::LogType::CORE,
+                          Common::Log::LogType::VIDEO, Common::Log::LogType::HOST_GPU,
+                          Common::Log::LogType::AMMEDIABOARD, Common::Log::LogType::DISCIO,
+                          Common::Log::LogType::MEMMAP, Common::Log::LogType::DYNA_REC,
+                          Common::Log::LogType::SERIALINTERFACE_AMBB})
+  {
+    log->SetEnable(type, true);
+  }
+
+  configure();
+  VideoBackendBase::ActivateBackend(Config::Get(Config::MAIN_GFX_BACKEND));
+  WindowSystemInfo wsi;
+  wsi.type = WindowSystemType::Headless;
+  UICommon::InitControllers(wsi);
+  install_firmware();
+
+  g_boot = BootParameters::GenerateFromFile(std::string(game->path));
+  if (!g_boot)
+  {
+    show_message("This isn't a Triforce game Dolphin can read: a disc image, or a MAME set with its CHD.");
+    return false;
+  }
+  if (const auto* const disc = std::get_if<BootParameters::Disc>(&g_boot->parameters);
+      !disc || disc->volume->GetVolumeType() != DiscIO::Platform::Triforce)
+  {
+    say("not a Triforce game");
+    show_message("This isn't a Triforce game.");
+    g_boot.reset();
+    return false;
+  }
+
+  retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+  environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
+  retro_hw_render_callback hw_render{};
+  hw_render.context_type = RETRO_HW_CONTEXT_VULKAN;
+  hw_render.version_major = VK_API_VERSION_1_1;
+  hw_render.context_reset = context_reset;
+  hw_render.context_destroy = context_destroy;
+  if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
+  {
+    say("the host has no Vulkan for the core");
+    return false;
+  }
+  environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
+             const_cast<retro_hw_render_context_negotiation_interface_vulkan*>(&negotiation));
+  return true;
+}
+
+bool retro_load_game_special(unsigned, const retro_game_info*, size_t)
+{
+  return false;
+}
+
+void retro_unload_game(void)
+{
+  g_boot.reset();
+  if (!g_ui_common_up)
+    return;
+
+  if (g_started)
+  {
+    say("the game stops");
+    g_gate.open(); /* for good */
+    Core::Stop(system_());
+    Core::Shutdown(system_());
+    g_started = false;
+    say("the game stopped");
+  }
+  Pad::SetHostStatusFunction(nullptr);
+  g_field_hook.reset();
+  plat_wheel_force(false, 0, 0, 0, 0, 0, 0);
+  UICommon::ShutdownControllers();
+  UICommon::Shutdown();
+}
+
+void retro_run(void)
+{
+  if (!g_started)
+  {
+    input_poll_cb();
+    video_cb(nullptr, 640 * g_scale, 480 * g_scale, 0);
+    return;
+  }
+
+  Core::HostDispatchJobs(system_());
+  if (Core::IsUninitialized(system_()) && !g_failed.exchange(true))
+    show_message("The game stopped: Dolphin couldn't go on with it (the log says why).");
+
+  read_pads();
+  if (!is_running() && !g_failed)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5)); /* (Dolphin's threads are starting) */
+  /* a slow field (the game's loading, a shader) doesn't hold the app's own screen for longer than this */
+  const bool finished = is_running() && g_gate.run_field(std::chrono::milliseconds(50));
+  show_frame();
+  if (finished)
+    play_sound();
+}
+
+void retro_reset(void)
+{
+  if (is_running())
+    system_().GetProcessorInterface().ResetButton_Tap();
+}
+
+size_t retro_serialize_size(void)
+{
+  if (!wait_running())
+    return 0;
+  const GateOpen open;
+  std::vector<u8> state;
+  /* (with room: a state grows a little with what the board is doing) */
+  return State::SaveToMemory(system_(), &state) ? state.size() + sizeof(u64) + 4 * 1024 * 1024 : 0;
+}
+
+bool retro_serialize(void* data, size_t size)
+{
+  if (!wait_running())
+    return false;
+  const GateOpen open;
+  std::vector<u8> state;
+  if (!State::SaveToMemory(system_(), &state) || state.size() + sizeof(u64) > size)
+    return false;
+  const u64 used = state.size();
+  std::memcpy(data, &used, sizeof(used));
+  std::memcpy(static_cast<u8*>(data) + sizeof(used), state.data(), state.size());
+  return true;
+}
+
+bool retro_unserialize(const void* data, size_t size)
+{
+  u64 used;
+  if (!wait_running() || size < sizeof(used))
+    return false;
+  std::memcpy(&used, data, sizeof(used));
+  if (used > size - sizeof(used))
+    return false;
+  const GateOpen open;
+  return State::LoadFromMemory(system_(), {static_cast<const u8*>(data) + sizeof(used), used});
+}
+
+void* retro_get_memory_data(unsigned)
+{
+  return nullptr;
+}
+size_t retro_get_memory_size(unsigned)
+{
+  return 0;
+}
+void retro_cheat_reset(void)
+{
+}
+void retro_cheat_set(unsigned, bool, const char*)
+{
+}
+unsigned retro_get_region(void)
+{
+  return RETRO_REGION_NTSC;
+}
+
+/* ---------------------------------------------------------------- the app's own calls (named retro_*: the only symbols
+ * tools/build-dolphin.sh keeps global, as dolphin_retro_*) */
+
+/* Settings > Graphics > Internal resolution, before the game loads: how many times the board's 640x480 */
+void retro_triforce_render_scale(int scale)
+{
+  g_scale = static_cast<u32>(std::clamp(scale, 1, 4));
+}
+
+/* Where the app's assets hold Dolphin's data, before the game loads: /app0 is gone once the app is out of its sandbox
+ * (src/platform/plat_sdl.c, plat_asset_path) */
+void retro_triforce_sys_dir(const char* path)
+{
+  g_sys_dir = path;
+}
+
+/* the app's loading card: from the boot until the game's first picture */
+bool retro_triforce_booting(void)
+{
+  return g_started && !g_picture && !g_failed;
+}
+
+/* the game menu's Buttons page (src/ui/menu_screen.c) */
+int retro_triforce_buttons_count(void)
+{
+  return static_cast<int>(g_controls.size());
+}
+const char* retro_triforce_button_name(int index)
+{
+  return index >= 0 && index < retro_triforce_buttons_count() ? g_controls[index].name : "";
+}
+int retro_triforce_button_get(int index)
+{
+  return index >= 0 && index < retro_triforce_buttons_count() ? g_map[index] : -1;
+}
+void retro_triforce_button_set(int index, int choice)
+{
+  if (index < 0 || index >= retro_triforce_buttons_count() || choice < 0 || choice > NONE)
+    return;
+  g_map[index] = choice;
+  buttons_save();
+}
+void retro_triforce_buttons_reset(void)
+{
+  buttons_defaults();
+  buttons_save();
+}
+}

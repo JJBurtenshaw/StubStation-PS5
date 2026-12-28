@@ -1,0 +1,72 @@
+# TriforceStation: Dolphin's Triforce on the Station framework
+
+`make SYSTEM=triforce` builds TriforceStation (PPSA98664): Dolphin's emulation of the Triforce, the arcade board Sega,
+Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
+builds it with the test core.
+
+**State: 0.1.0, not run on a console yet.** What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
+a small test program of our own on a made-up Triforce disc:
+
+- the libretro core loads it, makes its Vulkan device through the host's interface, boots, and hands over right frames;
+- the PowerPC recompiler, the GPU's pipelines, the audio DMA and the pacing work;
+- a save state brings the game back to where it was, and the game stops cleanly;
+- a MAME-style set (a zip with a PIC and a GD-ROM CHD), encrypted with the media board's cipher, opens and boots.
+
+No real game was used, so the games themselves, their controls, and everything that is the PS5's own (below) are to be
+tried on a console.
+
+## The pieces
+
+| Where | What |
+|---|---|
+| `tools/build-dolphin.sh` | gets Dolphin's release 2612, patches a copy, builds it with its own CMake, isolates its symbols, copies its data: `build/dolphin-ps5/libdolphin.a` |
+| `tools/dolphin-ps5-toolchain.cmake` | CMake's toolchain for the PS5 |
+| `cores/dolphin/dolphin_libretro.cpp` | the libretro core `src/core/host.c` drives (`dolphin_retro_*`) |
+| `cores/dolphin/dolphin-ps5.patch` | every change to Dolphin |
+| `cores/dolphin/export-patch.sh` | writes the patch from a checkout holding the changes |
+| `src/profiles/triforce.h`, `src/ui/settings_triforce.inc` | the profile and the settings |
+| `src/core/triforce_games.c`, `.inc` | the game list (`tools/make-triforce-games.py`, from MAME's driver) |
+
+## The patch to Dolphin
+
+- **Memory** (`Common/MemArenaPS5.cpp`, `MemoryUtil.cpp`): the emulated memory's views are the platform layer's shared
+  direct memory (`ps5platform/shm.h`), the recompilers' code its executable memory (`ps5platform/exec.h`).
+- **Faults** (`Core/MemTools.cpp`): fastmem's faults from the PS5's signal context, SIGBUS as well as SIGSEGV.
+- **Vulkan** (`VideoBackends/Vulkan/VulkanHost.*`): a device made for a host on its instance and GPU; finished frames go
+  to a ring of images the host shows, and every submit takes the host's queue lock.
+- **Sound** (`AudioCommon`): a "Host" backend, whose mixer the core reads.
+- **Controls** (`Core/HW/GCPad`): the pads' state from a function of the host's.
+- **States** (`Core/State`): saved to and loaded from memory.
+- **MAME's sets** (`DiscIO/TriforceGDBlob.*`, `Externals/libchdr`): a GD-ROM's CHD decrypted with the key in its PIC.
+- **Left out on the PS5**: OpenGL, USB and HID, libcurl, IPC.
+
+## How a game runs
+
+The app asks for a frame each time (`retro_run`). Dolphin's own speed limit is off: its CPU thread stops at the end of
+each video field until the next `retro_run`, so the app's clock paces the game, its menu pauses it, and fast forward asks
+for more fields. The GPU thread draws meanwhile, and its last finished frame is shown.
+
+The Vulkan device is the screen's until the app closes, so a game starts once in a process: quitting to the shelf and
+Reset start the app again (`STATION_RESTART_TO_RESET`), as in ChihiroStation. Save states load without that.
+
+## Games
+
+- **Disc images** Dolphin reads, decrypted: `.iso`, `.gcm`, `.rvz`, `.ciso`, `.gcz`, `.wia`. The shelf knows a game by
+  the title in its file's name.
+- **MAME's GD-ROM sets**: `vs4.zip` (its PIC, the disc's key) with `vs4/gdt-0015a.chd` beside it, or in a `chds` folder
+  beside the ROMs folder.
+- MAME's **Mario Kart Arcade GP**, **GP 2** and **F-Zero AX Monster Ride** sets are dumps of the board's flash memory,
+  which Dolphin doesn't start: those games need a disc image.
+
+`segaboot.gcm` (the board's firmware) in the BIOS folder adds the test menu (Enable Test Menu in the game menu, then
+D-pad up); the games start without it.
+
+## To try on the console
+
+1. It starts, and the shelf opens with a game on it.
+2. A game boots to a picture (`logs/` says "the game's first picture"). A crash before that is likely the memory or the
+   fault handling above.
+3. Speed at each Internal resolution, and stutter as shaders are made (they are made in the background, drawn by
+   Dolphin's ubershaders meanwhile).
+4. Each game's controls, its Buttons page, coins, and the wheel in the driving games.
+5. Save states, Reset, Quit to shelf, and a second game after the first.

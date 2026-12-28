@@ -37,6 +37,7 @@ jobs:
             MegaStation*) system=md ;; CycleStation*) system=snes ;; TurboStation*) system=pce ;;
             RedStation*) system=vb ;; StereoStation*) system=stereo ;; YmirStation*) system=saturn ;;
             ChihiroStation*) system=chihiro ;; NaomiStation*) system=naomi ;;
+            TriforceStation*) system=triforce ;;
             *) system=stub ;;
           esac
           echo "SYSTEM=$system" >> "$GITHUB_ENV"

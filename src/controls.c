@@ -15,6 +15,9 @@
 #if defined(STATION_CHIHIRO)
 #include "core/chihiro_games.h"
 #endif
+#if defined(STATION_TRIFORCE)
+#include "arcade.h"
+#endif
 #if defined(STATION_NAOMI)
 #include "arcade.h"
 #include "core/naomi_maracas.h"
@@ -413,12 +416,23 @@ static struct
     } aim[2];          /* each gun's, player 1's and player 2's */
 } C;
 
+#if defined(STATION_TRIFORCE)
+/* TriforceStation: a driving cabinet (F-Zero AX, Mario Kart Arcade GP), from the game list */
+static bool triforce_drives(const Game *g)
+{
+    ArcadeGame game;
+    return g && arcade_game_info(g->path, &game) && strstr(game.controls, "Steering wheel");
+}
+#endif
+
 #if defined(STATION_WHEEL)
 void controls_wheel(const Game *g, const Settings *s)
 {
     static const int DEGREES[] = {180, 270, 360, 540, 900};
 #if defined(STATION_NAOMI)
     const bool driving = g && naomi_game_wheel(g->path);
+#elif defined(STATION_TRIFORCE)
+    const bool driving = triforce_drives(g);
 #else
     const ChihiroGame *game = g ? chihiro_game(g->path) : NULL;
     const bool driving = game && strstr(game->controls, "Steering wheel");
@@ -452,6 +466,14 @@ void controls_start(const Game *g, const Settings *s)
         controls_wheel(g, s);
 #endif
     }
+#endif
+#if defined(STATION_TRIFORCE)
+    /* TriforceStation: the driving cabinets, whose pedals are on R2 and L2 */
+    C.pedal = triforce_drives(g);
+    C.racing = C.pedal;
+#if defined(STATION_WHEEL)
+    controls_wheel(g, s);
+#endif
 #endif
 #if defined(STATION_NAOMI)
     {
@@ -753,7 +775,7 @@ static void update_triggers(int port, const Settings *s)
         PlatTrigger click = {TRIGGER_WEAPON, {3, 6, 6}}; /* a gun's trigger: resists, then gives */
         l2 = r2 = click;
     }
-#if defined(STATION_CHIHIRO) || defined(STATION_NAOMI)
+#if defined(STATION_CHIHIRO) || defined(STATION_NAOMI) || defined(STATION_TRIFORCE)
     else if (s->trigger_effects == 1 && C.pedal)
 #else
     else if (s->trigger_effects == 1 && C.pedal && (C.special == 1 || s->racing_triggers))
