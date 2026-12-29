@@ -30,6 +30,8 @@ only an empty placeholder for it, and lists the game as not working.
 KonamiStation has [its own decoder](cores/mame/patches-konami/0026-konami-m2-video-decoder.patch), written from how the
 M2's system software uses the chip. **The movies play on a PS5, with picture and sound.**
 
+It is the only one of the five with movies: the other four games' disks hold no video, so nothing is missing from them.
+
 The five games' disk images are listed [below](#getting-started).
 
 ## The rest of the collection
