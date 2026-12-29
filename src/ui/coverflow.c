@@ -2166,7 +2166,10 @@ static void draw_header(void)
     }
     plat_set_clip(0, 0, 0, 0);
 
-    /* account and clock, bottom right, just above the divider line over the hints */
+    /* account and clock, bottom right, just above the divider line over the hints; not over Details, whose
+     * panel reaches down there */
+    if (S.details_t > 0.0f)
+        return;
     const float dy = TH_HINT_Y - 126;
     char clock_text[16];
     plat_clock(clock_text, sizeof(clock_text)); /* the console's time zone and 12/24 h */
