@@ -148,6 +148,9 @@ On the PS5 (0.3.0) Tekken 4 ran at full speed but for stutters as a fight starts
   with Tekken 4's (`cores/pcsx2x6/lists/`: 437, from nine fights, the attract film and a game on a PC, with PCSX2's
   DisableFramebufferFetch on, as the PS5's driver has none). The list and the driver's cache are saved three seconds after the
   last new pipeline, not only as the game closes.
+  A console's own file has the same format, so it can become a game's list as it is, or add to one: since 0.3.11 the lists hold
+  what the PS5 saved in Tekken 5, Wangan Midnight R (266), Smash Court Pro Tournament (20, a short game only), Time Crisis 3,
+  Fate and Ridge Racer V.
 
 A game's folder may hold several of its dongles and discs: a dongle takes the disc of its version and set by their names
 (`FindMedia`: a TE51 Ver.B4 dongle the TE51 DVD0B).
