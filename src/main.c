@@ -4127,7 +4127,7 @@ void app_start_game(int index, bool resume)
     {
         controls_stop();
         app.settings = app.global;
-        if (strstr(error, "libcrypt protection") || strstr(error, "System Card") || strstr(error, "/bios") ||
+        if (host_stop_reason()[0] || strstr(error, "libcrypt protection") || strstr(error, "System Card") || strstr(error, "/bios") ||
             strstr(error, tr("The System Card couldn't be prepared")))
             app_message_box(error); /* it stays until X: it says what to do */
         else
@@ -5456,6 +5456,17 @@ static void game_screen(PadState *pads)
     if (host_core_stopped())
     {
         SwanStationPS5_log("the core stopped the game on an emulation error: back to the shelf");
+#if defined(STATION_PCSX2X6) && defined(__PROSPERO__)
+        /* the title starts again as the game is left, and says why as it comes back */
+        char marker[SwanStationPS5_PATH_MAX];
+        path_join(marker, sizeof(marker), app.paths.root, "load-error");
+        FILE *f = fopen(marker, "w");
+        if (f)
+        {
+            fprintf(f, "%s", host_stop_reason());
+            fclose(f);
+        }
+#endif
         app_stop_game();
         app_toast_for("The game stopped: the emulator hit an error it can't go on from", 6.0f);
         return;
@@ -6294,7 +6305,7 @@ int main(int argc, char **argv)
         disc_after_game = true;
         SwanStationPS5_log("started again after a game: the disc in the drive is shown on the shelf, with no question");
     }
-#if defined(STATION_NAOMI)
+#if defined(STATION_NAOMI) || defined(STATION_PCSX2X6)
     {
         /* a game that didn't load (main.c's launch): why, from before the title started again */
         char marker[SwanStationPS5_PATH_MAX], why[512] = "";

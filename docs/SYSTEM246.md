@@ -204,6 +204,9 @@ A user's list of 90-odd dongles and their images (0.3.3) showed what 0.3.2 could
 **CDs.** Smash Court (NM00006), Wangan Midnight R (NM00005) and Vampire Night (NM00003), from the same set, are damaged alike:
 each 2048-byte sector is a Mode 2 one's 8-byte subheader and the first 2040 bytes of its data. The last 8 are nowhere in the
 file. With zeros for them Vampire Night gets to its notice and then crashes. Its `.chd` or a raw dump is needed.
+From 0.3.10 the core knows these dumps as a game is started (`IsDamaged`): it takes another image beside the dongle if there is
+one, and says so if not. A game that can't start for another reason, or crashes, goes back to the shelf, where the reason is shown
+(`load-error`): before, it was only in the log, and the screen stayed black.
 
 Ridge Racer V's (NM00001) as `.cue` and `.bin`, named by its title, is whole: all 126,311 sectors' checksums are right. From
 0.3.4 a disc named by the title in PCSX2X6's list is found too (a CD's before one named by number), and a `.cue` leads to its

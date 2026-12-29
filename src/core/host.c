@@ -915,6 +915,7 @@ static struct retro_system_av_info av_info;
 static struct retro_disk_control_ext_callback disk;
 static bool disk_available;
 static bool loaded;
+static char stop_reason[512]; /* why, in the core's words (host_stop_reason) */
 static volatile bool core_stopped; /* the core stopped the game on an error it can't go on from (host_core_stopped) */
 #if defined(STATION_EMU_THREAD)
 /* The emulation thread (host_run_frame): while it runs a frame, the core's callbacks land here instead */
@@ -3006,6 +3007,17 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         if (msg && msg[0] && !loaded && !odin_core_message[0]) /* Odin's first reason for refusing a game: host_load shows it */
             str_copy(odin_core_message, sizeof(odin_core_message), msg);
 #endif
+#if defined(STATION_PCSX2X6)
+        /* PCSX2X6 refused a game, couldn't start it or saw it crash: its board stands still from then on, a black or frozen
+         * screen. The app goes back to the shelf and says why. */
+        if (msg && msg[0] && (!loaded || !strncmp(msg, "The game can't start", 20) || !strncmp(msg, "The game crashed", 16) ||
+                              !strncmp(msg, "PCSX2X6 couldn't", 16)))
+        {
+            str_copy(stop_reason, sizeof(stop_reason), msg);
+            core_stopped = loaded;
+            return true;
+        }
+#endif
 #if defined(STATION_MD)
         if (msg && msg[0] && !loaded) /* BlastEm says why it refused a game: host_load shows it */
         {
@@ -4542,6 +4554,7 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 #endif
     sbi_missing = false;
     core_stopped = false;
+    stop_reason[0] = '\0';
 #if defined(STATION_ODIN)
     odin_core_message[0] = '\0';
 #endif
@@ -4553,6 +4566,10 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 #if defined(STATION_ODIN)
         if (odin_core_message[0])
             snprintf(error, error_size, "%s", odin_core_message);
+#endif
+#if defined(STATION_PCSX2X6)
+        if (stop_reason[0])
+            snprintf(error, error_size, "%s", stop_reason);
 #endif
 #if defined(STATION_MD)
         if (md_core_message[0])
@@ -4930,6 +4947,11 @@ void host_unload(void)
 bool host_loaded(void)
 {
     return loaded;
+}
+
+const char *host_stop_reason(void)
+{
+    return stop_reason;
 }
 
 bool host_core_stopped(void)

@@ -614,8 +614,25 @@ void Host::PumpMessagesOnCPUThread()
 // ---------------------------------------------------------------- starting a game
 static std::string s_system_dir, s_save_dir, s_assets_dir;
 
-// The game's disc or hard disk image beside its dongle
-static std::string FindMedia(const std::string& dongle)
+// Whether a disc image is one of the damaged dumps that go around of some of these CDs: each 2048-byte sector is a CD
+// sector's 8-byte subheader and the data without its last 8 bytes, which are nowhere in the file. (PCSX2X6 finds them too, but
+// only once the board is on.)
+static bool IsDamaged(const std::string& image)
+{
+	if (!StringUtil::EndsWithNoCase(image, ".iso") && !StringUtil::EndsWithNoCase(image, ".iso.gz"))
+		return false;
+	const gzFile in = gzopen(image.c_str(), "rb"); // (reads a file that isn't gzipped as it is)
+	if (!in)
+		return false;
+	std::vector<u8> start(17 * 2048);
+	const bool read = gzread(in, start.data(), static_cast<unsigned>(start.size())) == static_cast<int>(start.size());
+	gzclose(in);
+	static constexpr char VOLUME[] = "\x01" "CD001"; // what the disc's 17th sector begins with
+	return read && std::memcmp(&start[16 * 2048], VOLUME, 6) != 0 && std::memcmp(&start[16 * 2048 + 8], VOLUME, 6) == 0;
+}
+
+// The game's disc or hard disk image beside its dongle. damaged: the name of one that can't be played, when there is no other
+static std::string FindMedia(const std::string& dongle, std::string* damaged)
 {
 	FileSystem::FindResultsArray results;
 	FileSystem::FindFiles(std::string(Path::GetDirectory(dongle)).c_str(), "*", FILESYSTEM_FIND_FILES, &results);
@@ -630,6 +647,14 @@ static std::string FindMedia(const std::string& dongle)
 	int found = (titled >= 0 && game->arcade.media == "CD") ? titled : MediaFinder::Find(name, names);
 	if (found < 0)
 		found = titled;
+	while (found >= 0 && IsDamaged(results[found].FileName)) // the next best one, then
+	{
+		Say(RETRO_LOG_WARN, "%s is a damaged dump: not used", results[found].FileName.c_str());
+		*damaged = std::exchange(names[found], {});
+		found = MediaFinder::Find(name, names);
+		if (found < 0 && game)
+			found = MediaFinder::FindByTitle(name, game->name, names);
+	}
 	if (found < 0)
 		return {};
 	const std::string& media = results[found].FileName;
@@ -702,7 +727,13 @@ static bool WriteGame(const std::string& dongle, std::string* acgame, std::strin
 		*error = "The file's name must start with the game's number, such as NM00004.";
 		return false;
 	}
-	const std::string media = FindMedia(dongle);
+	std::string damaged;
+	const std::string media = FindMedia(dongle, &damaged);
+	if (media.empty() && !damaged.empty())
+	{
+		*error = "This game's disc image is damaged: part of every sector is missing from the file. The game needs a good copy of it.\n" + damaged;
+		return false;
+	}
 	if (media.empty())
 	{
 		*error = number + ": its disc or hard disk image (.chd, .cue with its .bin, .iso or .img, or either as .gz) isn't beside the dongle's file.";

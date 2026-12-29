@@ -19,6 +19,7 @@ void host_set_load_frame(void (*frame)(float progress));
 bool host_loaded(void);
 /* The core stopped the game on an emulation error it can't go on from: back to the shelf (no states of it are kept). */
 bool host_core_stopped(void);
+const char *host_stop_reason(void); /* what the core said as it stopped the game or refused it; "" when it didn't say */
 /* "SwanStation": the emulator of the loaded game */
 const char *host_core_name(void);
 /* The emulator a game would get with these settings ("SwanStation"). */
