@@ -20,6 +20,9 @@
 #include "core/naomi_maracas.h"
 #include "ui/text.h"
 #endif
+#if defined(STATION_SYSTEM246)
+#include "core/system246_games.h"
+#endif
 #include "gamedb.h"
 #include "platform/platform.h"
 #include "ui/draw.h"
@@ -293,6 +296,9 @@ bool controls_gun2_for(const Game *g, const Settings *s)
 #elif defined(STATION_NAOMI)
     /* NaomiStation: the cabinets' two guns (or a touchscreen's two players): player 2's aimed by the second controller */
     return controls_gun_for(g, s) != 0;
+#elif defined(STATION_SYSTEM246)
+    /* SystemStation: Vampire Night's two guns are on one board; the other cabinets have one each */
+    return controls_gun_for(g, s) && system246_game_two_guns(g->path);
 #else
     (void)g, (void)s;
     return false;
@@ -369,6 +375,12 @@ int controls_gun_for(const Game *g, const Settings *s)
     if (s->lightgun == 1 || !g)
         return 0;
     return s->lightgun == 2 || naomi_game_aimed(g->path) ? 1 : 0;
+#elif defined(STATION_SYSTEM246)
+    /* SystemStation: the light gun and touchscreen cabinets (the game list's controls), aimed by tilting the controller,
+     * or a touchscreen by the touchpad (Touchpad for touchscreen games). Off: the core aims with the left stick */
+    if (s->lightgun == 1 || !g)
+        return 0;
+    return system246_game_guns(g->path) || system246_game_touchscreen(g->path) ? 1 : 0;
 #elif defined(SwanStationPS5_STATION)
     (void)g, (void)s;
     return 0; /* no light gun on this system */
@@ -410,6 +422,9 @@ static struct
         float centre[4];
         float x, y;    /* the aim, -1..1 across the picture */
         bool offscreen;
+        float settling; /* SystemStation: seconds the middle still follows the controller, as the sensor settles */
+        int shots;      /* SystemStation: logged */
+        float beside;   /* SystemStation: seconds the gun has pointed off the picture */
         bool held;     /* the player's controller is connected (no crosshair for a gun no one holds) */
     } aim[2];          /* each gun's, player 1's and player 2's */
 } C;
@@ -440,6 +455,9 @@ void controls_start(const Game *g, const Settings *s)
 #endif
     C.gun = controls_gun_for(g, s);
     C.guns = C.gun ? (controls_gun2_for(g, s) ? 2 : 1) : 0;
+#if defined(STATION_SYSTEM246)
+    C.aim[0].settling = C.aim[1].settling = 1.0f;
+#endif
     int kind = controls_kind(g);
     C.racing = (kind & KIND_RACING) != 0;
     C.pedal = (kind & (KIND_RACING | KIND_PEDAL)) != 0;
@@ -467,6 +485,10 @@ void controls_start(const Game *g, const Settings *s)
     C.special = controls_special_for(g, s);
 #if defined(STATION_NAOMI)
     C.touchpad_aim = C.gun && s->touchpad_aim && g && naomi_game_touchscreen(g->path);
+#elif defined(STATION_SYSTEM246)
+    C.touchpad_aim = C.gun && s->touchpad_aim && g && system246_game_touchscreen(g->path);
+    C.pedal = g && system246_game_wheel(g->path); /* the driving cabinets: the pedals are R2 and L2 */
+    C.racing = C.pedal;
 #endif
 #if defined(STATION_NAOMI)
     C.gunstand = !C.gun && g && naomi_game_gunstand(g->path);
@@ -528,6 +550,11 @@ bool controls_gun_active(void)
     return C.gun != 0;
 }
 
+bool controls_touchpad_aim(void)
+{
+    return C.touchpad_aim;
+}
+
 void controls_recenter_player(int player)
 {
     if (player < 0 || player >= 2)
@@ -535,6 +562,18 @@ void controls_recenter_player(int player)
     C.aim[player].centred = false;
     C.aim[player].x = C.aim[player].y = 0;
 }
+
+#if defined(STATION_SYSTEM246)
+bool controls_gun_start(int player)
+{
+    if (!C.gun || C.touchpad_aim || player < 0 || player >= C.guns || C.aim[player].beside < 0.5f)
+        return false;
+    SwanStationPS5_log("gun %d pointed off the screen (%.2f, %.2f) as Start was pressed: centred", player + 1,
+                       C.aim[player].x, C.aim[player].y);
+    controls_recenter_player(player);
+    return true;
+}
+#endif
 
 void controls_recenter(void)
 {
@@ -622,6 +661,11 @@ static void update_gun(PadState *p, float dt, int player)
     }
     else if (p->motion)
     {
+        if (A.settling > 0)
+        {
+            A.settling -= dt;
+            A.centred = false;
+        }
         if (!A.centred)
         {
             memcpy(A.centre, p->quat, sizeof(A.centre));
@@ -649,11 +693,25 @@ static void update_gun(PadState *p, float dt, int player)
         A.y = A.y < -1.0f ? -1.0f : A.y > 1.0f ? 1.0f : A.y;
     }
     A.offscreen = fabsf(A.x) > 1.0f || fabsf(A.y) > 1.0f;
+#if defined(STATION_SYSTEM246)
+    A.beside = A.offscreen ? A.beside + dt : 0;
+    {
+        /* the first shots, in the log: where they went */
+        static uint32_t before[2];
+        const uint32_t trigger = p->buttons & BIT(BTN_R2);
+        if (trigger && !before[player] && A.shots < 20)
+        {
+            SwanStationPS5_log("gun %d fires at %.2f, %.2f%s", player + 1, A.x, A.y, A.offscreen ? " (off the screen)" : "");
+            ++A.shots;
+        }
+        before[player] = trigger;
+    }
+#endif
     p->gun_x = clamp16(A.x * 32767.0f);
     const float crop = plat_game_crop();
     p->gun_y = clamp16(((crop + (A.y + 1.0f) * 0.5f * (1.0f - 2.0f * crop)) * 2.0f - 1.0f) * 32767.0f);
-#if defined(STATION_ODIN)
-    p->gun_offscreen = A.offscreen; /* (L2 and Square are the game's own buttons: Brave Firefighters' fog) */
+#if defined(STATION_ODIN) || defined(STATION_SYSTEM246)
+    p->gun_offscreen = A.offscreen; /* (L2 and Square are the game's own buttons: Brave Firefighters' fog, Time Crisis's pedal) */
 #else
     p->gun_offscreen = A.offscreen || (p->buttons & (BIT(BTN_L2) | BIT(BTN_SQUARE)));
 #endif
@@ -665,6 +723,16 @@ static void update_gun(PadState *p, float dt, int player)
 /* one gun's: player 2's in the next colour along, so the two are told apart */
 static void draw_one_crosshair(const Settings *s, int player, int x, int y, int w, int h)
 {
+#if defined(STATION_SYSTEM246)
+    /* a gun pointing off the picture: a dot at the edge nearest to it, so where it points can be seen */
+    if (C.aim[player].offscreen && C.aim[player].held)
+    {
+        const float r = h * 0.012f, ex = fminf(fmaxf(C.aim[player].x, -1.0f), 1.0f), ey = fminf(fmaxf(C.aim[player].y, -1.0f), 1.0f);
+        const float dx = x + r * 2 + (ex + 1.0f) * 0.5f * (w - r * 4), dy = y + r * 2 + (ey + 1.0f) * 0.5f * (h - r * 4);
+        draw_circle(dx, dy, r + 2.5f, 0xb0000000u);
+        draw_circle(dx, dy, r, 0xffff3b30u);
+    }
+#endif
     if (C.aim[player].offscreen || !C.aim[player].held)
         return;
     static const uint32_t colours[] = {0xfff4f4f4u, 0xffff3b30u, 0xff34d058u, 0xffffd60au, 0xff3ad6ffu, 0xffff4fd8u};
@@ -757,9 +825,14 @@ static void update_triggers(int port, const Settings *s)
     else if (s->trigger_effects == 1 && C.gun && port < C.guns)
     {
         PlatTrigger click = {TRIGGER_WEAPON, {3, 6, 6}}; /* a gun's trigger: resists, then gives */
+#if defined(STATION_SYSTEM246)
+        if (!C.touchpad_aim)
+            r2 = click; /* L2 is the cabinet's pedal */
+#else
         l2 = r2 = click;
+#endif
     }
-#if defined(STATION_CHIHIRO) || defined(STATION_NAOMI)
+#if defined(STATION_CHIHIRO) || defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
     else if (s->trigger_effects == 1 && C.pedal)
 #else
     else if (s->trigger_effects == 1 && C.pedal && (C.special == 1 || s->racing_triggers))

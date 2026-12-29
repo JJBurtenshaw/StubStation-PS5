@@ -1,0 +1,12 @@
+# SystemStation's own details, read by tools/make-station-art.py and tools/make-ymirstation-case-textures.py --system system246
+name=SystemStation
+title_id=PPSA97246
+label=S246
+credit1=SystemStation-PS5 by JJBurtenshaw
+credit2=the Station interface by AngelXex
+logo=station-logo.png
+accent=#e0452b
+systems=Namco System 246 and 256
+splash_font=ChakraPetch-500.ttf
+splash_colour=#b39a94
+wordmark_line=0.74 #a9c4ff

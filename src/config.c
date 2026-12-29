@@ -12,6 +12,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(STATION_SYSTEM246)
+/* (names of their own: before 0.3.2 the settings had no rows for these, but saved them, turned off) */
+#define LIGHTGUN_KEY "cabinet_gun"
+#define TOUCHPAD_AIM_KEY "cabinet_touchpad"
+#else
+#define LIGHTGUN_KEY "lightgun"
+#define TOUCHPAD_AIM_KEY "touchpad_aim"
+#endif
+
 void config_defaults(Settings *s)
 {
     memset(s, 0, sizeof(*s));
@@ -30,8 +39,8 @@ void config_defaults(Settings *s)
     s->upscale_filter = UPSCALE_SHARP;
     s->region = REGION_AUTO;
     s->dithering = true;
-#if defined(STATION_ODIN) || defined(STATION_CHIHIRO) || defined(STATION_NAOMI)
-    s->lightgun = 0; /* Automatic: OdinStation's Brave Firefighters, ChihiroStation's and NaomiStation's gun games aim
+#if defined(STATION_ODIN) || defined(STATION_CHIHIRO) || defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
+    s->lightgun = 0; /* Automatic: OdinStation's Brave Firefighters, the other arcade apps' gun games aim
                       * with the motion sensor */
 #else
     s->lightgun = 1; /* Off */
@@ -68,8 +77,8 @@ void config_defaults(Settings *s)
     s->menu_hold = 1;
     s->menu_reminder = true;
     s->notice_time = 1;
-#if defined(STATION_CHIHIRO)
-    s->hide_unlicensed = true; /* Hide non-games: on (region, firmware and update discs); kept as hide_non_games */
+#if defined(STATION_CHIHIRO) || defined(STATION_SYSTEM246)
+    s->hide_unlicensed = true; /* Hide non-games: on (region, firmware and update discs; SystemStation: games that need a link); kept as hide_non_games */
 #endif
     s->flycast_res = 0;
     s->wheel = true;
@@ -82,6 +91,7 @@ void config_defaults(Settings *s)
     s->maraca_cross = true;
     s->maraca_side = 30;
     s->maraca_sound = true;
+    s->system246_res = 0; /* Auto: by the screen */
     s->xbased_res = 0; /* Auto: by the screen (4x on 4K, 3x on 1440p, 2x on 1080p) */
     s->game_help = 2;
     s->video_out = 2; /* Automatic: 120 Hz when the screen has it */
@@ -123,7 +133,11 @@ void config_defaults(Settings *s)
     s->ntfs_enabled = true;
     s->negcon = false;
     s->touch_mouse = false;
+#if defined(STATION_SYSTEM246)
+    s->touchpad_aim = true; /* a touchscreen is touched on the touchpad */
+#else
     s->touchpad_aim = false;
+#endif
     s->racing_triggers = false;
     for (int i = 0; i < 16; ++i)
         s->button_map[i] = (int8_t)i;
@@ -210,7 +224,7 @@ static bool config_apply(Settings *s, const char *path)
 #endif
         else if (strcmp(key, "menu_combo") == 0)
             s->menu_combo = atoi(value) >= 0 && atoi(value) < 3 ? atoi(value) : 1;
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_SYSTEM246)
         else if (strcmp(key, "hide_non_games") == 0) /* (its own key: hide_unlicensed was saved off before it was on) */
             s->hide_unlicensed = as_bool(value);
 #else
@@ -223,6 +237,8 @@ static bool config_apply(Settings *s, const char *path)
             s->menu_reminder = as_bool(value);
         else if (strcmp(key, "xbased_scale") == 0) /* rc2's xbased_resolution (no Auto, written for every game) is left behind */
             s->xbased_res = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 0;
+        else if (strcmp(key, "system246_scale") == 0)
+            s->system246_res = atoi(value) >= 0 && atoi(value) < 9 ? atoi(value) : 0;
         else if (strcmp(key, "flycast_resolution") == 0) /* beta9's flycast_res, numbered without Automatic, is left behind */
             s->flycast_res = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 0;
         else if (strcmp(key, "wheel") == 0)
@@ -387,7 +403,7 @@ static bool config_apply(Settings *s, const char *path)
             s->racing_triggers = as_bool(value);
         else if (strcmp(key, "rumble_feel") == 0)
             s->rumble_feel = atoi(value) % 4;
-        else if (strcmp(key, "lightgun") == 0)
+        else if (strcmp(key, LIGHTGUN_KEY) == 0)
             s->lightgun = atoi(value) % 3;
         else if (strcmp(key, "overclock") == 0)
             s->overclock = atoi(value) % 3;
@@ -557,7 +573,7 @@ static bool config_apply(Settings *s, const char *path)
             seen_gun_shift = true;
         }
 #endif
-        else if (strcmp(key, "touchpad_aim") == 0)
+        else if (strcmp(key, TOUCHPAD_AIM_KEY) == 0)
             s->touchpad_aim = as_bool(value);
         else if (strcmp(key, "run_ahead") == 0)
             s->run_ahead = atoi(value) % 11;
@@ -826,7 +842,7 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "free_play=%d\n", s->free_play ? 1 : 0);
     fprintf(f, "stick_deadzone=%d\nstick_response=%d\ntrigger_effects=%d\nracing_triggers=%d\nrumble_feel=%d\n",
             s->stick_deadzone, s->stick_response, s->trigger_effects, s->racing_triggers, s->rumble_feel);
-    fprintf(f, "lightgun=%d\noverclock=%d\nbrightness=%d\ncolour=%d\nautosave=%d\nbezel=%d\n", s->lightgun,
+    fprintf(f, LIGHTGUN_KEY "=%d\noverclock=%d\nbrightness=%d\ncolour=%d\nautosave=%d\nbezel=%d\n", s->lightgun,
             s->overclock, s->brightness, s->colour, s->autosave, s->bezel);
     fprintf(f, "msaa=%d\ntexture_filter=%d\nfilter_2d=%d\nsupersampling=%d\ndeinterlace=%d\npal60=%d\ngame_fixes=%d\n",
             s->msaa, s->texture_filter, s->filter_2d, s->supersampling, s->deinterlace, s->pal60, s->game_fixes);
@@ -871,17 +887,18 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "black_frame_intensity=%d\n", s->black_frame_intensity);
     fprintf(f, "flycast_resolution=%d\n", s->flycast_res);
     fprintf(f, "xbased_scale=%d\n", s->xbased_res);
+    fprintf(f, "system246_scale=%d\n", s->system246_res);
     fprintf(f, "game_help=%d\n", s->game_help);
 #if defined(STATION_WHEEL)
     fprintf(f, "wheel=%d\nwheel_range=%d\nwheel_force_percent=%d\nwheel_force_invert=%d\n", s->wheel, s->wheel_range,
             s->wheel_force, s->wheel_force_invert);
 #endif
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_SYSTEM246)
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_non_games=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
 #else
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_unlicensed=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
 #endif
-    fprintf(f, "touchpad_aim=%d\n", s->touchpad_aim);
+    fprintf(f, TOUCHPAD_AIM_KEY "=%d\n", s->touchpad_aim);
 #if defined(STATION_NAOMI)
     fprintf(f, "gun_shift=%d\n", s->gun_shift);
     fprintf(f, "maracas=%d\nmaraca_high=%d\nmaraca_low=%d\nmaraca_shake=%d\nmaraca_reverse=%d\nmaraca_sound=%d\nmaraca_show=%d\n",

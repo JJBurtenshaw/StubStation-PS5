@@ -29,6 +29,12 @@ void ps5_crash_step(const char *step)
     last_step = step;
 }
 
+static ps5_crash_describe_t core_describe;
+void ps5_crash_describe(ps5_crash_describe_t describe)
+{
+    core_describe = describe;
+}
+
 static void put(const char *s)
 {
     if (log_fd >= 0)
@@ -136,11 +142,43 @@ static void on_crash(int sig, siginfo_t *info, void *context)
         if (fault && fault != rip)
             report_bytes("code", fault >= 32 ? fault - 32 : fault, 64);
         /* the code where it happened, for a disassembler: generated code (a JIT's) is not in the symbol map */
-        uintptr_t lo = (uintptr_t)&main - 0x4000000, hi = (uintptr_t)&main + 0x4000000;
+        /* (an app is loaded at 4 MiB: 64 MiB below main would be under zero) */
+        uintptr_t lo = (uintptr_t)&main > 0x4000000 ? (uintptr_t)&main - 0x4000000 : 0x10000;
+        uintptr_t hi = (uintptr_t)&main + 0x4000000;
         dump_code((sig == SIGILL && fault) ? fault : rip);
-        /* return addresses near the top of the stack (works without frame pointers) */
+        if (core_describe)
+        {
+            char place[100], doing[256];
+            core_describe((const void *)rip, place, sizeof(place), doing, sizeof(doing));
+            snprintf(line, sizeof(line), "  core: %s\n", doing);
+            put(line);
+            if (place[0])
+            {
+                snprintf(line, sizeof(line), "  rip is in its %s\n", place);
+                put(line);
+            }
+            core_describe((const void *)fault, place, sizeof(place), doing, sizeof(doing));
+            if (place[0])
+            {
+                snprintf(line, sizeof(line), "  the address is in its %s\n", place);
+                put(line);
+            }
+        }
+        /* the calls that led there, by the frame pointers the PS5's compiler keeps */
+        uintptr_t frame = (uintptr_t)m->mc_rbp;
+        for (int i = 0; i < 32 && !(frame & 7) && readable(frame, 16); ++i)
+        {
+            uintptr_t next = ((const uintptr_t *)frame)[0], ret = ((const uintptr_t *)frame)[1];
+            if (!ret)
+                break;
+            report_address("call", ret);
+            if (next <= frame)
+                break;
+            frame = next;
+        }
+        /* and what looks like return addresses near the top of the stack (works without frame pointers) */
         int found = 0;
-        for (int i = 0; i < 512 && found < 16; ++i)
+        for (int i = 0; i < 1024 && found < 32; ++i)
         {
             uintptr_t at = rsp + (uintptr_t)i * 8;
             if (!readable(at, 8))

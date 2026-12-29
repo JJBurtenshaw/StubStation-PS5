@@ -1,0 +1,2860 @@
+diff --git a/bin/resources/GameIndex.yaml b/bin/resources/GameIndex.yaml
+index ed8232e..c46cf15 100644
+--- a/bin/resources/GameIndex.yaml
++++ b/bin/resources/GameIndex.yaml
+@@ -14,6 +14,7 @@ NM00001:
+     gpuPaletteConversion: 2
+     cpuSpriteRenderBW: 1
+     cpuSpriteRenderLevel: 1
++    rewriteLargeSTCoords: 1
+ NM00002:
+   name: Bloody Roar 3
+   region: System246
+@@ -93,12 +94,16 @@ NM00011:
+   bootprog: FGTLOAD
+   media: DVD
+   input: button
++  gsHWFixes:
++    roundSprite: 2 # Lines through the films and logos, drawn in strips
+ NM00012:
+   name: Time Crisis 3
+   region: System246
+   bootprog: TC3LOAD
+   media: DVD
+   input: lightgun
++  gsHWFixes:
++    deinterlace: 8 # Adaptive, top field first: the films are interlaced
+ NM00013:
+   name: Mobile Suit Gundam Zeta - A.E.U.G. vs. Titans
+   region: System246
+@@ -181,6 +186,7 @@ NM00023:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00024:
+   name: Mobile Suit Gundam SEED - Federation vs. Z.A.F.T.
+@@ -262,6 +268,7 @@ NM00033:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00034:
+   name: Mobile Suit Gundam SEED Destiny - Federation vs. Z.A.F.T. II
+@@ -294,6 +301,7 @@ NM00038:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00039:
+   name: MotoGP
+@@ -314,6 +322,7 @@ NM00041:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00042:
+   name: Sengoku Basara X
+@@ -334,6 +343,7 @@ NM00044:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00045:
+   name: Taiko Drum Master 11 Asian Edition Taiwan
+@@ -342,6 +352,7 @@ NM00045:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1
+ NM00046:
+   name: Taiko Drum Master 11 - Asian Edition
+@@ -350,6 +361,7 @@ NM00046:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1
+ NM00047:
+   name: Ace Driver 3 - Final Turn
+@@ -370,6 +382,7 @@ NM00051:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00052:
+   name: Mobile Suit Gundam - Gundam vs. Gundam NEXT
+@@ -384,6 +397,7 @@ NM00053:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1
+ NM00054:
+   name: Taiko Drum Master 12 - Asian Edition
+@@ -392,6 +406,7 @@ NM00054:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1
+ NM00056:
+   name: Taiko Drum Master 13
+@@ -400,6 +415,7 @@ NM00056:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00057:
+   name: Taiko Drum Master 14
+@@ -408,5 +424,6 @@ NM00057:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+     
+diff --git a/bin/resources/shaders/vulkan/interlace.glsl b/bin/resources/shaders/vulkan/interlace.glsl
+index 4cb13d0..530f4d1 100644
+--- a/bin/resources/shaders/vulkan/interlace.glsl
++++ b/bin/resources/shaders/vulkan/interlace.glsl
+@@ -98,6 +98,43 @@ void ps_main3()
+ 
+ // MAD shader - reconstruction
+ #ifdef ps_main4
++// SystemStation: a missing line's pixel from the lines above and below it. In a film (ZrH.z is 0) along the edge that
++// passes through it, where they match best to the left of one and as far to the right of the other: straight up and down,
++// a moving slanted edge comes out in steps and a thin one in dashes.
++vec4 between_lines(const vec2 middle, const vec2 lofs, const vec4 high, const vec4 low, const vec4 before)
++{
++	if (ZrH.z != 0.0f)
++		return (high + low) / 2.0f;
++
++	const vec3 luma = vec3(0.299f, 0.587f, 0.114f);
++	const float px = 1.0f / float(textureSize(samp0, 0).x);
++	float h[13], l[13];
++	for (int i = 0; i < 13; i++)
++	{
++		h[i] = dot(textureLod(samp0, middle - lofs + vec2(float(i - 6) * px, 0.0f), 0).rgb, luma);
++		l[i] = dot(textureLod(samp0, middle + lofs + vec2(float(i - 6) * px, 0.0f), 0).rgb, luma);
++	}
++
++	int best = 0;
++	// a slant has to match clearly better than straight up and down, or fine detail comes out in specks
++	float best_cost = 0.7f * (abs(h[5] - l[5]) + abs(h[6] - l[6]) + abs(h[7] - l[7]));
++	for (int d = 1; d <= 5; d++)
++	{
++		for (int s = -d; s <= d; s += 2 * d)
++		{
++			const float cost = abs(h[5 + s] - l[5 - s]) + abs(h[6 + s] - l[6 - s]) + abs(h[7 + s] - l[7 - s]) + 0.02f * float(d);
++			if (cost < best_cost)
++			{
++				best_cost = cost;
++				best = s;
++			}
++		}
++	}
++	const vec2 along = vec2(float(best) * px, 0.0f);
++	const vec4 found = (textureLod(samp0, middle - lofs + along, 0) + textureLod(samp0, middle + lofs - along, 0)) / 2.0f;
++	return clamp(found, min(min(high, low), before), max(max(high, low), before));
++}
++
+ void ps_main4()
+ {
+ 	// we use the contents of the MAD frame buffer to reconstruct the missing lines from the current
+@@ -175,6 +212,22 @@ void ps_main4()
+ 		float ml_max = ml.x + ml.y + ml.z;
+ 	#endif
+ 
++	// SystemStation: in a film, movement a few pixels to either side counts too: a thin slanted line that moves is beside
++	// this pixel in the lines above and below it, and was left out of every other line
++	if (ZrH.z == 0.0f)
++	{
++		const float px = 1.0f / float(textureSize(samp0, 0).x);
++		for (int i = -3; i <= 3; i++)
++		{
++			const vec2 beside = vec2(float(i) * px, 0.0f);
++			const vec3 high = abs(textureLod(samp0, p_t0 - lofs + beside, 0).rgb - textureLod(samp0, p_t2 - lofs + beside, 0).rgb);
++			const vec3 centre = abs(textureLod(samp0, p_t1 + beside, 0).rgb - textureLod(samp0, p_t3 + beside, 0).rgb);
++			const vec3 low = abs(textureLod(samp0, p_t0 + lofs + beside, 0).rgb - textureLod(samp0, p_t2 + lofs + beside, 0).rgb);
++			const vec3 most = max(max(high, centre), low);
++			mc_max = max(mc_max, max(max(most.r, most.g), most.b) - motion_thr.x);
++		}
++	}
++
+ 	// selecting deinterlacing output
+ 
+ 	if ((vpos & 1) == field) // output coordinate present on current field
+@@ -192,7 +245,7 @@ void ps_main4()
+ 		// missing line needs to be reconstructed
+ 		if(((mh_max > 0.0f) || (ml_max > 0.0f)) || (mc_max > 0.0f))
+ 			// high motion -> interpolate pixels above and below
+-			o_col0 = (hn + ln) / 2.0f;
++			o_col0 = between_lines(p_t0, lofs, hn, ln, cn);
+ 		else
+ 		{
+ 			// Check if it's completely static first, we don't need to mess with any of that.
+@@ -211,7 +264,7 @@ void ps_main4()
+ 
+ 				// The new centre line is a fair chunk different from those surrounding it, so quite likely incorrect.
+ 				if (mhln_max < 0.0f && mchn_max >= (mhln_max * 0.90f))
+-					o_col0 = (hn + ln) / 2.0f;
++					o_col0 = between_lines(p_t0, lofs, hn, ln, cn);
+ 				else
+ 					// low motion -> weave
+ 					o_col0 = cn;
+@@ -224,4 +277,57 @@ void ps_main4()
+ }
+ #endif
+ 
++
++// SystemStation: a film's picture enlarged. Each pixel is a mean of the 16 around it, weighed by how far they are across the
++// edge that passes there and less by how far along it, so that slanted edges come out smooth rather than in steps.
++#ifdef ps_main5
++void ps_main5()
++{
++	const vec3 luma = vec3(0.299f, 0.587f, 0.114f);
++	const ivec2 last = textureSize(samp0, 0) - 1;
++	const vec2 pos = v_tex * vec2(textureSize(samp0, 0)) - 0.5f;
++	const ivec2 base = ivec2(floor(pos));
++	const vec2 f = pos - vec2(base);
++
++	vec3 c[16];
++	float y[16];
++	for (int i = 0; i < 16; i++)
++	{
++		c[i] = texelFetch(samp0, clamp(base + ivec2((i & 3) - 1, (i >> 2) - 1), ivec2(0), last), 0).rgb;
++		y[i] = dot(c[i], luma);
++	}
++
++	// which way brightness changes at the four nearest pixels, and how much
++	float xx = 0.0f, xy = 0.0f, yy = 0.0f;
++	for (int i = 0; i < 4; i++)
++	{
++		const int k = 5 + (i & 1) + 4 * (i >> 1);
++		const float w = ((i & 1) != 0 ? f.x : 1.0f - f.x) * ((i >> 1) != 0 ? f.y : 1.0f - f.y);
++		const float gx = (y[k + 1] - y[k - 1]) * 2.0f + y[k - 3] - y[k - 5] + y[k + 5] - y[k + 3];
++		const float gy = (y[k + 4] - y[k - 4]) * 2.0f + y[k + 3] - y[k - 5] + y[k + 5] - y[k - 3];
++		xx += w * gx * gx;
++		xy += w * gx * gy;
++		yy += w * gy * gy;
++	}
++	const float spread = sqrt((xx - yy) * (xx - yy) + 4.0f * xy * xy);
++	const float edge = spread / (xx + yy + 0.002f); // 1 on a clean edge, 0 where there is none
++	const float angle = (spread > 0.0f) ? 0.5f * atan(2.0f * xy, xx - yy) : 0.0f;
++	const vec2 across = vec2(cos(angle), sin(angle));
++	const vec2 along = vec2(-across.y, across.x);
++	const float fall_along = mix(1.8f, 0.45f, edge * edge);
++
++	vec3 sum = vec3(0.0f);
++	float total = 0.0f;
++	for (int i = 0; i < 16; i++)
++	{
++		const vec2 d = vec2(float((i & 3) - 1), float((i >> 2) - 1)) - f;
++		const float u = dot(d, along), v = dot(d, across);
++		const float w = exp(-(fall_along * u * u + 1.8f * v * v)) * max(0.0f, 1.0f - dot(d, d) * 0.2f);
++		sum += c[i] * w;
++		total += w;
++	}
++	o_col0 = vec4(sum / total, 1.0f);
++}
++#endif
++
+ #endif
+diff --git a/pcsx2/CDVD/ChdFileReader.cpp b/pcsx2/CDVD/ChdFileReader.cpp
+index d57acf7..c3ed401 100644
+--- a/pcsx2/CDVD/ChdFileReader.cpp
++++ b/pcsx2/CDVD/ChdFileReader.cpp
+@@ -200,6 +200,38 @@ private:
+ 	}
+ };
+ 
++ChdRawFrames ChdRawFrames::Detect(chd_file* chd)
++{
++	static constexpr u8 SYNC[12] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
++	static constexpr u32 LARGEST = 2448;
++	const chd_header* const header = chd_get_header(chd);
++	const u32 hunks = (LARGEST * 2 + 16 + header->hunkbytes - 1) / header->hunkbytes; // two frames and a third's beginning
++	if (header->unitbytes != 512 || header->totalhunks < hunks)
++		return {};
++	std::vector<u8> start(static_cast<size_t>(hunks) * header->hunkbytes);
++	for (u32 i = 0; i < hunks; i++)
++	{
++		if (chd_read(chd, i, start.data() + static_cast<size_t>(i) * header->hunkbytes) != CHDERR_NONE)
++			return {};
++	}
++	const auto bcd = [](u8 value) { return (value >> 4) * 10u + (value & 15); };
++	for (u32 at = 0; at < LARGEST; at++)
++	{
++		const u8* const first = start.data() + at;
++		if (std::memcmp(first, SYNC, sizeof(SYNC)) != 0)
++			continue;
++		for (const u32 frame : {2352u, LARGEST})
++		{
++			// its address says how many come before it, the two seconds of the lead-in left out
++			const u32 before = ((bcd(first[12]) * 60 + bcd(first[13])) * 75 + bcd(first[14]) - 150) * frame;
++			if (std::memcmp(first + frame, SYNC, sizeof(SYNC)) == 0 && before >= at && before - at < frame)
++				return {frame, first[15] == 2 ? 24u : 16u, before - at};
++		}
++		break;
++	}
++	return {};
++}
++
+ ChdFileReader::ChdFileReader() = default;
+ 
+ ChdFileReader::~ChdFileReader()
+@@ -382,7 +414,10 @@ bool ChdFileReader::Open2(std::string filename, Error* error)
+ 	hunk_size = chd_header->hunkbytes;
+ 	// CHD likes to use full 2448 byte blocks, but keeps the +24 offset of source ISOs
+ 	// The rest of PCSX2 likes to use 2448 byte buffers, which can't fit that so trim blocks instead
+-	m_internalBlockSize = chd_header->unitbytes;
++	// SystemStation: 512-byte units are a hard disk's, or a disc's image packed as one: its sectors are whatever their size,
++	// one after the other
++	m_internalBlockSize = chd_header->unitbytes == 512 ? 0 : chd_header->unitbytes;
++	m_missing = ChdRawFrames::Detect(ChdFile).missing;
+ 
+ 	// The file size in the header is incorrect, each track gets padded to a multiple of 4 frames.
+ 	// (see chdman.cpp from MAME). Instead, we pull the real frame count from the TOC.
+@@ -394,7 +429,7 @@ bool ChdFileReader::Open2(std::string filename, Error* error)
+ 	else
+ 	{
+ 		Console.Warning("Failed to parse CHD TOC, file size may be incorrect.");
+-		file_size = static_cast<u64>(chd_header->unitbytes) * chd_header->unitcount;
++		file_size = static_cast<u64>(chd_header->unitbytes) * chd_header->unitcount + m_missing;
+ 	}
+ 
+ 	return true;
+@@ -418,9 +453,10 @@ ThreadedFileReader::Chunk ChdFileReader::ChunkForOffset(u64 offset)
+ 	}
+ 	else
+ 	{
+-		chunk.chunkID = offset / hunk_size;
+-		chunk.length = hunk_size;
+-		chunk.offset = chunk.chunkID * hunk_size;
++		// the first hunk's comes with what is missing before it
++		chunk.chunkID = offset < m_missing ? 0 : (offset - m_missing) / hunk_size;
++		chunk.length = hunk_size + (chunk.chunkID == 0 ? m_missing : 0);
++		chunk.offset = chunk.chunkID == 0 ? 0 : chunk.chunkID * hunk_size + m_missing;
+ 	}
+ 	return chunk;
+ }
+@@ -430,14 +466,16 @@ int ChdFileReader::ReadChunk(void* dst, s64 chunkID)
+ 	if (chunkID < 0)
+ 		return -1;
+ 
+-	chd_error error = chd_read(ChdFile, chunkID, dst);
++	const u32 missing = chunkID == 0 ? m_missing : 0;
++	std::memset(dst, 0, missing);
++	chd_error error = chd_read(ChdFile, chunkID, static_cast<u8*>(dst) + missing);
+ 	if (error != CHDERR_NONE)
+ 	{
+ 		Console.Error("CDVD: chd_read returned error: %s", chd_error_string(error));
+ 		return 0;
+ 	}
+ 
+-	return hunk_size;
++	return hunk_size + missing;
+ }
+ 
+ void ChdFileReader::Close2()
+@@ -451,7 +489,7 @@ void ChdFileReader::Close2()
+ 
+ u32 ChdFileReader::GetBlockCount() const
+ {
+-	return (file_size - m_dataoffset) / m_internalBlockSize;
++	return (file_size - m_dataoffset) / (m_internalBlockSize ? m_internalBlockSize : m_blocksize);
+ }
+ 
+ bool ChdFileReader::ParseTOC(u64* out_frame_count)
+diff --git a/pcsx2/CDVD/ChdFileReader.h b/pcsx2/CDVD/ChdFileReader.h
+index d519530..396e713 100644
+--- a/pcsx2/CDVD/ChdFileReader.h
++++ b/pcsx2/CDVD/ChdFileReader.h
+@@ -7,6 +7,17 @@
+ 
+ typedef struct _chd_file chd_file;
+ 
++// SystemStation: a CD dumped as raw frames and packed as a hard disk, with no track in the metadata (Netchuu! Pro Baseball
++// 2002 Ver.B's npy1cd0b): the frames follow each other across the 512-byte units, and the first lacks its beginning
++struct ChdRawFrames
++{
++	u32 frame = 0; // a frame's bytes; 0: no such CHD
++	u32 payload = 0; // where its 2048 bytes of data begin
++	u32 missing = 0; // bytes of the first frame that aren't there
++
++	static ChdRawFrames Detect(chd_file* chd);
++};
++
+ class ChdFileReader final : public ThreadedFileReader
+ {
+ 	DeclareNoncopyableObject(ChdFileReader);
+@@ -31,4 +42,5 @@ private:
+ 	chd_file* ChdFile = nullptr;
+ 	u64 file_size = 0;
+ 	u32 hunk_size = 0;
++	u32 m_missing = 0; // SystemStation: bytes missing before the first hunk, read as zeros
+ };
+diff --git a/pcsx2/CDVD/GzippedFileReader.cpp b/pcsx2/CDVD/GzippedFileReader.cpp
+index c01c4b2..1d33f69 100644
+--- a/pcsx2/CDVD/GzippedFileReader.cpp
++++ b/pcsx2/CDVD/GzippedFileReader.cpp
+@@ -15,7 +15,9 @@
+ 
+ #include "fmt/format.h"
+ 
+-bool (*GzipIndexProgress)(s64 done) = nullptr;
++#include <algorithm>
++
++bool (*GzipIndexProgress)(s64 done, s64 unzipped) = nullptr;
+ 
+ #define GZIP_ID "PCSX2.index.gzip.v1|"
+ #define GZIP_ID_LEN (sizeof(GZIP_ID) - 1) /* sizeof includes the \0 terminator */
+@@ -224,9 +226,18 @@ ThreadedFileReader::Chunk GzippedFileReader::ChunkForOffset(u64 offset)
+ 	}
+ 	else
+ 	{
+-		chunk.chunkID = static_cast<s64>(offset) / m_index->span;
+-		chunk.length = m_index->span;
+-		chunk.offset = static_cast<u64>(chunk.chunkID) * m_index->span;
++		// SystemStation: a chunk begins where the index has an access point, so that nothing before it is decompressed only to
++		// be thrown away. Points further apart than the span (little compressed data between them) have several chunks between.
++		Point* const end = m_index->list + m_index->have;
++		Point* const next = std::upper_bound(m_index->list + 1, end, static_cast<s64>(offset),
++			[](s64 value, const Point& point) { return value < point.out; });
++		const s64 start = next[-1].out;
++		const s64 stop = (next != end) ? next->out : m_index->uncompressed_size;
++		const s64 count = std::max<s64>((stop - start) / m_index->span, 1);
++		const s64 number = std::min((static_cast<s64>(offset) - start) / m_index->span, count - 1);
++		chunk.offset = start + number * m_index->span;
++		chunk.length = static_cast<u32>((number == count - 1) ? stop - static_cast<s64>(chunk.offset) : m_index->span);
++		chunk.chunkID = static_cast<s64>(chunk.offset);
+ 	}
+ 
+ 	return chunk;
+@@ -237,8 +248,8 @@ int GzippedFileReader::ReadChunk(void* dst, s64 chunkID)
+ 	if (chunkID < 0)
+ 		return -1;
+ 
+-	const s64 file_offset = chunkID * m_index->span;
+-	const u32 read_len = static_cast<u32>(std::min<s64>(m_index->uncompressed_size - file_offset, m_index->span));
++	const s64 file_offset = chunkID;
++	const u32 read_len = ChunkForOffset(static_cast<u64>(file_offset)).length;
+ 	return extract(m_src, m_index, file_offset, static_cast<unsigned char*>(dst), read_len, &m_z_state);
+ }
+ 
+diff --git a/pcsx2/CDVD/ThreadedFileReader.cpp b/pcsx2/CDVD/ThreadedFileReader.cpp
+index c9ab32c..d20ff76 100644
+--- a/pcsx2/CDVD/ThreadedFileReader.cpp
++++ b/pcsx2/CDVD/ThreadedFileReader.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "ThreadedFileReader.h"
+ #include "Host.h"
+ 
+@@ -149,12 +152,18 @@ ThreadedFileReader::Buffer* ThreadedFileReader::GetBlockPtr(const Chunk& block)
+ 		u64 offset = m_buffer[i].offset;
+ 		if (size && offset <= block.offset && offset + size >= block.offset + block.length)
+ 		{
+-			m_nextBuffer = (i + 1) % std::size(m_buffer);
++			MarkUsed(m_buffer[i]);
+ 			return m_buffer + i;
+ 		}
+ 	}
+ 
+-	Buffer& buf = m_buffer[m_nextBuffer];
++	Buffer* oldest = m_buffer;
++	for (Buffer& buffer : m_buffer)
++	{
++		if (buffer.used.load(std::memory_order_relaxed) < oldest->used.load(std::memory_order_relaxed))
++			oldest = &buffer;
++	}
++	Buffer& buf = *oldest;
+ 	{
+ 		// This can be called from both the read thread threads in ReadSync
+ 		// Calls from ReadSync are done with the lock already held to keep the read thread out
+@@ -175,7 +184,7 @@ ThreadedFileReader::Buffer* ThreadedFileReader::GetBlockPtr(const Chunk& block)
+ 	{
+ 		buf.offset = block.offset;
+ 		buf.size.store(size, std::memory_order_release);
+-		m_nextBuffer = (m_nextBuffer + 1) % std::size(m_buffer);
++		MarkUsed(buf);
+ 		return &buf;
+ 	}
+ 	return nullptr;
+@@ -234,6 +243,7 @@ bool ThreadedFileReader::TryCachedRead(void*& buffer, u64& offset, u32& size, co
+ 			continue;
+ 		if (buf.offset <= offset && buf.offset + bufsize > offset)
+ 		{
++			MarkUsed(buf);
+ 			u32 off = offset - buf.offset;
+ 			u32 cpysize = std::min(size, bufsize - off);
+ 			size_t read = CopyBlocks(buffer, static_cast<char*>(buf.ptr) + off, cpysize);
+@@ -302,6 +312,9 @@ int ThreadedFileReader::ReadSync(void* pBuffer, u32 sector, u32 count)
+ 		if (size > 0 && !m_running)
+ 		{
+ 			// Don't wait for read thread to start back up
++#ifdef PCSX2X6_LIBRETRO
++			const FrameCosts::Timer frame_cost(FrameCosts::disc);
++#endif
+ 			if (Decompress(pBuffer, offset, size))
+ 			{
+ 				offset += size;
+@@ -372,6 +385,9 @@ void ThreadedFileReader::BeginRead(void* pBuffer, u32 sector, u32 count)
+ 
+ int ThreadedFileReader::FinishRead(void)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::disc);
++#endif
+ 	if (m_requestPtr.load(std::memory_order_acquire) == nullptr)
+ 		return m_amtRead;
+ 	std::unique_lock<std::mutex> lock(m_mtx);
+diff --git a/pcsx2/CDVD/ThreadedFileReader.h b/pcsx2/CDVD/ThreadedFileReader.h
+index 51f8317..dc60e1c 100644
+--- a/pcsx2/CDVD/ThreadedFileReader.h
++++ b/pcsx2/CDVD/ThreadedFileReader.h
+@@ -71,10 +71,13 @@ private:
+ 		u64 offset = 0;
+ 		std::atomic<u32> size{0};
+ 		u32 cap = 0;
++		/// When it was last read from: the one longest unused is filled next
++		std::atomic<u32> used{0};
+ 	};
+-	/// 2 buffers for readahead (current block, next block)
+-	Buffer m_buffer[2];
+-	u32 m_nextBuffer = 0;
++	/// SystemStation: upstream has 2 (current block, next block). A game that streams two files in turn (Fate/unlimited
++	/// codes' music and voices) had each stream drop the other's, and a 4 MB block decompressed for every 16 KB read.
++	Buffer m_buffer[8];
++	std::atomic<u32> m_useCount{0};
+ 
+ 	std::thread m_readThread;
+ 	std::mutex m_mtx;
+@@ -95,6 +98,7 @@ private:
+ 	/// Main loop of read thread
+ 	void Loop();
+ 
++	void MarkUsed(Buffer& buffer) { buffer.used.store(m_useCount.fetch_add(1, std::memory_order_relaxed) + 1, std::memory_order_relaxed); }
+ 	/// Load the given block into one of the `m_buffer` buffers if necessary and return a pointer to its contents if successful
+ 	Buffer* GetBlockPtr(const Chunk& block);
+ 	/// Decompress from offset to size into
+diff --git a/pcsx2/CDVD/zlib_indexed.h b/pcsx2/CDVD/zlib_indexed.h
+index 6cdd218..de54bcc 100644
+--- a/pcsx2/CDVD/zlib_indexed.h
++++ b/pcsx2/CDVD/zlib_indexed.h
+@@ -217,14 +217,16 @@ static inline struct access* addpoint(struct access* index, int bits,
+    returns the number of access points on success (>= 1), Z_MEM_ERROR for out
+    of memory, Z_DATA_ERROR for an error in the input file, or Z_ERRNO for a
+    file read error.  On success, *built points to the resulting index. */
+-/* SystemStation: told how much of the file is read as its index is made, from the thread that makes it; false stops it */
+-extern bool (*GzipIndexProgress)(s64 done);
++/* SystemStation: told how much of the file is read as its index is made, and how much came of it, from the thread that
++   makes it; false stops it */
++extern bool (*GzipIndexProgress)(s64 done, s64 unzipped);
+ 
+ static inline int build_index(FILE* in, s64 span, struct access** built)
+ {
+ 	int ret;
+ 	s64 totin, totout, totPrinted; /* our own total counters to avoid 4GB limit */
+ 	s64 last;                      /* totout value of last access point */
++	s64 lastin;                    /* SystemStation: and its totin */
+ 	struct access* index;               /* access points being generated */
+ 	z_stream strm;
+ 	unsigned char input[CHUNK];
+@@ -243,7 +245,7 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+ 	/* inflate the input, maintain a sliding window, and build an index -- this
+        also validates the integrity of the compressed data using the check
+        information at the end of the gzip or zlib stream */
+-	totin = totout = last = totPrinted = 0;
++	totin = totout = last = lastin = totPrinted = 0;
+ 	index = NULL; /* will be allocated by first addpoint() */
+ 	strm.avail_out = 0;
+ 	do
+@@ -294,9 +296,14 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+                entry point after the zlib or gzip header, and assures that the
+                index always has at least one access point; we avoid creating an
+                access point after the last block by checking bit 6 of data_type
++
++               SystemStation: nor after less than two windows' worth of
++               compressed data, for an empty stretch of a hard disk image
++               (4 KB of the file for 4 MB) is as quick to inflate as to seek
++               in: a mostly empty 80 GB one would need 640 MB of windows
+              */
+ 			if ((strm.data_type & 128) && !(strm.data_type & 64) &&
+-				(totout == 0 || totout - last > span))
++				(totout == 0 || (totout - last > span && totin - lastin >= 2 * WINSIZE)))
+ 			{
+ 				index = addpoint(index, strm.data_type & 7, totin,
+ 								 totout, strm.avail_out, window);
+@@ -306,9 +313,10 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+ 					goto build_index_error;
+ 				}
+ 				last = totout;
++				lastin = totin;
+ 			}
+ 		} while (strm.avail_in != 0);
+-		if (GzipIndexProgress && !GzipIndexProgress(totin))
++		if (GzipIndexProgress && !GzipIndexProgress(totin, totout))
+ 		{
+ 			ret = Z_ERRNO;
+ 			goto build_index_error;
+diff --git a/pcsx2/Config.h b/pcsx2/Config.h
+index 0780a77..7510039 100644
+--- a/pcsx2/Config.h
++++ b/pcsx2/Config.h
+@@ -827,6 +827,7 @@ struct Pcsx2Config
+ 					UserHacks_ForceEvenSpritePosition : 1,
+ 					UserHacks_NativePaletteDraw : 1,
+ 					UserHacks_EstimateTextureRegion : 1,
++					UserHacks_RewriteLargeSTCoords : 1,
+ 					UserHacks_DrawBuffering : 1,
+ 					FXAA : 1,
+ 					ShadeBoost : 1,
+diff --git a/pcsx2/DEV9/ACATA.cpp b/pcsx2/DEV9/ACATA.cpp
+index 8929053..9192e67 100644
+--- a/pcsx2/DEV9/ACATA.cpp
++++ b/pcsx2/DEV9/ACATA.cpp
+@@ -455,3 +455,16 @@ u16 ACATA::R_STATUS;
+ u16 ACATA::R_COMMAND;
+ u16 ACATA::R_STATUS_ALT;
+ u16 ACATA::R_CONTROL;
++
++template <typename T>
++static std::span<u8> ata_bytes(T& value) { return {reinterpret_cast<u8*>(&value), sizeof(value)}; }
++
++std::vector<std::span<u8>> ACATA::TransferState() {
++    std::vector<std::span<u8>> parts = {ata_bytes(last_read), ata_bytes(last_write), ata_bytes(cmd_handled),
++        ata_bytes(cmd_handledc), ata_bytes(ata_c_packet), ata_bytes(R_DATA), ata_bytes(R_FEATURE), ata_bytes(R_ERROR),
++        ata_bytes(R_NSECTOR), ata_bytes(R_SECTOR), ata_bytes(R_LCYL), ata_bytes(R_HCYL), ata_bytes(R_SELECT),
++        ata_bytes(R_STATUS), ata_bytes(R_COMMAND), ata_bytes(R_STATUS_ALT), ata_bytes(R_CONTROL),
++        ata_bytes(TH::nsector), ata_bytes(TH::LBA), ata_bytes(ata_pio_buf), ata_bytes(ata_pio_len), ata_bytes(ata_pio_pos)};
++    ACATAPI::AddTransferState(parts);
++    return parts;
++}
+diff --git a/pcsx2/DEV9/ACATA.h b/pcsx2/DEV9/ACATA.h
+index 5b3b77b..a559701 100644
+--- a/pcsx2/DEV9/ACATA.h
++++ b/pcsx2/DEV9/ACATA.h
+@@ -75,6 +75,7 @@ namespace ACATA
+     void handle_dataW(u32 addr, u16 val); // handle writes to 0x16000000 while ATA command
+     void handle_cmd(u16 val);   // handle writes to 0x16070000, usually: ATA command requests
+     extern ACMEDIATYPE MediaType;
++    std::vector<std::span<u8>> TransferState(); // the drive's registers and a command under way, for save states
+     namespace TH { //dedicated namespace for thread related code
+         
+ 	    extern std::mutex ioMutex;
+diff --git a/pcsx2/DEV9/ACATAPI.cpp b/pcsx2/DEV9/ACATAPI.cpp
+index 62c4451..58bc538 100644
+--- a/pcsx2/DEV9/ACATAPI.cpp
++++ b/pcsx2/DEV9/ACATAPI.cpp
+@@ -48,6 +48,16 @@ static bool atapi_read_sectors(u32 lba, u32 nsec, u8* dst) {
+     return true;
+ }
+ 
++template <typename T>
++static std::span<u8> atapi_bytes(T& value) { return {reinterpret_cast<u8*>(&value), sizeof(value)}; }
++
++void ACATAPI::AddTransferState(std::vector<std::span<u8>>& parts) {
++    parts.insert(parts.end(), {atapi_bytes(atapi_pio_buf), atapi_bytes(atapi_pio_len), atapi_bytes(atapi_pio_pos),
++        atapi_bytes(atapi_pio_chunk), atapi_bytes(atapi_pio_chunk_busy), atapi_bytes(atapi_pio_write_buf),
++        atapi_bytes(atapi_pio_write_len), atapi_bytes(atapi_pio_write_pos), atapi_bytes(atapi_dma_buf),
++        atapi_bytes(atapi_dma_len), atapi_bytes(mode_page_01), atapi_bytes(mode_page_01_set)});
++}
++
+ void ACATAPI::Reset() { mode_page_01_set = false; }
+ 
+ static void atapi_pio_write_setup(u32 len) {
+diff --git a/pcsx2/DEV9/ACATAPI.h b/pcsx2/DEV9/ACATAPI.h
+index 52f8969..cce770c 100644
+--- a/pcsx2/DEV9/ACATAPI.h
++++ b/pcsx2/DEV9/ACATAPI.h
+@@ -9,6 +9,9 @@
+ #include "common/Pcsx2Types.h"
+ #include "common/Pcsx2Defs.h"
+ 
++#include <span>
++#include <vector>
++
+ #define ATAPI_PKT_GETLBA(P) ((P.raw8[2] << 24) | (P.raw8[3] << 16) | (P.raw8[4] << 8) | (P.raw8[5]))
+ #define ATAPI_PKT_GETLEN(P) ((P.raw8[7] << 8) | P.raw8[8])
+ typedef union {
+@@ -39,6 +42,7 @@ namespace ACATAPI
+     void pio_write_word(u16 val);
+     bool has_pio_write();
+     bool dma_read(u32* pMem, int size);
++    void AddTransferState(std::vector<std::span<u8>>& parts); // a command under way, for save states
+ 
+     enum CONSTANTS {
+         DVD_SECTORSIZE = 0x800,
+diff --git a/pcsx2/DEV9/ACATA_IO.cpp b/pcsx2/DEV9/ACATA_IO.cpp
+index 01499c0..5d85cc9 100644
+--- a/pcsx2/DEV9/ACATA_IO.cpp
++++ b/pcsx2/DEV9/ACATA_IO.cpp
+@@ -9,12 +9,15 @@
+ 
+ #include "ACATA.h"
+ #include "ACATA_IO_CHD.h"
++#include "ACSRAM.h"
+ #include "CDVD/GzippedFileReader.h"
+ #include "common/Error.h"
++#include "common/Path.h"
+ #include "common/StringUtil.h"
+ 
+ #include <cstring>
+ #include <memory>
++#include <unordered_map>
+ #include <utility>
+ #include <vector>
+ 
+@@ -45,12 +48,148 @@ ChdImage CHD;
+ static std::unique_ptr<GzippedFileReader> s_gz;
+ static std::mutex s_gz_mutex; // the I/O thread and the CPU thread both read
+ static constexpr u32 GZ_BLOCK = 16; // what sector units of every layout are a multiple of, and a DVD's offset fits in
++static constexpr u32 HDD_BLOCK = 512; // a hard disk's: the reader counts its blocks in 32 bits
++static u32 s_gz_block = GZ_BLOCK;
++
++// SystemStation: what a game writes to its hard disk, kept in a file of its own in the game's folder, so that the image
++// is never changed and may be zipped, a CHD, or on a read-only share. The file is a header, then each sector written, once:
++// its number and its 512 bytes.
++class HddWrites
++{
++public:
++	bool Open(const std::string& path, s64 image_size)
++	{
++		std::lock_guard lock(m_mutex);
++		m_slots.clear();
++		m_file = FileSystem::OpenManagedCFile(path.c_str(), "r+b");
++		if (!m_file)
++			m_file = FileSystem::OpenManagedCFile(path.c_str(), "w+b");
++		if (!m_file)
++			return false;
++		Header header;
++		const s64 size = FileSystem::FSize64(m_file.get());
++		if (size >= static_cast<s64>(sizeof(header)))
++		{
++			const Header expected(image_size);
++			if (std::fread(&header, sizeof(header), 1, m_file.get()) != 1 || std::memcmp(&header, &expected, sizeof(header)) != 0)
++			{
++				m_file.reset();
++				return false; // not this image's: left as it is
++			}
++			// a last one cut short is written over
++			const u32 count = static_cast<u32>((size - sizeof(header)) / sizeof(Record));
++			for (u32 slot = 0; slot < count; slot++)
++			{
++				u32 lba;
++				if (FileSystem::FSeek64(m_file.get(), Offset(slot), SEEK_SET) != 0 || std::fread(&lba, sizeof(lba), 1, m_file.get()) != 1)
++				{
++					m_file.reset();
++					return false;
++				}
++				m_slots[lba] = slot;
++			}
++			m_count = count;
++			return true;
++		}
++		header = Header(image_size);
++		m_count = 0;
++		if (FileSystem::FSeek64(m_file.get(), 0, SEEK_SET) != 0 || std::fwrite(&header, sizeof(header), 1, m_file.get()) != 1 ||
++			std::fflush(m_file.get()) != 0)
++		{
++			m_file.reset();
++			return false;
++		}
++		return true;
++	}
++
++	void Close()
++	{
++		std::lock_guard lock(m_mutex);
++		m_file.reset();
++		m_slots.clear();
++	}
++
++	size_t Count() const { return m_slots.size(); }
++
++	// Puts what was written over what the image has
++	bool Read(s64 lba, u32 count, u8* data)
++	{
++		std::lock_guard lock(m_mutex);
++		if (!m_file || m_slots.empty())
++			return true;
++		for (u32 i = 0; i < count; i++)
++		{
++			const auto found = m_slots.find(static_cast<u32>(lba + i));
++			if (found == m_slots.end())
++				continue;
++			if (FileSystem::FSeek64(m_file.get(), Offset(found->second) + sizeof(u32), SEEK_SET) != 0 ||
++				std::fread(data + static_cast<size_t>(i) * SECTOR, SECTOR, 1, m_file.get()) != 1)
++				return false;
++		}
++		return true;
++	}
++
++	bool Write(s64 lba, u32 count, const u8* data)
++	{
++		std::lock_guard lock(m_mutex);
++		if (!m_file)
++			return false;
++		for (u32 i = 0; i < count; i++)
++		{
++			Record record;
++			record.lba = static_cast<u32>(lba + i);
++			std::memcpy(record.data, data + static_cast<size_t>(i) * SECTOR, SECTOR);
++			const auto found = m_slots.find(record.lba);
++			const u32 slot = (found != m_slots.end()) ? found->second : m_count;
++			if (FileSystem::FSeek64(m_file.get(), Offset(slot), SEEK_SET) != 0 || std::fwrite(&record, sizeof(record), 1, m_file.get()) != 1)
++				return false;
++			if (found == m_slots.end())
++				m_slots[record.lba] = m_count++;
++		}
++		return std::fflush(m_file.get()) == 0;
++	}
++
++private:
++	static constexpr u32 SECTOR = 512;
++	struct Record
++	{
++		u32 lba;
++		u8 data[SECTOR];
++	};
++	static_assert(sizeof(Record) == 516);
++	struct Header
++	{
++		char magic[8] = {'X', '6', 'H', 'D', 'D', 'W', '0', '1'};
++		s64 image_size = 0;
++		Header() = default;
++		explicit Header(s64 size) : image_size(size) {}
++	};
++	static s64 Offset(u32 slot) { return static_cast<s64>(sizeof(Header)) + static_cast<s64>(slot) * static_cast<s64>(sizeof(Record)); }
++
++	std::mutex m_mutex;
++	FileSystem::ManagedCFilePtr m_file;
++	std::unordered_map<u32, u32> m_slots; // where in the file each sector is
++	u32 m_count = 0;
++};
++static HddWrites s_hdd_writes;
++
++static bool IsHdd() { return ACATA::MediaType == ACMEDIATYPE::ACHDD; }
++
++static bool ReadImageItself(s64 pos, void* dst, size_t len);
+ 
+ bool ACATA::TH::HasImage() {
+ 	return IMAGE != nullptr || s_gz != nullptr;
+ }
+ 
+ bool ACATA::TH::ReadImage(s64 pos, void* dst, size_t len) {
++	if (!ReadImageItself(pos, dst, len))
++		return false;
++	return !IsHdd() || s_hdd_writes.Read(pos / HDD_BLOCK, static_cast<u32>(len / HDD_BLOCK), static_cast<u8*>(dst));
++}
++
++static bool ReadImageItself(s64 pos, void* dst, size_t len) {
++	using ACATA::TH::IMAGE;
++	const u32 GZ_BLOCK = s_gz_block;
+ 	if (!s_gz)
+ 		return IMAGE && FileSystem::FSeek64(IMAGE, pos, SEEK_SET) == 0 && std::fread(dst, 1, len, IMAGE) == len;
+ 
+@@ -86,6 +225,8 @@ void ACATA::TH::IO_Read(u32* addr, u32 size) {
+ 			pxAssert(false);
+ 			abort();
+ 		}
++		if (IsHdd() && !s_hdd_writes.Read(lba, nsector, reinterpret_cast<u8*>(addr)))
++			Console.ErrorFmt("ACATA: can't read what was written to the hard disk at lba:{} nsector:{}", lba, nsector);
+ 
+ 	} else {
+ 		//Console.WriteLn("%s: from %08X, len %08x", __FUNCTION__, pos, (size2));
+@@ -102,22 +243,11 @@ void ACATA::TH::IO_Read(u32* addr, u32 size) {
+ }
+ 
+ void ACATA::TH::IO_Write(u32* addr, u32 size) {
+-	if (IMAGE) {
+-		const s64 lba = ACATA::TH::LBA;
+-		const u64 pos = lba * ACATA::TH::sectorsize;
+-		u64 size2 = (u64)sectorsize * nsector;
+-		if (size != size2)
+-			Console.Error("%s> mismatch %ld vs %ld", __FUNCTION__, size, size2);
+-		if (FileSystem::FSeek64(IMAGE, pos, SEEK_SET) != 0) {
+-			Console.ErrorFmt("ACATA:IO_Write: failed to seek pos:{}", pos);
+-			return;
+-		}
+-		if (std::fwrite(addr, sectorsize, nsector, IMAGE) != static_cast<size_t>(nsector)) {
+-			Console.ErrorFmt("ACATA:IO_Write: size:{} at:{} failed", size2, pos);
+-			return;
+-		}
+-		std::fflush(IMAGE);
+-	} else Console.ErrorFmt("{}: skipping write due to compressed media", __FUNCTION__);
++	const u64 size2 = (u64)sectorsize * nsector;
++	if (size != size2)
++		Console.Error("%s> mismatch %u vs %llu", __FUNCTION__, size, static_cast<unsigned long long>(size2));
++	if (!IsHdd() || !s_hdd_writes.Write(LBA, nsector, reinterpret_cast<const u8*>(addr)))
++		Console.ErrorFmt("ACATA:IO_Write: size:{} at lba:{} failed", size2, LBA);
+ }
+ 
+ static bool probe_at(s64 pos, u8* dst, u32 len) {
+@@ -188,14 +318,15 @@ int ACATA::TH::IO_OpenImage() {
+ 	} else if (StringUtil::EndsWithNoCase(ACATA::imgpath, ".gz")) {
+ 		Error error;
+ 		std::unique_ptr<GzippedFileReader> gz = std::make_unique<GzippedFileReader>();
+-		gz->SetBlockSize(GZ_BLOCK);
++		s_gz_block = IsHdd() ? HDD_BLOCK : GZ_BLOCK;
++		gz->SetBlockSize(s_gz_block);
+ 		if (!gz->Open(ACATA::imgpath, &error)) {
+ 			Console.ErrorFmt("ACATA: can't open gzipped image '{}': {}", ACATA::imgpath, error.GetDescription());
+-			open_error = "This .gz disc image can't be read: " + error.GetDescription();
++			open_error = "This .gz image can't be read: " + error.GetDescription();
+ 			return EIO;
+ 		}
+ 		s_gz = std::move(gz);
+-		IMAGESIZE = static_cast<s64>(s_gz->GetBlockCount()) * GZ_BLOCK;
++		IMAGESIZE = static_cast<s64>(s_gz->GetBlockCount()) * s_gz_block;
+ 		if ((ACATA::MediaType == ACMEDIATYPE::ACCD || ACATA::MediaType == ACMEDIATYPE::ACDVD) && !DetectDiscImageLayout()) {
+ 			s_gz->Close();
+ 			s_gz.reset();
+@@ -203,10 +334,7 @@ int ACATA::TH::IO_OpenImage() {
+ 		}
+ 		Console.WriteLn("%s: gzipped image opened ok", __FUNCTION__);
+ 	} else {
+-    	ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "r+b");
+-
+-		if (!ACATA::TH::IMAGE)
+-			ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "rb");
++		ACATA::TH::IMAGE = std::fopen(ACATA::imgpath.c_str(), "rb"); // SystemStation: never written to (HddWrites)
+ 
+ 		if (!ACATA::TH::IMAGE) {
+ 			Console.ErrorFmt("{}> fail to fopen '{}' w/ error {} '{}'", __FUNCTION__, ACATA::imgpath, errno, strerror(errno));
+@@ -226,10 +354,18 @@ int ACATA::TH::IO_OpenImage() {
+ 		}
+ 		Console.WriteLn("%s: image opened ok", __FUNCTION__);
+ 	}
++	if (IsHdd()) {
++		const std::string writes = Path::Combine(Path::GetDirectory(ACSRAM::filepath), std::string(Path::GetFileName(ACATA::imgpath)) + ".writes");
++		if (s_hdd_writes.Open(writes, IMAGESIZE))
++			Console.WriteLnFmt("ACATA: hard disk of {} sectors, {} of them written by the game: '{}'", IMAGESIZE / HDD_BLOCK, s_hdd_writes.Count(), writes);
++		else
++			Console.ErrorFmt("ACATA: can't keep what the game writes to its hard disk in '{}'", writes);
++	}
+ 	return 0;
+ }
+ 
+ int ACATA::TH::IO_CloseImage() {
++	s_hdd_writes.Close();
+ 	if (isCHD) {
+ 		Console.WriteLn("%s CHD", __FUNCTION__);
+ 		CHD.Close();
+diff --git a/pcsx2/DEV9/ACATA_IO_CHD.cpp b/pcsx2/DEV9/ACATA_IO_CHD.cpp
+index 155f3be..fc1ab90 100644
+--- a/pcsx2/DEV9/ACATA_IO_CHD.cpp
++++ b/pcsx2/DEV9/ACATA_IO_CHD.cpp
+@@ -1,6 +1,8 @@
+ #include "ACATA_IO_CHD.h"
++#include "CDVD/ChdFileReader.h"
+ #include "common/StringUtil.h"
+ #include "common/Console.h"
++#include <algorithm>
+ #include <cstring>
+ 
+ ChdImage::ChdImage() = default;
+@@ -48,6 +50,8 @@ bool ChdImage::Open(const std::string& path)
+         m_frameDataOffset = DetectCdDataOffset();
+ 
+     m_hunkBuffer.resize(m_hunkSize);
++    if (m_unitBytes == 512)
++        DetectRawFrames();
+ 
+     DevCon.WriteLnFmt("{}: opened ok (unit {}, data offset {})", __FUNCTION__, m_unitBytes, m_frameDataOffset);
+     return true;
+@@ -68,6 +72,8 @@ void ChdImage::Close()
+     m_hunkSize = 0;
+     m_unitBytes = 0;
+     m_frameDataOffset = 0;
++    m_rawFrame = 0;
++    m_rawMissing = 0;
+     m_totalUnits = 0;
+ 
+     m_type = ACMEDIATYPE::ACUNK;
+@@ -85,6 +91,8 @@ ACMEDIATYPE ChdImage::GetType() const
+ 
+ u32 ChdImage::GetSectorSize() const
+ {
++    if (m_rawFrame)
++        return 2048;
+     // MAME CD CHDs: libchdr CD codecs already extract user data (2048) from raw sectors
+     if (m_unitBytes == 2448 || m_unitBytes == 2352)
+         return 2048;
+@@ -117,6 +125,38 @@ u32 ChdImage::DetectCdDataOffset()
+     return 0;
+ }
+ 
++bool ChdImage::ReadBytes(u64 offset, void* buffer, u32 size)
++{
++    u8* dst = static_cast<u8*>(buffer);
++    while (size > 0)
++    {
++        const u32 at = static_cast<u32>(offset % m_hunkSize);
++        const u32 part = std::min(size, m_hunkSize - at);
++        if (!ReadHunk(static_cast<u32>(offset / m_hunkSize)))
++            return false;
++        std::memcpy(dst, m_hunkBuffer.data() + at, part);
++        dst += part;
++        offset += part;
++        size -= part;
++    }
++    return true;
++}
++
++void ChdImage::DetectRawFrames()
++{
++    const ChdRawFrames raw = ChdRawFrames::Detect(m_chd);
++    if (!raw.frame)
++        return;
++    m_rawFrame = raw.frame;
++    m_rawMissing = raw.missing;
++    m_frameDataOffset = raw.payload;
++    const u64 size = m_totalUnits * m_unitBytes + m_rawMissing;
++    m_totalUnits = size / m_rawFrame + (size % m_rawFrame >= m_frameDataOffset + 2048 ? 1 : 0);
++    m_type = ACMEDIATYPE::ACCD;
++    Console.WriteLnFmt("ACATA: the CHD holds {} raw CD frames of {} bytes, payload at +{}, {} bytes missing before the first", m_totalUnits,
++        m_rawFrame, m_frameDataOffset, m_rawMissing);
++}
++
+ bool ChdImage::ReadHunk(u32 hunk)
+ {
+     if (hunk == m_cachedHunk)
+@@ -142,6 +182,14 @@ bool ChdImage::ReadSector(u64 lba, void* buffer)
+     if (lba >= m_totalUnits)
+         return false;
+ 
++    if (m_rawFrame)
++    {
++        const u64 at = lba * m_rawFrame + m_frameDataOffset;
++        const u32 lost = at < m_rawMissing ? std::min<u32>(static_cast<u32>(m_rawMissing - at), 2048) : 0;
++        std::memset(buffer, 0, lost);
++        return ReadBytes(at + lost - m_rawMissing, static_cast<u8*>(buffer) + lost, 2048 - lost);
++    }
++
+     const u64 byteOffset = lba * m_unitBytes;
+ 
+     const u32 hunk =
+@@ -173,7 +221,7 @@ bool ChdImage::ReadSectors(u64 lba,
+                            void* buffer)
+ {
+     u8* dst = static_cast<u8*>(buffer);
+-    const u32 outBytes = (m_unitBytes == 2448 || m_unitBytes == 2352) ? 2048 : m_unitBytes;
++    const u32 outBytes = m_rawFrame ? 2048 : (m_unitBytes == 2448 || m_unitBytes == 2352) ? 2048 : m_unitBytes;
+ 
+     for (u32 i = 0; i < count; i++)
+     {
+diff --git a/pcsx2/DEV9/ACATA_IO_CHD.h b/pcsx2/DEV9/ACATA_IO_CHD.h
+index 1b0ef2c..fa14992 100644
+--- a/pcsx2/DEV9/ACATA_IO_CHD.h
++++ b/pcsx2/DEV9/ACATA_IO_CHD.h
+@@ -37,6 +37,8 @@ public:
+ 
+ private:
+     bool ReadHunk(u32 hunk);
++    bool ReadBytes(u64 offset, void* buffer, u32 size);
++    void DetectRawFrames();
+     u32 DetectCdDataOffset();
+ 
+     chd_file* m_chd = nullptr;
+@@ -47,6 +49,9 @@ private:
+     u32 m_unitBytes = 0;
+     u32 m_frameDataOffset = 0;  // where the 2048-byte payload sits inside a raw CD frame
+ 
++    u32 m_rawFrame = 0;         // SystemStation: raw CD frames kept in 512-byte units: a frame's size, else 0
++    u32 m_rawMissing = 0;       // and the bytes of the first that the CHD lacks
++
+     u64 m_totalUnits = 0;
+ 
+     std::vector<u8> m_hunkBuffer;
+diff --git a/pcsx2/DEV9/ACJV.cpp b/pcsx2/DEV9/ACJV.cpp
+index bf68f37..7738b1f 100644
+--- a/pcsx2/DEV9/ACJV.cpp
++++ b/pcsx2/DEV9/ACJV.cpp
+@@ -834,6 +834,14 @@ void ACJV::SetTouchPressed(bool pressed) { m_touchPressed = pressed; }
+ void ACJV::SetTouchPressBound(bool bound) { m_touchPressBound = bound; }
+ void ACJV::SetTouchRelativeAxis(u32 axis, float value) { if (axis < std::size(m_touchRel)) m_touchRel[axis] = value; }
+ void ACJV::SetTouchRelativeActive(bool active) { m_touchRelActive = active; }
++static bool m_touchDisplay = false;
++static float m_touchDisplayPos[2] = {0.5f, 0.5f};
++void ACJV::SetTouchDisplayPosition(float x, float y)
++{
++	m_touchDisplay = true;
++	m_touchDisplayPos[0] = x;
++	m_touchDisplayPos[1] = y;
++}
+ 
+ // Relative aim draws on its own software-cursor slot (past the guns' MAX+port slots); the mouse shares slot 0.
+ static u32 TouchPointerIndex() { return m_touchRelActive ? (InputManager::MAX_POINTER_DEVICES + 2) : 0; }
+@@ -880,8 +888,9 @@ static void UpdateTouchFromPointer()
+ 		m_jvsScreenPosY[0] = 0xFFFF;
+ 		return;
+ 	}
+-	float mdx, mdy;
+-	GSTranslateWindowToDisplayCoordinates(wx, wy, &mdx, &mdy);
++	float mdx = m_touchDisplayPos[0], mdy = m_touchDisplayPos[1];
++	if (!m_touchDisplay)
++		GSTranslateWindowToDisplayCoordinates(wx, wy, &mdx, &mdy);
+ 	const float cx = (mdx < 0.0f) ? 0.0f : (mdx > 1.0f ? 1.0f : mdx);
+ 	const float cy = (mdy < 0.0f) ? 0.0f : (mdy > 1.0f ? 1.0f : mdy);
+ 	m_jvsScreenPosX[0] = std::min<u16>(static_cast<u16>(cx * 0xFFFF), 0xFFFE);
+diff --git a/pcsx2/DEV9/ACJV.h b/pcsx2/DEV9/ACJV.h
+index 5b399c4..9f4d5b1 100644
+--- a/pcsx2/DEV9/ACJV.h
++++ b/pcsx2/DEV9/ACJV.h
+@@ -126,6 +126,7 @@ namespace ACJV {
+     void SetTouchPressBound(bool bound);
+     void SetTouchRelativeAxis(u32 axis, float value); // 0..3 = Left/Right/Up/Down stick deflection
+     void SetTouchRelativeActive(bool active);
++    void SetTouchDisplayPosition(float x, float y); // a host that knows where on the picture (0..1): no pointer or window
+     void SetTouchCursor(std::string path, float scale, u32 color);
+     void OnBoardStart();   // set the JVS I/O board firmware version at power-on (Battle Gear 3 Tuned reads it before its first command)
+     extern enum BOARDID CurrentBoardID;
+diff --git a/pcsx2/DEV9/ACMnFlash.cpp b/pcsx2/DEV9/ACMnFlash.cpp
+index 84896a7..8abc4ce 100644
+--- a/pcsx2/DEV9/ACMnFlash.cpp
++++ b/pcsx2/DEV9/ACMnFlash.cpp
+@@ -1,3 +1,6 @@
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "ACMnFlash.h"
+ #include "ACJV.h"
+ #include "Config.h"
+@@ -6,6 +9,7 @@
+ 
+ #include <algorithm>
+ #include <cstring>
++#include <vector>
+ 
+ #define MNFLASH_LOG(fmt, ...) \
+ 	do \
+@@ -47,6 +51,9 @@ namespace
+ 
+ 	void LoadPage(u32 row)
+ 	{
++#ifdef PCSX2X6_LIBRETRO
++		const FrameCosts::Timer frame_cost(FrameCosts::flash);
++#endif
+ 		std::memset(s_page, 0xFF, PAGE);
+ 		if (std::FILE* fp = FileSystem::OpenCFile(ACMnFlash::filepath.c_str(), "rb"))
+ 		{
+@@ -59,6 +66,9 @@ namespace
+ 	// Writes `count` pages of `data` (or erased pages when null) at `row`, padding any gap past EOF with 0xFF.
+ 	void StorePages(u32 row, const u8* data, u32 count)
+ 	{
++#ifdef PCSX2X6_LIBRETRO
++		const FrameCosts::Timer frame_cost(FrameCosts::flash);
++#endif
+ 		std::FILE* fp = FileSystem::OpenCFile(ACMnFlash::filepath.c_str(), "r+b");
+ 		if (!fp && !(fp = FileSystem::OpenCFile(ACMnFlash::filepath.c_str(), "w+b")))
+ 		{
+@@ -68,8 +78,15 @@ namespace
+ 		static u8 erased[PAGE];
+ 		std::memset(erased, 0xFF, PAGE);
+ 		FileSystem::FSeek64(fp, 0, SEEK_END);
+-		for (s64 end = FileSystem::FTell64(fp); end < static_cast<s64>(row) * PAGE; end += PAGE)
+-			std::fwrite(erased, 1, std::min<s64>(PAGE, static_cast<s64>(row) * PAGE - end), fp);
++		const s64 start = static_cast<s64>(row) * PAGE;
++		s64 end = FileSystem::FTell64(fp);
++		if (end < start)
++		{
++			// up to 138 MB the first time a game writes near the end, while it waits: in large pieces
++			const std::vector<u8> gap(static_cast<size_t>(std::min<s64>(start - end, 4 * _1mb)), 0xFF);
++			for (; end < start; end += static_cast<s64>(gap.size()))
++				std::fwrite(gap.data(), 1, static_cast<size_t>(std::min<s64>(static_cast<s64>(gap.size()), start - end)), fp);
++		}
+ 		FileSystem::FSeek64(fp, static_cast<s64>(row) * PAGE, SEEK_SET);
+ 		for (u32 i = 0; i < count; i++)
+ 			std::fwrite(data ? data : erased, 1, PAGE, fp);
+diff --git a/pcsx2/DEV9/ACUART.cpp b/pcsx2/DEV9/ACUART.cpp
+index d1713c6..5593ba8 100644
+--- a/pcsx2/DEV9/ACUART.cpp
++++ b/pcsx2/DEV9/ACUART.cpp
+@@ -38,6 +38,12 @@ void ACUART::ResetTransmitState()
+ 	s_tx_interrupt_pending = false;
+ }
+ 
++void ACUART::ResumeTransmit()
++{
++	s_tx_ready = false; // the next tick finishes it, and interrupts if the driver waits for that
++	s_tx_interrupt_pending = false;
++}
++
+ void ACUART::RefreshInterruptLine()
+ {
+ 	const bool rx_interrupt_pending = (IER & 0x01) && s_device && s_device->HasData();
+diff --git a/pcsx2/DEV9/ACUART.h b/pcsx2/DEV9/ACUART.h
+index 85cd76e..0439e05 100644
+--- a/pcsx2/DEV9/ACUART.h
++++ b/pcsx2/DEV9/ACUART.h
+@@ -9,6 +9,7 @@
+ namespace ACUART {
+     bool SetupGameHandler(const std::string& S);
+     void ResetTransmitState();
++    void ResumeTransmit(); // after a save state: finish the byte that may have been on its way
+     void RefreshInterruptLine();
+     void Tick(u32 cycles);
+     u16 Read16(u32 addr);
+diff --git a/pcsx2/GS/GSState.cpp b/pcsx2/GS/GSState.cpp
+index 7a4521a..094df73 100644
+--- a/pcsx2/GS/GSState.cpp
++++ b/pcsx2/GS/GSState.cpp
+@@ -6920,6 +6920,159 @@ GIFRegTEX0 GSState::GetTex0Layer(u32 lod)
+ 	return TEX0;
+ }
+ 
++// Fix large ST coorindates that may cause graphical glitches.
++template <u32 primclass>
++void GSState::RewriteVerticesIfLargeSTImpl(const GSVector4& large_val, bool check_clamp_mode)
++{
++	// Need to be texture mapping with ST and not have so many vertices that rewritten indices will overflow.
++	if (PRIM->TME && PRIM->FST == 0)
++	{
++		const float tw = static_cast<float>(1 << m_context->TEX0.TW);
++		const float th = static_cast<float>(1 << m_context->TEX0.TH);
++		const GSVector4 tsize = GSVector4(tw, th, 1.0f, 1.0f);
++
++		// Only rewrite big/small S or T when the clamping mode is CLAMP or REGION_CLAMP (if requested).
++		const GIFRegCLAMP& clamp = m_context->CLAMP;
++		const GSVector4 clamp_mask =
++			check_clamp_mode ?
++				GSVector4::cast(GSVector4i(
++					(clamp.WMS == CLAMP_CLAMP || clamp.WMS == CLAMP_REGION_CLAMP) ? 0xFFFFFFFF : 0,
++					(clamp.WMT == CLAMP_CLAMP || clamp.WMT == CLAMP_REGION_CLAMP) ? 0xFFFFFFFF : 0,
++					0,
++					0)) :
++				GSVector4::cast(GSVector4i::cxpr(0xFFFFFFFF));
++
++		const GSVector4 tex_bbox = m_vt.m_min.t.xyxy(m_vt.m_max.t) / tsize.xyxy();
++		const bool large_st = ((tex_bbox.abs() >= large_val) & clamp_mask).mask() || m_vt.nan.value;
++
++		if (large_st)
++		{
++			GL_PUSH("Large ST detected, rewriting vertices.");
++			if (m_index->tail > UINT16_MAX)
++			{
++				GL_INS("Too many vertices to rewrite safely, exiting.");
++				DevCon.Warning("Large ST detected but too many vertices to rewrite safely.");
++				return;
++			}
++
++			constexpr int n = GSUtil::GetClassVertexCount(primclass);
++
++			// Make sure the copy buffer is large enough.
++			while (m_vertex->maxcount < m_index->tail)
++				GrowVertexBuffer();
++
++			GSVertex* RESTRICT vertex = m_vertex->buff;
++			GSVertex* RESTRICT vertex_copy = m_vertex->buff_copy;
++			u16* RESTRICT index = m_index->buff;
++			const int count = static_cast<int>(m_index->tail);
++
++			for (int i = 0; i < count; i += n)
++			{
++				GSVector4 stcq[n];
++
++				// Load STQ for this primitive.
++				for (int j = 0; j < n; j++)
++					stcq[j] = GSVector4::cast(GSVector4i(vertex[index[i + j]].m[0]));
++
++				// Perform Q division and see which values need to be rewritten.
++				GSVector4 uv[n];
++				GSVector4 small{}, big{}, nan{};
++				for (int j = 0; j < n; j++)
++				{
++					// For sprites always use Q of second vertex.
++					const GSVector4 q = primclass == GS_SPRITE_CLASS ? stcq[1].wwww() : stcq[j].wwww();
++					uv[j] = (stcq[j] / q).xyzw(GSVector4::zero());
++					small |= (uv[j] <= -large_val);
++					big |= (uv[j] >= large_val);
++					nan |= (uv[j] != uv[j]);
++				}
++
++				// Get the new values for fields that will be rewritten.
++				// The follows rules are used:
++				// 1. If there are small values but not big or nans, make all vertices small.
++				// 2. If there are big values but not small or nans, make all vertices big.
++				// 3. If there are both big and small values, or nans, make all vertices zero.
++				GSVector4 uv_new = GSVector4::zero();
++				uv_new = uv_new.blend32(-large_val, small);
++				uv_new = uv_new.blend32(large_val, big);
++				uv_new = uv_new.blend32(GSVector4::zero(), (small & big) | nan);
++
++				const GSVector4 rewrite = (((small | big) & clamp_mask) | nan).xyxy(GSVector4::zero());
++
++				// If both S and T are rewritten, no point in keeping Q. Just set it to 1.0f;
++				if ((rewrite.mask() & 3) == 3)
++				{
++					for (int j = 0; j < n; j++)
++						stcq[j] = stcq[j].template insert32<0, 3>(GSVector4::m_one);
++				}
++
++				// Rewrite the fields that require it and write to the copy buffer.
++				for (int j = 0; j < n; j++)
++				{
++					// For sprites always use Q of second vertex.
++					const GSVector4 q = (primclass == GS_SPRITE_CLASS) ? stcq[1].wwww() : stcq[j].wwww();
++					stcq[j] = stcq[j].blend32(uv_new * q, rewrite);
++
++					vertex_copy[i + j].m[0] = GSVector4i::cast(stcq[j]);
++					vertex_copy[i + j].m[1] = vertex[index[i + j]].m[1];
++					index[i + j] = i + j;
++				}
++			}
++
++			// Swap the buffers and fix the counts.
++			std::swap(m_vertex->buff, m_vertex->buff_copy);
++			m_vertex->head = m_vertex->next = m_vertex->tail = m_index->tail;
++
++			// Recalculate ST min/max/eq in the vertex trace.
++			GSVector4 tmin = GSVector4::cxpr(FLT_MAX);
++			GSVector4 tmax = GSVector4::cxpr(-FLT_MAX);
++			for (int i = 0; i < count; i += n)
++			{
++				for (int j = 0; j < n; j++)
++				{
++					GSVector4 stcq = GSVector4::cast(GSVector4i(m_vertex->buff[i + j].m[0]));
++					const float q = (primclass == GS_SPRITE_CLASS) ? m_vertex->buff[i + 1].RGBAQ.Q : stcq.w;
++					stcq = (stcq / q).xyzw(stcq);
++
++					tmin = tmin.min(stcq);
++					tmax = tmax.max(stcq);
++				}
++			}
++			m_vt.m_min.t = tmin.xyww() * tsize;
++			m_vt.m_max.t = tmax.xyww() * tsize;
++			m_vt.m_eq.stq = (m_vt.m_min.t == m_vt.m_max.t).mask();
++
++			// Dump vertices if needed.
++			if (GSConfig.ShouldDump(s_n, g_perfmon.GetFrame()) && GSConfig.SaveInfo)
++			{
++				DumpVertices(GetDrawDumpPath("%05d_vertices_st_rewrite.txt", s_n));
++			}
++		}
++	}
++}
++
++void GSState::RewriteVerticesIfLargeST(const GSVector4& large_val, bool check_clamp_mode)
++{
++	switch (m_vt.m_primclass)
++	{
++		case GS_POINT_CLASS:
++			RewriteVerticesIfLargeSTImpl<GS_POINT_CLASS>(large_val, check_clamp_mode);
++			break;
++		case GS_LINE_CLASS:
++			RewriteVerticesIfLargeSTImpl<GS_LINE_CLASS>(large_val, check_clamp_mode);
++			break;
++		case GS_SPRITE_CLASS:
++			RewriteVerticesIfLargeSTImpl<GS_SPRITE_CLASS>(large_val, check_clamp_mode);
++			break;
++		case GS_TRIANGLE_CLASS:
++			RewriteVerticesIfLargeSTImpl<GS_TRIANGLE_CLASS>(large_val, check_clamp_mode);
++			break;
++		default:
++			pxFail("Invalid primclass"); // Impossible
++			break;
++	}
++}
++
+ // GSTransferBuffer
+ 
+ GSState::GSTransferBuffer::GSTransferBuffer()
+diff --git a/pcsx2/GS/GSState.h b/pcsx2/GS/GSState.h
+index f96fcc0..9dcff7a 100644
+--- a/pcsx2/GS/GSState.h
++++ b/pcsx2/GS/GSState.h
+@@ -544,6 +544,9 @@ public:
+ 	bool SpriteDrawWithoutGaps();
+ 	void CalculatePrimitiveCoversWithoutGaps();
+ 	GIFRegTEX0 GetTex0Layer(u32 lod);
++	template <u32 primclass>
++	void RewriteVerticesIfLargeSTImpl(const GSVector4& large_val, bool check_clamp_mode);
++	void RewriteVerticesIfLargeST(const GSVector4& large_val, bool check_clamp_mode);
+ };
+ 
+ // We put this in the header because of Multi-ISA.
+diff --git a/pcsx2/GS/Renderers/Common/GSDevice.cpp b/pcsx2/GS/Renderers/Common/GSDevice.cpp
+index 9653b99..b2c5704 100644
+--- a/pcsx2/GS/Renderers/Common/GSDevice.cpp
++++ b/pcsx2/GS/Renderers/Common/GSDevice.cpp
+@@ -916,6 +916,7 @@ void GSDevice::ClearCurrent()
+ 	delete m_weavebob;
+ 	delete m_blend;
+ 	delete m_mad;
++	delete m_film;
+ 	delete m_target_tmp;
+ 	delete m_cas;
+ 
+@@ -923,6 +924,7 @@ void GSDevice::ClearCurrent()
+ 	m_weavebob = nullptr;
+ 	m_blend = nullptr;
+ 	m_mad = nullptr;
++	m_film = nullptr;
+ 	m_target_tmp = nullptr;
+ 	m_cas = nullptr;
+ }
+@@ -935,13 +937,13 @@ void GSDevice::Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, con
+ 	m_current = m_merge;
+ }
+ 
+-void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffset)
++void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffset, float film_scale)
+ {
+ 	static int bufIdx = 0;
+ 	float offset = yoffset * static_cast<float>(field);
+ 	offset = GSConfig.DisableInterlaceOffset ? 0.0f : offset;
+ 
+-	auto do_interlace = [this](GSTexture* sTex, GSTexture* dTex, ShaderInterlace shader, Filter filter, float yoffset, int bufIdx) {
++	auto do_interlace = [this, film_scale](GSTexture* sTex, GSTexture* dTex, ShaderInterlace shader, Filter filter, float yoffset, int bufIdx) {
+ 		const GSVector2i ds_i = dTex->GetSize();
+ 		const GSVector2 ds = GSVector2(static_cast<float>(ds_i.x), static_cast<float>(ds_i.y));
+ 
+@@ -959,7 +961,7 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
+ 		}
+ 
+ 		const InterlaceConstantBuffer cb = {
+-			GSVector4(static_cast<float>(bufIdx), 1.0f / ds.y, ds.y, MAD_SENSITIVITY)
++			GSVector4(static_cast<float>(bufIdx), 1.0f / ds.y, (film_scale > 0.0f && shader == ShaderInterlace::MAD_RECONSTRUCT) ? 0.0f : ds.y, MAD_SENSITIVITY)
+ 		};
+ 
+ 		GL_PUSH("DoInterlace %dx%d Shader:%d Filter:%d", ds_i.x, ds_i.y, static_cast<int>(shader), filter);
+@@ -991,6 +993,19 @@ void GSDevice::Interlace(const GSVector2i& ds, int field, int mode, float yoffse
+ 			bufIdx &= ~1;
+ 			bufIdx |= field;
+ 			bufIdx &= 3;
++			if (film_scale > 0.0f)
++			{
++				// SystemStation: joined at the picture's own size, where a line is a line, and enlarged after
++				const GSVector2i own(static_cast<int>(ds.x / film_scale + 0.5f), static_cast<int>(ds.y / film_scale + 0.5f));
++				ResizeRenderTarget(&m_mad, own.x, own.y * 2, true, false);
++				do_interlace(m_merge, m_mad, ShaderInterlace::MAD_BUFFER, Nearest, 0, bufIdx);
++				ResizeRenderTarget(&m_film, own.x, own.y, true, false);
++				do_interlace(m_mad, m_film, ShaderInterlace::MAD_RECONSTRUCT, Nearest, 0, bufIdx);
++				ResizeRenderTarget(&m_weavebob, ds.x, ds.y, true, false);
++				do_interlace(m_film, m_weavebob, ShaderInterlace::FILM_ENLARGE, Nearest, 0, 0);
++				m_current = m_weavebob;
++				break;
++			}
+ 			ResizeRenderTarget(&m_mad, ds.x, ds.y * 2.0f, true, false);
+ 			do_interlace(m_merge, m_mad, ShaderInterlace::MAD_BUFFER, Nearest, offset, bufIdx);
+ 			ResizeRenderTarget(&m_weavebob, ds.x, ds.y, true, false);
+diff --git a/pcsx2/GS/Renderers/Common/GSDevice.h b/pcsx2/GS/Renderers/Common/GSDevice.h
+index f3d90eb..d737cf3 100644
+--- a/pcsx2/GS/Renderers/Common/GSDevice.h
++++ b/pcsx2/GS/Renderers/Common/GSDevice.h
+@@ -90,6 +90,7 @@ enum class ShaderInterlace
+ 	BLEND = 2,
+ 	MAD_BUFFER = 3,
+ 	MAD_RECONSTRUCT = 4,
++	FILM_ENLARGE = 5, // SystemStation
+ 	Count
+ };
+ 
+@@ -1452,7 +1453,7 @@ private:
+ 	static const std::array<HWBlend, 3*3*3*3> m_blendMap;
+ 
+ protected:
+-	static constexpr int NUM_INTERLACE_SHADERS = 5;
++	static constexpr int NUM_INTERLACE_SHADERS = 6;
+ 	static constexpr float MAD_SENSITIVITY = 0.08f;
+ 	static constexpr u32 MAX_POOLED_TARGETS = 300;
+ 	static constexpr u32 MAX_TARGET_AGE = 20;
+@@ -1470,6 +1471,7 @@ protected:
+ 	GSTexture* m_weavebob = nullptr;
+ 	GSTexture* m_blend = nullptr;
+ 	GSTexture* m_mad = nullptr;
++	GSTexture* m_film = nullptr; // SystemStation: a film's picture at its own size
+ 	GSTexture* m_target_tmp = nullptr;
+ 	GSTexture* m_current = nullptr;
+ 	GSTexture* m_cas = nullptr;
+@@ -1680,7 +1682,8 @@ public:
+ 
+ 	void ClearCurrent();
+ 	void Merge(GSTexture* sTex[3], GSVector4* sRect, GSVector4* dRect, const GSVector2i& fs, const GSRegPMODE& PMODE, const GSRegEXTBUF& EXTBUF, u32 c);
+-	void Interlace(const GSVector2i& ds, int field, int mode, float yoffset);
++	/// SystemStation: film_scale is how many lines of the texture one line of a film's picture is; 0: not a film
++	void Interlace(const GSVector2i& ds, int field, int mode, float yoffset, float film_scale = 0.0f);
+ 	void FXAA();
+ 	void ShadeBoost();
+ 	void Resize(int width, int height);
+diff --git a/pcsx2/GS/Renderers/Common/GSRenderer.cpp b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+index e8add6c..4478d9c 100644
+--- a/pcsx2/GS/Renderers/Common/GSRenderer.cpp
++++ b/pcsx2/GS/Renderers/Common/GSRenderer.cpp
+@@ -247,7 +247,11 @@ bool GSRenderer::Merge(int field)
+ 	{
+ 		const float offset = is_bob ? (tex[1] ? tex_scale[1] : tex_scale[0]) : 0.0f;
+ 
+-		g_gs_device->Interlace(fs, field ^ field2, mode, offset);
++		// SystemStation: whole pictures that hold two fields (Time Crisis 3's films) are joined by the picture's own lines, not
++		// by the texture's, where one is several of them. A game's own setting only: other games' whole pictures seldom do.
++		const bool film = mode == 3 && !m_regs->SMODE2.FFMD && GSConfig.InterlaceMode >= GSInterlaceMode::AdaptiveTFF;
++
++		g_gs_device->Interlace(fs, field ^ field2, mode, offset, film ? GetUpscaleMultiplier() : 0.0f);
+ 	}
+ 
+ 	if (GSConfig.ShadeBoost)
+diff --git a/pcsx2/GS/Renderers/HW/GSHwHack.cpp b/pcsx2/GS/Renderers/HW/GSHwHack.cpp
+index 6de0219..8c1bec7 100644
+--- a/pcsx2/GS/Renderers/HW/GSHwHack.cpp
++++ b/pcsx2/GS/Renderers/HW/GSHwHack.cpp
+@@ -421,6 +421,65 @@ bool GSHwHack::GSC_SandGrainGames(GSRendererHW& r, int& skip)
+ 	return true;
+ }
+ 
++bool GSHwHack::GSC_TaikoGames(GSRendererHW& r, int& skip)
++{
++	// Each picture is brightened at the end through a colour table, a page (64x32) at a time: red, green and blue are read
++	// from the page as PSMT8 through the table into a page at the end of memory, two draws each, and another copies that page
++	// back. 150 pages are about 1000 draws and 300 render passes a frame, too slow when upscaled, and only the first page came out
++	// brightened. So the first page's draws do the whole picture's red, green and blue here, and the rest are skipped.
++	static u32 s_base = 0, s_end = 0, s_temp = 0; // the picture's blocks and the page's; s_end 0: not in a pass
++	static u32 s_done = 0; // the colours done, a bit each, until the first page's copy back
++
++	if (skip != 0 || r.PRIM->PRIM != GS_SPRITE || !RTME || RFPSM != PSMCT32)
++		return true;
++
++	const bool in_pass = (s_end != 0);
++	if (in_pass && RTPSM == PSMCT32 && RTBP0 == s_temp && RFBMSK == 0xFF000000 && RFBP >= s_base && RFBP < s_end)
++	{
++		s_done = 0; // the page's copy back
++		skip = 1;
++		return true;
++	}
++
++	const int channel = (RFBMSK == 0xFFFFFF00) ? 0 : (RFBMSK == 0xFFFF00FF) ? 1 : (RFBMSK == 0xFF00FFFF) ? 2 : -1;
++	if (channel < 0 || RTPSM != PSMT8 || RTBW != 2 || RFBW != 1)
++		return true;
++
++	if (in_pass && RFBP == s_temp && RTBP0 < s_end && (RTBP0 > s_base || (RTBP0 == s_base && (s_done & (1u << channel)))))
++	{
++		skip = 1;
++		return true;
++	}
++
++	s_end = 0;
++	GSTextureCache::Target* rt = g_texture_cache->LookupDrawTarget(GIFRegTEX0::Create(RTBP0, 10, PSMCT32), GSVector2i(1, 1),
++		r.GetTextureScaleFactor(), GSTextureCache::RenderTarget);
++	if (!rt || rt->m_TEX0.TBP0 != RTBP0 || rt->m_TEX0.TBW != 10 || rt->m_valid.width() < 640)
++		return true;
++
++	r.m_mem.m_clut.Read32(RTEX0, r.m_draw_env->TEXA);
++	const std::shared_ptr<GSTextureCache::Palette> palette =
++		g_texture_cache->LookupPaletteObject(r.m_mem.m_clut, GSLocalMemory::m_psm[RTPSM].pal, true);
++	if (!palette)
++		return true;
++
++	GSHWDrawConfig& config = r.BeginHLEHardwareDraw(
++		rt->GetTexture(), nullptr, rt->GetScale(), rt->GetTexture(), rt->GetScale(), rt->GetUnscaledRect());
++	config.pal = palette->GetPaletteGSTexture();
++	config.ps.channel = (channel == 0) ? ChannelFetch_RED : (channel == 1) ? ChannelFetch_GREEN : ChannelFetch_BLUE;
++	config.colormask.wrgba = 1 << channel;
++	config.ps.tfx = TFX_DECAL;
++	config.ps.tcc = true;
++	r.EndHLEHardwareDraw(true);
++
++	s_base = RTBP0;
++	s_end = RTBP0 + ((rt->m_valid.w + 31) / 32) * 10 * GS_BLOCKS_PER_PAGE;
++	s_temp = RFBP;
++	s_done |= 1u << channel;
++	skip = 1;
++	return true;
++}
++
+ bool GSHwHack::GSC_BurnoutGames(GSRendererHW& r, int& skip)
+ {
+ 	// Burnout has a... creative way of achieving its bloom effect, to avoid horizontal page breaks.
+@@ -1465,6 +1524,7 @@ const GSHwHack::Entry<GSRendererHW::GSC_Ptr> GSHwHack::s_get_skip_count_function
+ 	// Channel Effect
+ 	CRC_F(GSC_NamcoGames),
+ 	CRC_F(GSC_SandGrainGames),
++	CRC_F(GSC_TaikoGames),
+ 
+ 	// Depth Issue
+ 	CRC_F(GSC_BurnoutGames),
+diff --git a/pcsx2/GS/Renderers/HW/GSHwHack.h b/pcsx2/GS/Renderers/HW/GSHwHack.h
+index f0716a5..9b57dd3 100644
+--- a/pcsx2/GS/Renderers/HW/GSHwHack.h
++++ b/pcsx2/GS/Renderers/HW/GSHwHack.h
+@@ -14,6 +14,7 @@ public:
+ 	static bool GSC_DTGames(GSRendererHW& r, int& skip);
+ 	static bool GSC_NamcoGames(GSRendererHW& r, int& skip);
+ 	static bool GSC_SandGrainGames(GSRendererHW& r, int& skip);
++	static bool GSC_TaikoGames(GSRendererHW& r, int& skip);
+ 	static bool GSC_BurnoutGames(GSRendererHW& r, int& skip);
+ 	static bool GSC_BlackAndBurnoutSky(GSRendererHW& r, int& skip);
+ 	static bool GSC_MidnightClub3(GSRendererHW& r, int& skip);
+diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+index bf318fa..f2b732e 100644
+--- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
++++ b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
+@@ -2898,6 +2898,15 @@ void GSRendererHW::Draw()
+ 	// First pass texture shuffle detection using context/vertices.
+ 	DetectTextureShuffle();
+ 
++	// Ridge Racer V and Destruction Derby Arena have large ST coordinates in reflection map draws that cause
++	// speckled artifacts on cars. Detect and rewrite such vertices here.
++	if (GSConfig.UserHacks_RewriteLargeSTCoords)
++	{
++		// The threshold is chosen to be low enough to fix the artifacts in Ridge Racer V and Destruction Derby Arena
++		// while not breaking anything.
++		RewriteVerticesIfLargeST(GSVector4::cxpr(16.0f), false);
++	}
++
+ 	// When the format is 24bit (Z or C), DATE ceases to function.
+ 	// It was believed that in 24bit mode all pixels pass because alpha doesn't exist
+ 	// however after testing this on a PS2 it turns out nothing passes, it ignores the draw.
+@@ -7894,6 +7903,44 @@ __ri static constexpr u8 EffectiveClamp(u8 clamp, bool has_region)
+ 	return (clamp >= CLAMP_REGION_CLAMP && has_region) ? (clamp ^ 3) : clamp;
+ }
+ 
++// SystemStation: a picture cut into sprites, each with its own part of the texture (Pride GP 2003's films, 16 texels wide, and
++// logos). At the PS2's own resolution the filter never reads past a part's last texel; above it, it blends in whatever lies
++// beyond, a line at each sprite's edge. The part is kept to, where every sprite of the draw shows the same one.
++void GSRendererHW::KeepSpriteInTexels(const GSTextureCache::Source* tex)
++{
++	if (GSConfig.UserHacks_RoundSprite < 2 || !PRIM->FST || m_vt.m_primclass != GS_SPRITE_CLASS || !m_vt.IsLinear() ||
++		tex->m_target || m_channel_shuffle || m_texture_shuffle || GetUpscaleMultiplier() <= 1.0f)
++		return;
++	const GSVertex* const v = m_vertex->buff;
++	const u16* const index = m_index->buff;
++	const auto part = [&](auto at, int size, int* first, int* last) {
++		const int a = at(v[index[0]]), b = at(v[index[1]]);
++		for (u32 i = 2; i + 1 < m_index->tail; i += 2)
++		{
++			if (at(v[index[i]]) != a || at(v[index[i + 1]]) != b)
++				return false;
++		}
++		*first = std::min(a, b) >> 4;
++		*last = ((std::max(a, b) + 15) >> 4) - 1;
++		return *first < *last && *last < size;
++	};
++	int first, last;
++	if (m_cached_ctx.CLAMP.WMS < CLAMP_REGION_CLAMP &&
++		part([](const GSVertex& vertex) { return static_cast<int>(vertex.U); }, 1 << m_cached_ctx.TEX0.TW, &first, &last))
++	{
++		m_cached_ctx.CLAMP.WMS = CLAMP_REGION_CLAMP;
++		m_cached_ctx.CLAMP.MINU = first;
++		m_cached_ctx.CLAMP.MAXU = last;
++	}
++	if (m_cached_ctx.CLAMP.WMT < CLAMP_REGION_CLAMP &&
++		part([](const GSVertex& vertex) { return static_cast<int>(vertex.V); }, 1 << m_cached_ctx.TEX0.TH, &first, &last))
++	{
++		m_cached_ctx.CLAMP.WMT = CLAMP_REGION_CLAMP;
++		m_cached_ctx.CLAMP.MINV = first;
++		m_cached_ctx.CLAMP.MAXV = last;
++	}
++}
++
+ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds, GSTextureCache::Source* tex,
+ 	const TextureMinMaxResult& tmm, GSDevice::RecycledTexture& src_copy)
+ {
+@@ -9318,7 +9365,10 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
+ 	GSDevice::RecycledTexture tex_copy;
+ 	if (tex)
+ 	{
++		const GIFRegCLAMP clamp = m_cached_ctx.CLAMP;
++		KeepSpriteInTexels(tex);
+ 		EmulateTextureSampler(rt, ds, tex, tmm, tex_copy);
++		m_cached_ctx.CLAMP = clamp;
+ 	}
+ 	else
+ 	{
+diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.h b/pcsx2/GS/Renderers/HW/GSRendererHW.h
+index 13a677c..221091b 100644
+--- a/pcsx2/GS/Renderers/HW/GSRendererHW.h
++++ b/pcsx2/GS/Renderers/HW/GSRendererHW.h
+@@ -223,6 +223,7 @@ private:
+ 		bool can_scale_rt_alpha, bool& new_rt_alpha_scale);
+ 	void CleanupDraw(bool invalidate_temp_src);
+ 
++	void KeepSpriteInTexels(const GSTextureCache::Source* tex);
+ 	void EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
+ 		GSTextureCache::Source* tex, const TextureMinMaxResult& tmm, GSDevice::RecycledTexture& src_copy);
+ 	void HandleTextureHazards(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
+diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+index fed43ab..ccf7f5d 100644
+--- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "GS/GS.h"
+ #include "GS/GSGL.h"
+ #include "GS/GSPerfMon.h"
+@@ -11,6 +14,13 @@
+ #include "GS/Renderers/Vulkan/VKSwapChain.h"
+ #include "GS/Renderers/Common/GSDevice.h"
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "PipelineList.h"
++#include "VulkanHost.h"
++#include "common/Timer.h"
++#include <atomic>
++#endif
++
+ #include "BuildVersion.h"
+ #include "Host.h"
+ #include "ImGui/ImGuiManager.h"
+@@ -400,6 +410,17 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
+ 	if (enable_surface && !SupportsExtension(VK_KHR_SWAPCHAIN_EXTENSION_NAME, true))
+ 		return false;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	// The host's screen uses the device too
++	u32 host_extension_count;
++	const char** const host_extensions = VulkanHost::GetExtensions(&host_extension_count);
++	for (u32 i = 0; i < host_extension_count; i++)
++	{
++		if (!SupportsExtension(host_extensions[i], true))
++			return false;
++	}
++#endif
++
+ 	// Required extensions.
+ 	for (const char* extension_name : s_required_device_extensions)
+ 	{
+@@ -409,8 +430,10 @@ bool GSDeviceVK::SelectDeviceExtensions(ExtensionList* extension_list, bool enab
+ 
+ 	m_optional_extensions.vk_ext_provoking_vertex = SupportsExtension(VK_EXT_PROVOKING_VERTEX_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_memory_budget = SupportsExtension(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME, false);
++#ifndef PCSX2X6_LIBRETRO // (for the spinning above)
+ 	m_optional_extensions.vk_ext_calibrated_timestamps =
+ 		SupportsExtension(VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME, false);
++#endif
+ 	m_optional_extensions.vk_ext_rasterization_order_attachment_access =
+ 		SupportsExtension(VK_EXT_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_EXTENSION_NAME, false);
+ 	m_optional_extensions.vk_ext_attachment_feedback_loop_layout =
+@@ -537,6 +560,12 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
+ 		if (!(queue_family_properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT))
+ 			break; // Async compute queue, definitely pick this one
+ 	}
++#ifdef PCSX2X6_LIBRETRO
++	// one queue, the host's too. The other is for keeping a GPU busy between readbacks, an option that isn't offered, and
++	// on the PS5's driver each of its clock calibrations is a submission (PS5SX2 leaves it out too)
++	m_spin_queue_family_index = queue_family_count;
++	spin_queue_index = 0;
++#endif
+ 	if (m_graphics_queue_family_index == queue_family_count)
+ 	{
+ 		Console.Error("VK: Failed to find an acceptable graphics queue.");
+@@ -665,7 +694,14 @@ bool GSDeviceVK::CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer
+ 		Vulkan::AddPointerToChain(&device_info, &fragment_shader_interlock_ext_feature);
+ 	}
+ 
++#ifdef PCSX2X6_LIBRETRO
++	// Made once (CreateHostDevice), with these same extensions and features; the renderer opens on it, and again after
++	// a reset of the board
++	m_device = VulkanHost::GetDevice();
++	VkResult res = (m_device != VK_NULL_HANDLE) ? VK_SUCCESS : vkCreateDevice(m_physical_device, &device_info, nullptr, &m_device);
++#else
+ 	VkResult res = vkCreateDevice(m_physical_device, &device_info, nullptr, &m_device);
++#endif
+ 	if (res != VK_SUCCESS)
+ 	{
+ 		LOG_VULKAN_ERROR(res, "vkCreateDevice failed: ");
+@@ -1106,6 +1142,9 @@ void GSDeviceVK::WaitForFenceCounter(u64 fence_counter)
+ 
+ void GSDeviceVK::WaitForGPUIdle()
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const VulkanHost::QueueLock lock;
++#endif
+ 	vkDeviceWaitIdle(m_device);
+ }
+ 
+@@ -1278,7 +1317,14 @@ void GSDeviceVK::SubmitCommandBuffer(VKSwapChain* present_swap_chain)
+ 		submit_info.pSignalSemaphores = &m_spin_resources[m_current_frame].semaphore;
+ 	}
+ 
++#ifdef PCSX2X6_LIBRETRO
++	{
++		const VulkanHost::QueueLock lock;
++		res = vkQueueSubmit(m_graphics_queue, 1, &submit_info, resources.fence);
++	}
++#else
+ 	res = vkQueueSubmit(m_graphics_queue, 1, &submit_info, resources.fence);
++#endif
+ 	if (res != VK_SUCCESS)
+ 	{
+ 		LOG_VULKAN_ERROR(res, "vkQueueSubmit failed: ");
+@@ -1950,6 +1996,9 @@ void GSDeviceVK::SubmitSpinCommand(u32 index, u32 cycles)
+ 		submit_info.pWaitSemaphores = &resources.semaphore;
+ 		submit_info.pWaitDstStageMask = sema_waits;
+ 	}
++#ifdef PCSX2X6_LIBRETRO
++	const VulkanHost::QueueLock lock; // it may be the graphics queue
++#endif
+ 	vkQueueSubmit(m_spin_queue, 1, &submit_info, resources.fence);
+ 	resources.in_progress = true;
+ 	resources.cycles = cycles;
+@@ -2170,6 +2219,10 @@ bool GSDeviceVK::Create(GSVSyncMode vsync_mode, bool allow_present_throttle)
+ 	if (!CompileImGuiPipeline())
+ 		return false;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	MakeKnownPipelines();
++#endif
++
+ 	InitializeState();
+ 	return true;
+ }
+@@ -2188,12 +2241,32 @@ void GSDeviceVK::Destroy()
+ 	}
+ 
+ 	m_swap_chain.reset();
++#ifdef PCSX2X6_LIBRETRO
++	if (m_save_thread.joinable())
++		m_save_thread.join();
++	PipelineList::Save();
++	if (m_device != VK_NULL_HANDLE)
++	{
++		for (std::unique_ptr<GSTextureVK>& picture : m_host_pictures)
++		{
++			if (picture)
++				picture->Destroy(false);
++			picture.reset();
++		}
++	}
++#endif
+ 
+ 	DestroySpinResources();
+ 	DestroyResources();
+ 
+ 	VKShaderCache::Destroy();
+ 
++#ifdef PCSX2X6_LIBRETRO
++	// the host's
++	m_device = VK_NULL_HANDLE;
++	m_instance = VK_NULL_HANDLE;
++#endif
++
+ 	if (m_device != VK_NULL_HANDLE)
+ 		vkDestroyDevice(m_device, nullptr);
+ 
+@@ -2360,6 +2433,12 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
+ 	if (frame_skip)
+ 		return PresentResult::FrameSkipped;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	// PresentRect draws to a picture of the frame's own size, outside any render pass of the present
++	m_host_picture = NO_HOST_PICTURE;
++	return PresentResult::OK;
++#endif
++
+ 	// If we're running surfaceless, kick the command buffer so we don't run out of descriptors.
+ 	if (!m_swap_chain)
+ 	{
+@@ -2437,8 +2516,83 @@ GSDevice::PresentResult GSDeviceVK::BeginPresent(bool frame_skip)
+ 	return PresentResult::OK;
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++GSTextureVK* GSDeviceVK::GetHostPicture(int width, int height)
++{
++	u32 index;
++	VkImage image;
++	if (!VulkanHost::GetPicture(width, height, &index, &image))
++		return nullptr;
++
++	std::unique_ptr<GSTextureVK>& picture = m_host_pictures[index];
++	if (!picture || picture->GetImage() != image || picture->GetSize() != GSVector2i(width, height))
++	{
++		if (picture)
++			picture->Destroy(true);
++		picture = GSTextureVK::Adopt(image, GSTexture::Type::RenderTarget, GSTexture::Format::Color, width, height, 1,
++			VulkanHost::PICTURE_FORMAT);
++		if (!picture)
++			return nullptr;
++	}
++
++	// drawn whole each time; the barrier from "undefined" waits for all that was submitted, the host's reading too
++	picture->OverrideImageLayout(GSTextureVK::Layout::Undefined);
++	picture->SetState(GSTexture::State::Invalidated);
++	m_host_picture = index;
++	return picture.get();
++}
++
++// Until one is seen that isn't black, for the host's loading card and the log: a small copy is read back, now and then
++void GSDeviceVK::CheckHostPicture(GSTextureVK* picture)
++{
++	static constexpr int WIDTH = 64, HEIGHT = 48;
++	static u32 presents = 0;
++	if (VulkanHost::PictureSeen() || (presents++ % 8) != 0)
++		return;
++
++	GSTexture* const small = CreateRenderTarget(WIDTH, HEIGHT, GSTexture::Format::Color, false);
++	std::unique_ptr<GSDownloadTexture> download = CreateDownloadTexture(WIDTH, HEIGHT, GSTexture::Format::Color);
++	const GSVector4i rect(0, 0, WIDTH, HEIGHT);
++	if (small && download)
++	{
++		StretchRect(picture, GSVector4(0.0f, 0.0f, 1.0f, 1.0f), small, GSVector4(rect), ShaderConvert::COPY, Biln);
++		download->CopyFromTexture(rect, small, rect, 0, true);
++		download->Flush();
++		if (download->Map(rect))
++		{
++			VulkanHost::CheckPicture(reinterpret_cast<const u32*>(download->GetMapPointer()), WIDTH, HEIGHT,
++				download->GetMapPitch() / sizeof(u32));
++			download->Unmap();
++		}
++	}
++	if (small)
++		Recycle(small);
++}
++#endif
++
+ void GSDeviceVK::EndPresent()
+ {
++#ifdef PCSX2X6_LIBRETRO
++	ImGui::Render(); // ends its frame; the host draws its own messages
++	EndRenderPass();
++	if (m_host_picture != NO_HOST_PICTURE)
++	{
++		GSTextureVK* const picture = m_host_pictures[m_host_picture].get();
++		CheckHostPicture(picture);
++		picture->TransitionToLayout(GSTextureVK::Layout::ShaderReadOnly);
++	}
++	ExecuteCommandBuffer(false);
++	InvalidateCachedState();
++	if (m_host_picture != NO_HOST_PICTURE && !m_last_submit_failed)
++		VulkanHost::PictureDone(m_host_picture);
++	if (m_new_pipeline_time != 0 &&
++		Common::Timer::ConvertValueToSeconds(Common::Timer::GetCurrentValue() - m_new_pipeline_time) >= 3.0)
++	{
++		SavePipelines();
++	}
++	return;
++#endif
++
+ 	RenderImGui();
+ 
+ 	VkCommandBuffer cmdbuffer = GetCurrentCommandBuffer();
+@@ -2535,6 +2689,39 @@ void GSDeviceVK::InsertDebugMessage(DebugMessageCategory category, const char* f
+ #endif
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++VkDevice VulkanHost::CreateDevice(VkQueue* queue, u32* queue_family, std::string* name)
++{
++	return GSDeviceVK::CreateHostDevice(queue, queue_family, name);
++}
++
++VkDevice GSDeviceVK::CreateHostDevice(VkQueue* queue, u32* queue_family, std::string* name)
++{
++	Error error;
++	if (!Vulkan::LoadVulkanLibrary(&error))
++		return VK_NULL_HANDLE;
++
++	// a renderer that never opens: only its choice of extensions and features is wanted
++	GSDeviceVK device;
++	device.m_instance = VulkanHost::GetInstance();
++	device.m_physical_device = VulkanHost::GetGPU();
++	VkDevice made = VK_NULL_HANDLE;
++	if (Vulkan::LoadVulkanInstanceFunctions(device.m_instance))
++	{
++		vkGetPhysicalDeviceProperties(device.m_physical_device, &device.m_device_properties);
++		*name = device.m_device_properties.deviceName;
++		if (device.CreateDevice(VK_NULL_HANDLE, false))
++		{
++			made = device.m_device;
++			*queue = device.m_graphics_queue;
++			*queue_family = device.m_graphics_queue_family_index;
++		}
++	}
++	Vulkan::UnloadVulkanLibrary();
++	return made;
++}
++#endif
++
+ bool GSDeviceVK::CreateDeviceAndSwapChain()
+ {
+ 	std::unique_lock lock(s_instance_mutex);
+@@ -2552,6 +2739,15 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
+ 	if (!AcquireWindow(true))
+ 		return false;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	m_instance = VulkanHost::GetInstance();
++	m_physical_device = VulkanHost::GetGPU();
++	if (VulkanHost::GetDevice() == VK_NULL_HANDLE || !Vulkan::LoadVulkanInstanceFunctions(m_instance))
++	{
++		Host::ReportErrorAsync("Error", "The host's Vulkan can't be used.");
++		return false;
++	}
++#else
+ 	m_instance = CreateVulkanInstance(m_window_info, &m_optional_extensions, enable_debug_utils, enable_validation_layer);
+ 	if (m_instance == VK_NULL_HANDLE)
+ 	{
+@@ -2609,6 +2805,7 @@ bool GSDeviceVK::CreateDeviceAndSwapChain()
+ 		INFO_LOG("{} GPU requested, using first ({})", is_default_gpu ? "Default" : "No", gpus[0].second.name);
+ 		m_physical_device = gpus[0].first;
+ 	}
++#endif
+ 
+ 	// Read device physical memory properties, we need it for allocating buffers
+ 	vkGetPhysicalDeviceProperties(m_physical_device, &m_device_properties);
+@@ -2969,6 +3166,19 @@ void GSDeviceVK::DoStretchRect(GSTexture* sTex, const GSVector4& sRect, const GS
+ void GSDeviceVK::PresentRect(GSTexture* sTex, const GSVector4& sRect, GSTexture* dTex, const GSVector4& dRect,
+ 	PresentShader shader, float shaderTime, Filter filter)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	if (!dTex)
++	{
++		// the frame as it was drawn, at its own size: the host scales it and has its own filters
++		const GSVector4i from(sRect * GSVector4(sTex->GetSize()).xyxy() + GSVector4(0.5f));
++		const GSVector4i rect(0, 0, from.width(), from.height());
++		GSTextureVK* const picture = rect.rempty() ? nullptr : GetHostPicture(rect.z, rect.w);
++		if (picture)
++			PresentRect(sTex, sRect, picture, GSVector4(rect), PresentShader::COPY, shaderTime, Nearest);
++		return;
++	}
++#endif
++
+ 	DisplayConstantBuffer cb;
+ 	cb.SetSource(sRect, sTex->GetSize());
+ 	cb.SetTarget(dRect, dTex ? dTex->GetSize() : GSVector2i(GetWindowWidth(), GetWindowHeight()));
+@@ -4927,7 +5137,7 @@ VkShaderModule GSDeviceVK::GetTFXFragmentShader(const GSHWDrawConfig::PSSelector
+ 	return mod;
+ }
+ 
+-VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
++bool GSDeviceVK::SetTFXPipeline(const PipelineSelector& p, Vulkan::GraphicsPipelineBuilder& gpb)
+ {
+ 	static constexpr std::array<VkPrimitiveTopology, 3> topology_lookup = {{
+ 		VK_PRIMITIVE_TOPOLOGY_POINT_LIST, // Point
+@@ -4947,9 +5157,8 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
+ 	VkShaderModule vs = GetTFXVertexShader(p.vs);
+ 	VkShaderModule fs = GetTFXFragmentShader(pps);
+ 	if (vs == VK_NULL_HANDLE || fs == VK_NULL_HANDLE)
+-		return VK_NULL_HANDLE;
++		return false;
+ 
+-	Vulkan::GraphicsPipelineBuilder gpb;
+ 	SetPipelineProvokingVertex(m_features, gpb);
+ 
+ 	// Common state
+@@ -5044,6 +5253,18 @@ VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
+ 	if (m_features.framebuffer_fetch && p.IsRTFeedbackLoop())
+ 		gpb.AddBlendFlags(VK_PIPELINE_COLOR_BLEND_STATE_CREATE_RASTERIZATION_ORDER_ATTACHMENT_ACCESS_BIT_EXT);
+ 
++	return true;
++}
++
++VkPipeline GSDeviceVK::CreateTFXPipeline(const PipelineSelector& p)
++{
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::pipelines);
++#endif
++	Vulkan::GraphicsPipelineBuilder gpb;
++	if (!SetTFXPipeline(p, gpb))
++		return VK_NULL_HANDLE;
++
+ 	VkPipeline pipeline = gpb.Create(m_device, g_vulkan_shader_cache->GetPipelineCache(true));
+ 	if (pipeline)
+ 	{
+@@ -5062,9 +5283,81 @@ VkPipeline GSDeviceVK::GetTFXPipeline(const PipelineSelector& p)
+ 
+ 	VkPipeline pipeline = CreateTFXPipeline(p);
+ 	m_tfx_pipelines.emplace(p, pipeline);
++#ifdef PCSX2X6_LIBRETRO
++	if (pipeline != VK_NULL_HANDLE)
++	{
++		PipelineList::Add(std::bit_cast<PipelineList::Entry>(p));
++		m_new_pipeline_time = Common::Timer::GetCurrentValue();
++	}
++#endif
+ 	return pipeline;
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++void GSDeviceVK::MakeKnownPipelines()
++{
++	struct Job
++	{
++		PipelineSelector selector;
++		Vulkan::GraphicsPipelineBuilder builder; // (points into itself, so it stays where it is)
++		VkPipeline pipeline = VK_NULL_HANDLE;
++	};
++
++	// The compiler sets its own tables up for its first shader (170 ms on a PS5), which would otherwise be the first one
++	// that isn't in the cache, in the middle of play
++	Common::Timer timer;
++	const bool compiler_ready = VKShaderCache::PrepareCompiler();
++	Console.WriteLn("The shader compiler was %s in %.0f ms", compiler_ready ? "made ready" : "not ready",
++		timer.GetTimeMillisecondsAndReset());
++
++	// Shaders and render passes on this thread: their tables are its own
++	std::vector<std::unique_ptr<Job>> jobs;
++	for (const PipelineList::Entry& entry : PipelineList::Load())
++	{
++		auto job = std::make_unique<Job>();
++		std::memcpy(&job->selector, entry.data(), sizeof(job->selector));
++		if (!m_tfx_pipelines.contains(job->selector) && SetTFXPipeline(job->selector, job->builder))
++			jobs.push_back(std::move(job));
++	}
++	if (jobs.empty())
++		return;
++	const double shaders_ms = timer.GetTimeMilliseconds();
++
++	const VkPipelineCache cache = g_vulkan_shader_cache->GetPipelineCache(true);
++	std::atomic<size_t> next{0};
++	const auto work = [&] {
++		for (size_t i; (i = next.fetch_add(1)) < jobs.size();)
++			jobs[i]->pipeline = jobs[i]->builder.Create(m_device, cache, false);
++	};
++	std::array<std::thread, 5> threads;
++	for (std::thread& thread : threads)
++		thread = std::thread(work);
++	work();
++	for (std::thread& thread : threads)
++		thread.join();
++
++	for (const std::unique_ptr<Job>& job : jobs)
++	{
++		if (job->pipeline != VK_NULL_HANDLE)
++			m_tfx_pipelines.emplace(job->selector, job->pipeline);
++	}
++	Console.WriteLn("%zu GPU pipelines known from earlier made in %.0f ms, %.0f of them for the shaders", jobs.size(),
++		timer.GetTimeMilliseconds(), shaders_ms);
++	m_new_pipeline_time = Common::Timer::GetCurrentValue(); // (the driver's cache may have grown)
++}
++
++void GSDeviceVK::SavePipelines()
++{
++	if (m_save_thread.joinable())
++		m_save_thread.join();
++	m_new_pipeline_time = 0;
++	m_save_thread = std::thread([] {
++		PipelineList::Save();
++		g_vulkan_shader_cache->FlushPipelineCache();
++	});
++}
++#endif
++
+ bool GSDeviceVK::BindDrawPipeline(const PipelineSelector& p)
+ {
+ 	VkPipeline pipeline = GetTFXPipeline(p);
+@@ -6376,12 +6669,15 @@ void GSDeviceVK::UpdateHWPipelineSelector(GSHWDrawConfig& config, PipelineSelect
+ 	pipe.ds = config.ds != nullptr && !config.ps.HasDepthROV();
+ 	pipe.line_width = config.line_expand;
+ 	pipe.feedback_loop_flags = FeedbackLoopFlag_None;
+-	if (m_features.texture_barrier && (config.require_one_barrier || config.require_full_barrier))
++	const bool has_barrier = (config.require_one_barrier || config.require_full_barrier);
++	// (with framebuffer fetch the renderer asks for no barrier, but the shader reads the render target all the same: the
++	// render pass must have it as an input. Without this Tekken 4's airport has a black floor.)
++	if (m_features.texture_barrier && (has_barrier || m_features.framebuffer_fetch))
+ 	{
+ 		if (config.IsFeedbackLoopRT(config.ps))
+ 			pipe.feedback_loop_flags |= FeedbackLoopFlag_ReadAndWriteRT;
+ 
+-		if (config.IsFeedbackLoopDepth(config.ps))
++		if (has_barrier && config.IsFeedbackLoopDepth(config.ps))
+ 			pipe.feedback_loop_flags |= FeedbackLoopFlag_ReadAndWriteDepth;
+ 	}
+ 	if (pipe.ds && !(pipe.feedback_loop_flags & FeedbackLoopFlag_ReadAndWriteDepth))
+diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
+index 647527f..63f4ce5 100644
+--- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
++++ b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.h
+@@ -23,6 +23,7 @@
+ #include <thread>
+ #include <vector>
+ 
++namespace Vulkan { class GraphicsPipelineBuilder; }
+ class VKSwapChain;
+ 
+ class GSDeviceVK final : public GSDevice
+@@ -396,6 +397,22 @@ public:
+ 
+ private:
+ 	std::unique_ptr<VKSwapChain> m_swap_chain;
++
++#ifdef PCSX2X6_LIBRETRO
++	// the libretro host's pictures (VulkanHost.h), and the one this frame is drawn to
++	std::array<std::unique_ptr<GSTextureVK>, 5> m_host_pictures;
++	static constexpr u32 NO_HOST_PICTURE = ~0u;
++	u32 m_host_picture = NO_HOST_PICTURE;
++	GSTextureVK* GetHostPicture(int width, int height);
++	void CheckHostPicture(GSTextureVK* picture);
++
++	// The pipelines the game used in earlier runs (PipelineList.h) are made at the start, on several threads. Those made
++	// in play are added to the list; it and the driver's cache are saved shortly after, on a thread.
++	void MakeKnownPipelines();
++	void SavePipelines();
++	u64 m_new_pipeline_time = 0; // 0: none since the last save
++	std::thread m_save_thread;
++#endif
+ 	bool m_resize_requested = false;
+ 	bool m_is_presenting = false;
+ 
+@@ -487,6 +504,8 @@ private:
+ 	VkShaderModule GetTFXVertexShader(GSHWDrawConfig::VSSelector sel);
+ 	VkShaderModule GetTFXFragmentShader(const GSHWDrawConfig::PSSelector& sel);
+ 	VkPipeline CreateTFXPipeline(const PipelineSelector& p);
++	/// Everything of a pipeline up to its creation. False when a shader doesn't compile.
++	bool SetTFXPipeline(const PipelineSelector& p, Vulkan::GraphicsPipelineBuilder& gpb);
+ 	VkPipeline GetTFXPipeline(const PipelineSelector& p);
+ 
+ 	VkShaderModule GetUtilityVertexShader(const std::string& source, const char* replace_main);
+@@ -533,6 +552,11 @@ public:
+ 	/// Returns true if Vulkan is suitable as a default for the devices in the system.
+ 	static bool IsSuitableDefaultRenderer();
+ 
++#ifdef PCSX2X6_LIBRETRO
++	/// The device for the libretro host and for this renderer, made on the host's GPU before the renderer opens.
++	static VkDevice CreateHostDevice(VkQueue* queue, u32* queue_family, std::string* name);
++#endif
++
+ 	__fi VkRenderPass GetTFXRenderPass(bool rt, bool ds, bool colclip, bool stencil, bool fbl, bool dsp,
+ 		VkAttachmentLoadOp rt_op, VkAttachmentLoadOp ds_op) const
+ 	{
+diff --git a/pcsx2/GS/Renderers/Vulkan/VKLoader.cpp b/pcsx2/GS/Renderers/Vulkan/VKLoader.cpp
+index e094dd9..5dbea9c 100644
+--- a/pcsx2/GS/Renderers/Vulkan/VKLoader.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/VKLoader.cpp
+@@ -36,6 +36,32 @@ void Vulkan::ResetVulkanLibraryFunctionPointers()
+ #undef VULKAN_MODULE_ENTRY_POINT
+ }
+ 
++#ifdef PCSX2X6_LIBRETRO
++// The libretro host's instance is used, and its loader (VulkanHost.h): no library is opened
++#include "VulkanHost.h"
++
++static bool s_vulkan_loaded = false;
++
++bool Vulkan::IsVulkanLibraryLoaded()
++{
++	return s_vulkan_loaded;
++}
++
++bool Vulkan::LoadVulkanLibrary(Error* error)
++{
++	vkGetInstanceProcAddr = VulkanHost::GetInstanceProcAddr();
++	s_vulkan_loaded = (vkGetInstanceProcAddr != nullptr);
++	if (!s_vulkan_loaded)
++		Error::SetStringView(error, "The host gave no Vulkan.");
++	return s_vulkan_loaded;
++}
++
++void Vulkan::UnloadVulkanLibrary()
++{
++	ResetVulkanLibraryFunctionPointers();
++	s_vulkan_loaded = false;
++}
++#else
+ static DynamicLibrary s_vulkan_library;
+ 
+ bool Vulkan::IsVulkanLibraryLoaded()
+@@ -92,6 +118,7 @@ void Vulkan::UnloadVulkanLibrary()
+ 	ResetVulkanLibraryFunctionPointers();
+ 	s_vulkan_library.Close();
+ }
++#endif
+ 
+ bool Vulkan::LoadVulkanInstanceFunctions(VkInstance instance)
+ {
+diff --git a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
+index 5f8b2ba..74ffa62 100644
+--- a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
++++ b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.cpp
+@@ -134,6 +134,18 @@ namespace dyn_shaderc
+ 
+ bool dyn_shaderc::Open()
+ {
++#ifdef PCSX2X6_STATIC_SHADERC
++	// linked in: a PS5 app has no shaderc library to open
++	if (s_compiler)
++		return true;
++
++#define LINK_FUNC(F) F = &::F;
++	SHADERC_FUNCTIONS(LINK_FUNC)
++#undef LINK_FUNC
++
++	s_compiler = shaderc_compiler_initialize();
++	return (s_compiler != nullptr);
++#else
+ 	if (s_library.IsOpen())
+ 		return true;
+ 
+@@ -172,6 +184,7 @@ bool dyn_shaderc::Open()
+ 
+ 	std::atexit(&dyn_shaderc::Close);
+ 	return true;
++#endif
+ }
+ 
+ void dyn_shaderc::Close()
+@@ -338,7 +351,8 @@ VkPipelineCache VKShaderCache::GetPipelineCache(bool set_dirty /*= true*/)
+ 	if (m_pipeline_cache == VK_NULL_HANDLE)
+ 		return VK_NULL_HANDLE;
+ 
+-	m_pipeline_cache_dirty |= set_dirty;
++	if (set_dirty)
++		m_pipeline_cache_dirty = true;
+ 	return m_pipeline_cache;
+ }
+ 
+@@ -533,6 +547,10 @@ bool VKShaderCache::FlushPipelineCache()
+ 	if (m_pipeline_cache == VK_NULL_HANDLE || !m_pipeline_cache_dirty || m_pipeline_cache_filename.empty())
+ 		return false;
+ 
++#ifdef PCSX2X6_LIBRETRO
++	m_pipeline_cache_dirty = false; // (first: during play this is a thread's, and the GS thread may make more meanwhile)
++#endif
++
+ 	size_t data_size;
+ 	VkResult res =
+ 		vkGetPipelineCacheData(GSDeviceVK::GetInstance()->GetDevice(), m_pipeline_cache, &data_size, nullptr);
+@@ -557,7 +575,14 @@ bool VKShaderCache::FlushPipelineCache()
+ 	if (!FileSystem::StatFile(m_pipeline_cache_filename.c_str(), &sd) || sd.Size != static_cast<s64>(data_size))
+ 	{
+ 		Console.WriteLn("Writing %zu bytes to '%s'", data_size, m_pipeline_cache_filename.c_str());
++#ifdef PCSX2X6_LIBRETRO
++		// (the app may be closed at any moment)
++		const std::string part = m_pipeline_cache_filename + ".part";
++		if (!FileSystem::WriteBinaryFile(part.c_str(), data.data(), data.size()) ||
++			!FileSystem::RenamePath(part.c_str(), m_pipeline_cache_filename.c_str()))
++#else
+ 		if (!FileSystem::WriteBinaryFile(m_pipeline_cache_filename.c_str(), data.data(), data.size()))
++#endif
+ 		{
+ 			Console.Error("Failed to write pipeline cache to '%s'", m_pipeline_cache_filename.c_str());
+ 			return false;
+@@ -568,7 +593,9 @@ bool VKShaderCache::FlushPipelineCache()
+ 		Console.WriteLn("Skipping updating pipeline cache '%s' due to no changes.", m_pipeline_cache_filename.c_str());
+ 	}
+ 
++#ifndef PCSX2X6_LIBRETRO
+ 	m_pipeline_cache_dirty = false;
++#endif
+ 	return true;
+ }
+ 
+@@ -662,6 +689,12 @@ VkShaderModule VKShaderCache::GetShaderModule(u32 type, std::string_view shader_
+ 	return mod;
+ }
+ 
++bool VKShaderCache::PrepareCompiler()
++{
++	return CompileShaderToSPV(shaderc_glsl_fragment_shader,
++		"#version 460 core\nlayout(location = 0) out vec4 o_col0;\nvoid main() { o_col0 = vec4(0.0); }\n", false).has_value();
++}
++
+ VkShaderModule VKShaderCache::GetVertexShader(std::string_view shader_code)
+ {
+ 	return GetShaderModule(shaderc_glsl_vertex_shader, std::move(shader_code));
+diff --git a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.h b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.h
+index 5a3a851..132b451 100644
+--- a/pcsx2/GS/Renderers/Vulkan/VKShaderCache.h
++++ b/pcsx2/GS/Renderers/Vulkan/VKShaderCache.h
+@@ -7,6 +7,7 @@
+ 
+ #include "common/HashCombine.h"
+ 
++#include <atomic>
+ #include <cstdio>
+ #include <memory>
+ #include <optional>
+@@ -29,6 +30,9 @@ public:
+ 	/// Writes pipeline cache to file, saving all newly compiled pipelines.
+ 	bool FlushPipelineCache();
+ 
++	/// Compiles a tiny shader, so that the compiler has set itself up. False if there is none.
++	static bool PrepareCompiler();
++
+ 	VkShaderModule GetVertexShader(std::string_view shader_code);
+ 	VkShaderModule GetFragmentShader(std::string_view shader_code);
+ 	VkShaderModule GetComputeShader(std::string_view shader_code);
+@@ -96,7 +100,7 @@ private:
+ 	CacheIndex m_index;
+ 
+ 	VkPipelineCache m_pipeline_cache = VK_NULL_HANDLE;
+-	bool m_pipeline_cache_dirty = false;
++	std::atomic_bool m_pipeline_cache_dirty{false};
+ };
+ 
+ extern std::unique_ptr<VKShaderCache> g_vulkan_shader_cache;
+diff --git a/pcsx2/GameDatabase.cpp b/pcsx2/GameDatabase.cpp
+index 5e15819..2871d5d 100644
+--- a/pcsx2/GameDatabase.cpp
++++ b/pcsx2/GameDatabase.cpp
+@@ -381,6 +381,7 @@ static const char* s_gs_hw_fix_names[] = {
+ 	"nativePaletteDraw",
+ 	"estimateTextureRegion",
+ 	"drawBuffering",
++	"rewriteLargeSTCoords",
+ 	"PCRTCOffsets",
+ 	"PCRTCOverscan",
+ 	"trilinearFiltering",
+@@ -626,6 +627,9 @@ bool GameDatabaseSchema::GameEntry::configMatchesHWFix(const Pcsx2Config::GSOpti
+ 		case GSHWFixId::DrawBuffering:
+ 			return (static_cast<int>(config.UserHacks_DrawBuffering) == value);
+ 
++		case GSHWFixId::RewriteLargeSTCoords:
++			return (static_cast<int>(config.UserHacks_RewriteLargeSTCoords) == value);
++
+ 		case GSHWFixId::PCRTCOffsets:
+ 			return (static_cast<int>(config.PCRTCOffsets) == value);
+ 
+@@ -796,6 +800,10 @@ void GameDatabaseSchema::GameEntry::applyGSHardwareFixes(Pcsx2Config::GSOptions&
+ 				config.UserHacks_DrawBuffering = (value > 0);
+ 				break;
+ 
++			case GSHWFixId::RewriteLargeSTCoords:
++				config.UserHacks_RewriteLargeSTCoords = (value > 0);
++				break;
++
+ 			case GSHWFixId::PCRTCOffsets:
+ 				config.PCRTCOffsets = (value > 0);
+ 				break;
+diff --git a/pcsx2/GameDatabase.h b/pcsx2/GameDatabase.h
+index 8e2aec9..4db67e1 100644
+--- a/pcsx2/GameDatabase.h
++++ b/pcsx2/GameDatabase.h
+@@ -61,6 +61,7 @@ namespace GameDatabaseSchema
+ 		NativePaletteDraw,
+ 		EstimateTextureRegion,
+ 		DrawBuffering,
++		RewriteLargeSTCoords,
+ 		PCRTCOffsets,
+ 		PCRTCOverscan,
+ 
+diff --git a/pcsx2/Pcsx2Config.cpp b/pcsx2/Pcsx2Config.cpp
+index 9a7619e..562e7d6 100644
+--- a/pcsx2/Pcsx2Config.cpp
++++ b/pcsx2/Pcsx2Config.cpp
+@@ -873,6 +873,7 @@ bool Pcsx2Config::GSOptions::OptionsAreEqual(const GSOptions& right) const
+ 		OpEqu(UserHacks_CPUCLUTRender) &&
+ 		OpEqu(UserHacks_GPUTargetCLUTMode) &&
+ 		OpEqu(UserHacks_TextureInsideRt) &&
++		OpEqu(UserHacks_RewriteLargeSTCoords) &&
+ 		OpEqu(UserHacks_Limit24BitDepth) &&
+ 		OpEqu(UserHacks_BilinearHack) &&
+ 		OpEqu(OverrideTextureBarriers) &&
+@@ -1026,6 +1027,7 @@ void Pcsx2Config::GSOptions::LoadSave(SettingsWrapper& wrap)
+ 	SettingsWrapIntEnumEx(UserHacks_TextureInsideRt, "UserHacks_TextureInsideRt");
+ 	SettingsWrapIntEnumEx(UserHacks_Limit24BitDepth, "UserHacks_Limit24BitDepth");
+ 	SettingsWrapBitBoolEx(UserHacks_EstimateTextureRegion, "UserHacks_EstimateTextureRegion");
++	SettingsWrapBitBoolEx(UserHacks_RewriteLargeSTCoords, "UserHacks_RewriteLargeSTCoords");
+ 	SettingsWrapBitBoolEx(UserHacks_DrawBuffering, "UserHacks_DrawBuffering");
+ 	SettingsWrapBitBoolEx(FXAA, "fxaa");
+ 	SettingsWrapBitBool(ShadeBoost);
+@@ -1166,6 +1168,7 @@ void Pcsx2Config::GSOptions::MaskUserHacks()
+ 	UserHacks_TextureInsideRt = GSTextureInRtMode::Disabled;
+ 	UserHacks_Limit24BitDepth = GSLimit24BitDepth::Disabled;
+ 	UserHacks_EstimateTextureRegion = false;
++	UserHacks_RewriteLargeSTCoords = false;
+ 	UserHacks_DrawBuffering = false;
+ 	UserHacks_TCOffsetX = 0;
+ 	UserHacks_TCOffsetY = 0;
+diff --git a/pcsx2/SaveState.cpp b/pcsx2/SaveState.cpp
+index dd2d3ad..cadec61 100644
+--- a/pcsx2/SaveState.cpp
++++ b/pcsx2/SaveState.cpp
+@@ -43,6 +43,7 @@
+ 
+ #include <csetjmp>
+ #include <png.h>
++#include <span>
+ 
+ using namespace R5900;
+ 
+@@ -68,14 +69,19 @@ static void PostLoadPrep()
+ {
+ 	resetCache();
+ //	WriteCP0Status(cpuRegs.CP0.n.Status.val);
++	// All the old mappings go before a new one is made, as they may cover the same addresses. The board's memory past
++	// 32 MB is mapped as the game's program starts (eeloadHook): a game that has only just been switched on isn't there
++	// yet, and Time Crisis 3, say, has its stack in it.
+ 	for (int i = 0; i < 48; i++)
++		UnmapTLB(s_tlb_backup[i], i);
++	if (CHECK_EXTRAMEM && VMManager::Internal::HasBootedELF())
+ 	{
+-		if (std::memcmp(&s_tlb_backup[i], &tlb[i], sizeof(tlbs)) != 0)
+-		{
+-			UnmapTLB(s_tlb_backup[i], i);
+-			MapTLB(tlb[i], i);
+-		}
++		vtlb_VMap(Ps2MemSize::MainRam, Ps2MemSize::MainRam, Ps2MemSize::ExtraRam);
++		vtlb_VMap(0x20000000 | Ps2MemSize::MainRam, Ps2MemSize::MainRam, Ps2MemSize::ExtraRam);
++		vtlb_VMap(0x30000000 | Ps2MemSize::MainRam, Ps2MemSize::MainRam, Ps2MemSize::ExtraRam);
+ 	}
++	for (int i = 0; i < 48; i++)
++		MapTLB(tlb[i], i);
+ 
+ 	if (EmuConfig.Gamefixes.GoemonTlbHack) GoemonPreloadTlb();
+ 	CBreakPoints::SetSkipFirst(BREAKPOINT_EE, 0);
+@@ -469,6 +475,7 @@ public:
+ 	virtual bool FreezeIn(zip_file_t* zf) const = 0;
+ 	virtual bool FreezeOut(SaveStateBase& writer) const = 0;
+ 	virtual bool IsRequired() const = 0;
++	virtual std::span<u8> InPlace() const { return {}; } // the part's own memory, when that is all it is
+ };
+ 
+ class MemorySavestateEntry : public BaseSavestateEntry
+@@ -481,6 +488,7 @@ public:
+ 	virtual bool FreezeIn(zip_file_t* zf) const;
+ 	virtual bool FreezeOut(SaveStateBase& writer) const;
+ 	virtual bool IsRequired() const { return true; }
++	std::span<u8> InPlace() const override { return {GetDataPtr(), GetDataSize()}; }
+ 
+ protected:
+ 	virtual u8* GetDataPtr() const = 0;
+@@ -495,6 +503,7 @@ bool MemorySavestateEntry::FreezeIn(zip_file_t* zf) const
+ 	{
+ 		Console.WriteLn(Color_Yellow, " '%s' is incomplete (expected 0x%x bytes, loading only 0x%x bytes)",
+ 			GetFilename(), expectedSize, static_cast<u32>(bytesRead));
++		return false; // a damaged file: the board is started again rather than run on what is left
+ 	}
+ 
+ 	return true;
+@@ -573,6 +582,99 @@ public:
+ 	uint GetDataSize() const override { return sizeof(ACJV::coin); }
+ };
+ 
++#include "DEV9/ACATA.h"
++#include "DEV9/ACRAM.h"
++#include "DEV9/ACUART.h"
++extern u16 INTR_REG; // ACCORE.cpp
++extern std::array<u8, ACJV_PACKETSIZE> rdbuf, wrbuf; // ACJV.cpp
++
++// The registers of the arcade boards. Without them a state loaded into a game that has only just started has its serial
++// port's interrupts off, say, and Ridge Racer V stops at "MOTOR ERROR 20". States from before this don't have the part.
++class SavestateEntry_ArcadeRegs final : public BaseSavestateEntry
++{
++	struct Regs
++	{
++		u16 uart[7];
++		u16 intr;
++		u32 jvs_enabled;
++		ACRAM::BankState banks[ACRAM_NUM_BANKS];
++		u8 jvs_read[ACJV_PACKETSIZE];
++		u8 jvs_write[ACJV_PACKETSIZE];
++	};
++
++public:
++	~SavestateEntry_ArcadeRegs() override = default;
++
++	const char* GetFilename() const override { return "arcade_regs.bin"; }
++	bool IsRequired() const override { return false; }
++
++	bool FreezeIn(zip_file_t* zf) const override
++	{
++		if (!zf)
++			return true;
++
++		Regs regs;
++		if (zip_fread(zf, &regs, sizeof(regs)) != static_cast<zip_int64_t>(sizeof(regs)))
++			return false;
++
++		ACUART::IER = regs.uart[0];
++		ACUART::LCR = regs.uart[1];
++		ACUART::MCR = regs.uart[2];
++		ACUART::SCR = regs.uart[3];
++		ACUART::DLL = regs.uart[4];
++		ACUART::DLH = regs.uart[5];
++		ACUART::FCR_SHADOW = regs.uart[6];
++		ACUART::ResumeTransmit();
++		INTR_REG = regs.intr;
++		ACJV::enabled = regs.jvs_enabled != 0;
++		std::memcpy(ACRAM::banks, regs.banks, sizeof(regs.banks));
++		std::memcpy(rdbuf.data(), regs.jvs_read, sizeof(regs.jvs_read));
++		std::memcpy(wrbuf.data(), regs.jvs_write, sizeof(regs.jvs_write));
++		return true;
++	}
++
++	bool FreezeOut(SaveStateBase& writer) const override
++	{
++		Regs regs = {{ACUART::IER, ACUART::LCR, ACUART::MCR, ACUART::SCR, ACUART::DLL, ACUART::DLH, ACUART::FCR_SHADOW},
++			INTR_REG, ACJV::enabled};
++		std::memcpy(regs.banks, ACRAM::banks, sizeof(regs.banks));
++		std::memcpy(regs.jvs_read, rdbuf.data(), sizeof(regs.jvs_read));
++		std::memcpy(regs.jvs_write, wrbuf.data(), sizeof(regs.jvs_write));
++		writer.FreezeMem(&regs, sizeof(regs));
++		return writer.IsOkay();
++	}
++};
++
++// The disc or hard disk drive. Without it a state made while the game reads, as Time Crisis 3 does through its films and
++// stages, waits for ever for data that never comes. States from before this don't have the part.
++class SavestateEntry_ArcadeDrive final : public BaseSavestateEntry
++{
++public:
++	~SavestateEntry_ArcadeDrive() override = default;
++
++	const char* GetFilename() const override { return "arcade_drive.bin"; }
++	bool IsRequired() const override { return false; }
++
++	bool FreezeIn(zip_file_t* zf) const override
++	{
++		if (!zf)
++			return true;
++		for (const std::span<u8>& part : ACATA::TransferState())
++		{
++			if (zip_fread(zf, part.data(), part.size()) != static_cast<zip_int64_t>(part.size()))
++				return false;
++		}
++		return true;
++	}
++
++	bool FreezeOut(SaveStateBase& writer) const override
++	{
++		for (const std::span<u8>& part : ACATA::TransferState())
++			writer.FreezeMem(part.data(), static_cast<int>(part.size()));
++		return writer.IsOkay();
++	}
++};
++
+ class SavestateEntry_HwRegs final : public MemorySavestateEntry
+ {
+ public:
+@@ -732,6 +834,8 @@ static const std::unique_ptr<BaseSavestateEntry> SavestateEntries[] = {
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ACRAM),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ACSRAM),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_JVSSTATE),
++	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ArcadeRegs),
++	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_ArcadeDrive),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_HwRegs),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_IopHwRegs),
+ 	std::unique_ptr<BaseSavestateEntry>(new SavestateEntry_Scratchpad),
+@@ -791,6 +895,70 @@ std::unique_ptr<ArchiveEntryList> SaveState_DownloadState(Error* error)
+ 	return destlist;
+ }
+ 
++static bool SaveState_AddToZip(zip_t* zf, ArchiveEntryList* srclist, SaveStateScreenshotData* screenshot);
++
++bool SaveState_WriteToDisk(const char* filename, Error* error)
++{
++	ArchiveEntryList list;
++	list.GetBuffer().resize(1024 * 1024 * 16);
++	memSavingState saveme(list.GetBuffer());
++	if (!saveme.FreezeBios() || !saveme.FreezeInternals(error))
++	{
++		if (!error->IsValid())
++			Error::SetString(error, "The board's state couldn't be read.");
++		return false;
++	}
++	list.Add(ArchiveEntry(EntryFilename_InternalStructures).SetDataIndex(0).SetDataSize(saveme.GetCurrentPos()));
++
++	for (const std::unique_ptr<BaseSavestateEntry>& entry : SavestateEntries)
++	{
++		if (!entry->InPlace().empty())
++			continue;
++		const uint start = saveme.GetCurrentPos();
++		if (!entry->FreezeOut(saveme))
++		{
++			Error::SetString(error, fmt::format("FreezeOut() failed for {}.", entry->GetFilename()));
++			return false;
++		}
++		list.Add(ArchiveEntry(entry->GetFilename()).SetDataIndex(start).SetDataSize(saveme.GetCurrentPos() - start));
++	}
++
++	zip_error_t ze = {};
++	zip_source_t* const file = zip_source_file_create(filename, 0, 0, &ze);
++	zip_t* const zf = file ? zip_open_from_source(file, ZIP_CREATE | ZIP_TRUNCATE, &ze) : nullptr;
++	if (!zf)
++	{
++		Error::SetString(error, fmt::format("Failed to open '{}': {}.", filename, zip_error_strerror(&ze)));
++		if (file)
++			zip_source_free(file);
++		return false;
++	}
++	bool ok = SaveState_AddToZip(zf, &list, nullptr);
++	for (const std::unique_ptr<BaseSavestateEntry>& entry : SavestateEntries)
++	{
++		const std::span<u8> memory = entry->InPlace();
++		if (memory.empty() || !ok)
++			continue;
++		zip_source_t* const zs = zip_source_buffer(zf, memory.data(), memory.size(), 0);
++		const s64 index = zs ? zip_file_add(zf, entry->GetFilename(), zs, ZIP_FL_ENC_UTF_8) : -1;
++		if (index < 0)
++		{
++			if (zs)
++				zip_source_free(zs);
++			ok = false;
++			continue;
++		}
++		zip_set_file_compression(zf, index, ZIP_CM_ZSTD, 1);
++	}
++	if (!ok || zip_close(zf) != 0) // (closing compresses and writes it all)
++	{
++		Error::SetString(error, fmt::format("Failed to write '{}': {}.", filename, zip_strerror(zf)));
++		zip_discard(zf);
++		return false;
++	}
++	return true;
++}
++
+ std::unique_ptr<SaveStateScreenshotData> SaveState_SaveScreenshot()
+ {
+ 	static constexpr u32 SCREENSHOT_WIDTH = 640;
+@@ -1198,8 +1366,16 @@ static bool LoadInternalStructuresState(zip_t* zf, s64 index, Error* error)
+ 	return true;
+ }
+ 
++static bool s_load_started = false;
++
++bool SaveState_LoadStarted()
++{
++	return s_load_started;
++}
++
+ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+ {
++	s_load_started = false;
+ 	zip_error_t ze = {};
+ 	auto zf = zip_open_managed(filename.c_str(), ZIP_RDONLY, &ze);
+ 	if (!zf)
+@@ -1239,6 +1415,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+ 		return false;
+ 	}
+ 
++	s_load_started = true;
+ 	PreLoadPrep();
+ 
+ 	if (!LoadInternalStructuresState(zf.get(), internal_index, error))
+@@ -1246,7 +1423,6 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+ 		if (!error->IsValid())
+ 			Error::SetString(error, "Save state corruption in internal structures.");
+ 
+-		VMManager::Reset();
+ 		return false;
+ 	}
+ 
+@@ -1262,8 +1438,7 @@ bool SaveState_UnzipFromDisk(const std::string& filename, Error* error)
+ 		if (!zff || !SavestateEntries[i]->FreezeIn(zff.get()))
+ 		{
+ 			Error::SetString(error, fmt::format("Save state corruption in {}.", SavestateEntries[i]->GetFilename()));
+-			VMManager::Reset();
+-			return false;
++				return false;
+ 		}
+ 	}
+ 
+diff --git a/pcsx2/SaveState.h b/pcsx2/SaveState.h
+index b24870c..90e93a1 100644
+--- a/pcsx2/SaveState.h
++++ b/pcsx2/SaveState.h
+@@ -59,6 +59,10 @@ extern bool SaveState_ZipToDisk(
+ 	const char* filename, Error* error);
+ extern bool SaveState_ReadScreenshot(const std::string& filename, u32* out_width, u32* out_height, std::vector<u32>* out_pixels);
+ extern bool SaveState_UnzipFromDisk(const std::string& filename, Error* error);
++extern bool SaveState_LoadStarted(); // whether the last of those got as far as changing the board, which a failure leaves half loaded
++// SaveState_DownloadState and SaveState_ZipToDisk in one, for a host that waits for it: the board's memory (more than
++// 160 MB) is compressed from where it is rather than from a copy
++extern bool SaveState_WriteToDisk(const char* filename, Error* error);
+ 
+ // --------------------------------------------------------------------------------------
+ //  SaveStateBase class
+diff --git a/pcsx2/x86/iR3000A.cpp b/pcsx2/x86/iR3000A.cpp
+index 9be5fe0..acfcd31 100644
+--- a/pcsx2/x86/iR3000A.cpp
++++ b/pcsx2/x86/iR3000A.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "iR3000A.h"
+ #include "Host.h"
+ #include "R3000A.h"
+@@ -1578,6 +1581,9 @@ static void PreBlockCheck(u32 blockpc)
+ 
+ static void iopRecRecompile(const u32 startpc)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::code);
++#endif
+ 	u32 i;
+ 	u32 link_next_block = 0;
+ 
+diff --git a/pcsx2/x86/ix86-32/iR5900.cpp b/pcsx2/x86/ix86-32/iR5900.cpp
+index 9ff533e..ed2945d 100644
+--- a/pcsx2/x86/ix86-32/iR5900.cpp
++++ b/pcsx2/x86/ix86-32/iR5900.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "Common.h"
+ #include "CDVD/CDVD.h"
+ #include "DebugTools/Breakpoints.h"
+@@ -1895,6 +1898,7 @@ void recompileNextInstruction(bool delayslot, bool swapped_delay_slot)
+ 					// rd is fs
+ 					if ((_Rd_ == 16 && s & 1) || (_Rd_ == 17 && s & 2) || (_Rd_ == 18 && s & 4))
+ 					{
++#ifndef PCSX2X6_LIBRETRO // (the listing goes to a file line by line: 35 ms a block on the PS5, in the middle of a fight)
+ 						std::string disasm;
+ 						Console.Warning("Possible old value used in COP2 code. If the game is broken, please report to https://github.com/pcsx2/pcsx2.");
+ 						for (u32 i = s_pCurBlockEx->startpc; i < s_nEndBlock; i += 4)
+@@ -1905,6 +1909,7 @@ void recompileNextInstruction(bool delayslot, bool swapped_delay_slot)
+ 																							" ",
+ 								memRead32(i), disasm.c_str());
+ 						}
++#endif
+ 						break;
+ 					}
+ 				s &= ~cop2flags(cpuRegs.code);
+@@ -2158,6 +2163,9 @@ static bool recSkipTimeoutLoop(s32 reg, bool is_timeout_loop)
+ 
+ static void recRecompile(const u32 startpc)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::code);
++#endif
+ 	u32 i = 0;
+ 	u32 willbranch3 = 0;
+ 
+diff --git a/pcsx2/x86/microVU.cpp b/pcsx2/x86/microVU.cpp
+index 0f628f7..66e3f7c 100644
+--- a/pcsx2/x86/microVU.cpp
++++ b/pcsx2/x86/microVU.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-FileCopyrightText: 2002-2026 PCSX2 Dev Team
+ // SPDX-License-Identifier: GPL-3.0+
+ 
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
+ #include "microVU.h"
+ 
+ #include "common/AlignedMalloc.h"
+diff --git a/pcsx2/x86/microVU_Compile.inl b/pcsx2/x86/microVU_Compile.inl
+index 030fdc1..494debc 100644
+--- a/pcsx2/x86/microVU_Compile.inl
++++ b/pcsx2/x86/microVU_Compile.inl
+@@ -691,6 +691,9 @@ static void mvuPreloadRegisters(microVU& mVU, u32 endCount)
+ 
+ void* mVUcompile(microVU& mVU, u32 startPC, uptr pState)
+ {
++#ifdef PCSX2X6_LIBRETRO
++	const FrameCosts::Timer frame_cost(FrameCosts::code);
++#endif
+ 	microFlagCycles mFC;
+ 	u8* thisPtr = x86Ptr;
+ 	const u32 endCount = (((microRegInfo*)pState)->blockType) ? 1 : (mVU.microMemSize / 8);

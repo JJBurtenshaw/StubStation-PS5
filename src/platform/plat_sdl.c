@@ -407,10 +407,16 @@ static bool init_desktop_window(void)
 #endif
 
 #if defined(__PROSPERO__)
+#if defined(STATION_PCSX2X6)
+static void plat_motion_off(void);
+#endif
 void plat_release(void)
 {
     plat_audio_close();
     SwanStationPS5_log("shutdown: audio closed");
+#if defined(STATION_PCSX2X6)
+    plat_motion_off();
+#endif
     for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
         if (controllers[i])
             SDL_GameControllerClose(controllers[i]), controllers[i] = NULL;
@@ -693,6 +699,22 @@ static int pad_handle(int i)
         pad_h[i] = scePadGetHandle(pad_uid[i], 0, 0);
     return pad_h[i];
 }
+
+#if defined(STATION_PCSX2X6)
+/* The pads' motion sensors off again, before the pads are closed */
+static void plat_motion_off(void)
+{
+    for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
+    {
+        if (!motion_set[i])
+            continue;
+        const int h = pad_handle(i);
+        const int err = h >= 0 ? scePadSetMotionSensorState(h, false) : -1;
+        SwanStationPS5_log("pad %d: motion sensor %s (0x%08x)", i + 1, err ? "could not be turned off" : "off", (unsigned)err);
+        motion_set[i] = false;
+    }
+}
+#endif
 
 static const int ps5_buttons[] = {
     BTN_CROSS, BTN_CIRCLE, BTN_SQUARE, BTN_TRIANGLE, BTN_MENU /* touchpad */, -1 /* none */,

@@ -715,6 +715,33 @@ void xbased_retro_cheat_reset(void);
 void xbased_retro_cheat_set(unsigned, bool, const char *);
 static const CoreApi XBASED = CORE_API("xbased", xbased_);
 #define APP_CORE (&XBASED)
+#elif defined(STATION_PCSX2X6)
+/* SystemStation: PCSX2X6, the Namco System 246 and 256 emulator (tools/build-pcsx2x6.sh), through SystemStation's own
+ * libretro core for it (cores/pcsx2x6/pcsx2x6_libretro.cpp), renamed pcsx2x6_retro_*. It draws on threads of its own,
+ * through Vulkan like SwanStation, or on the CPU when Settings > Graphics > Renderer says so. */
+void pcsx2x6_retro_set_environment(retro_environment_t);
+void pcsx2x6_retro_set_video_refresh(retro_video_refresh_t);
+void pcsx2x6_retro_set_audio_sample(retro_audio_sample_t);
+void pcsx2x6_retro_set_audio_sample_batch(retro_audio_sample_batch_t);
+void pcsx2x6_retro_set_input_poll(retro_input_poll_t);
+void pcsx2x6_retro_set_input_state(retro_input_state_t);
+void pcsx2x6_retro_init(void);
+void pcsx2x6_retro_deinit(void);
+bool pcsx2x6_retro_load_game(const struct retro_game_info *);
+void pcsx2x6_retro_unload_game(void);
+void pcsx2x6_retro_get_system_av_info(struct retro_system_av_info *);
+void pcsx2x6_retro_set_controller_port_device(unsigned, unsigned);
+void pcsx2x6_retro_run(void);
+void pcsx2x6_retro_reset(void);
+size_t pcsx2x6_retro_serialize_size(void);
+bool pcsx2x6_retro_serialize(void *, size_t);
+bool pcsx2x6_retro_unserialize(const void *, size_t);
+void *pcsx2x6_retro_get_memory_data(unsigned);
+size_t pcsx2x6_retro_get_memory_size(unsigned);
+void pcsx2x6_retro_cheat_reset(void);
+void pcsx2x6_retro_cheat_set(unsigned, bool, const char *);
+static const CoreApi PCSX2X6 = CORE_API("PCSX2X6", pcsx2x6_);
+#define APP_CORE (&PCSX2X6)
 #elif defined(STATION_TEST_CORE)
 /* StubStation, and a new system until its emulator is in: the built-in test core (src/core/stub_core.c),
  * stub_retro_*. The emulator takes its place:
@@ -888,6 +915,7 @@ static struct retro_system_av_info av_info;
 static struct retro_disk_control_ext_callback disk;
 static bool disk_available;
 static bool loaded;
+static char stop_reason[512]; /* why, in the core's words (host_stop_reason) */
 static volatile bool core_stopped; /* the core stopped the game on an error it can't go on from (host_core_stopped) */
 #if defined(STATION_EMU_THREAD)
 /* The emulation thread (host_run_frame): while it runs a frame, the core's callbacks land here instead */
@@ -2333,8 +2361,28 @@ static void apply_naomi_options(const Settings *s)
 }
 #endif
 
+#if defined(STATION_PCSX2X6)
+static void apply_system246_options(const Settings *s)
+{
+    /* Automatic: what fills the screen, 640x448 times 5 on 4K, 4 on 1440p, 3 below */
+    const int sh = plat_screen_height();
+    const int scale = s->system246_res >= 1 && s->system246_res <= 8 ? s->system246_res : sh >= 2160 ? 5 : sh >= 1440 ? 4 : 3;
+    char text[8];
+    snprintf(text, sizeof(text), "%dx", scale);
+    set_option("pcsx2x6_renderer", session_renderer == 1 ? "software" : "vulkan");
+    set_option("pcsx2x6_resolution", text);
+}
+#endif
+
 static void apply_settings_to_options(const Settings *s)
 {
+#if defined(STATION_PCSX2X6)
+    if (core == &PCSX2X6)
+    {
+        apply_system246_options(s);
+        return;
+    }
+#endif
 #if defined(SwanStationPS5_CORE_YMIR)
     if (core == &YMIR)
     {
@@ -2429,7 +2477,7 @@ static void hw_queue_noop(void *handle)
 {
     (void)handle; /* one thread submits: no lock needed */
 }
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_PCSX2X6)
 static void hw_queue_lock(void *handle)
 {
     (void)handle;
@@ -2499,9 +2547,9 @@ static bool hw_start(char *error, size_t size)
     hw_interface.get_sync_index_mask = hw_get_sync_index_mask;
     hw_interface.set_command_buffers = hw_set_command_buffers;
     hw_interface.wait_sync_index = hw_wait_sync_index;
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_PCSX2X6)
     (void)hw_queue_noop;
-    hw_interface.lock_queue = hw_queue_lock; /* xbased submits from its render and present threads */
+    hw_interface.lock_queue = hw_queue_lock; /* xbased submits from its render and present threads, PCSX2X6 from its GS thread */
     hw_interface.unlock_queue = hw_queue_unlock;
 #else
     hw_interface.lock_queue = hw_queue_noop;
@@ -2839,6 +2887,14 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
             *(const char **)data = odin_assets;
             return true;
         }
+#elif defined(STATION_PCSX2X6)
+        { /* PCSX2X6's game list, fonts and boot loader are in the app's assets/pcsx2x6 */
+            static char pcsx2x6_assets[512];
+            if (!pcsx2x6_assets[0])
+                plat_asset_path(pcsx2x6_assets, sizeof(pcsx2x6_assets), "pcsx2x6");
+            *(const char **)data = pcsx2x6_assets;
+            return true;
+        }
 #endif
         *(const char **)data = host_paths->cache;
         return true;
@@ -2951,6 +3007,17 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         if (msg && msg[0] && !loaded && !odin_core_message[0]) /* Odin's first reason for refusing a game: host_load shows it */
             str_copy(odin_core_message, sizeof(odin_core_message), msg);
 #endif
+#if defined(STATION_PCSX2X6)
+        /* PCSX2X6 refused a game, couldn't start it or saw it crash: its board stands still from then on, a black or frozen
+         * screen. The app goes back to the shelf and says why. */
+        if (msg && msg[0] && (!loaded || !strncmp(msg, "The game can't start", 20) || !strncmp(msg, "The game crashed", 16) ||
+                              !strncmp(msg, "PCSX2X6 couldn't", 16)))
+        {
+            str_copy(stop_reason, sizeof(stop_reason), msg);
+            core_stopped = loaded;
+            return true;
+        }
+#endif
 #if defined(STATION_MD)
         if (msg && msg[0] && !loaded) /* BlastEm says why it refused a game: host_load shows it */
         {
@@ -2992,6 +3059,8 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         const bool renders = core == &SWANSTATION || core == &FLYCAST;
 #elif defined(STATION_XBASED)
         const bool renders = core == &SWANSTATION || core == &XBASED;
+#elif defined(STATION_PCSX2X6)
+        const bool renders = core == &SWANSTATION || core == &PCSX2X6;
 #else
         const bool renders = core == &SWANSTATION;
 #endif
@@ -4485,6 +4554,7 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 #endif
     sbi_missing = false;
     core_stopped = false;
+    stop_reason[0] = '\0';
 #if defined(STATION_ODIN)
     odin_core_message[0] = '\0';
 #endif
@@ -4496,6 +4566,10 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
 #if defined(STATION_ODIN)
         if (odin_core_message[0])
             snprintf(error, error_size, "%s", odin_core_message);
+#endif
+#if defined(STATION_PCSX2X6)
+        if (stop_reason[0])
+            snprintf(error, error_size, "%s", stop_reason);
 #endif
 #if defined(STATION_MD)
         if (md_core_message[0])
@@ -4875,6 +4949,11 @@ bool host_loaded(void)
     return loaded;
 }
 
+const char *host_stop_reason(void)
+{
+    return stop_reason;
+}
+
 bool host_core_stopped(void)
 {
     return loaded && core_stopped;
@@ -5230,8 +5309,8 @@ static void apply_devices_for(bool analog)
         core->set_controller_port_device(0, RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_MOUSE, 0));
     if (special_device)
         SwanStationPS5_log("host: %s", special_device == 1 ? "NeGcon in each port" : "a mouse in port 1");
-#if defined(STATION_NAOMI)
-    /* Flycast: a light gun in ports 1 and 2 (the cabinet's two guns, or a touchscreen's two players), each aimed by
+#if defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
+    /* Flycast, PCSX2X6: a light gun in ports 1 and 2 (the cabinet's two guns, or a touchscreen's two players), each aimed by
      * its player's controller */
     if (gun_device)
     {
@@ -5326,6 +5405,47 @@ const char *xbased_retro_chihiro_state_compat(const char *path);
 void app_restart_into_state(const char *state_path);
 #endif
 
+#if defined(STATION_PCSX2X6)
+/* PCSX2X6 writes and reads its states itself: compressed files (cores/pcsx2x6/pcsx2x6_libretro.cpp) */
+bool pcsx2x6_retro_system246_state(const char *path, bool save);
+int pcsx2x6_retro_system246_control(int index, const char **name, int *number);
+
+int host_game_controls(HostControl *out, int max)
+{
+    static const struct
+    {
+        int id, button;
+    } PAD[] = {{RETRO_DEVICE_ID_JOYPAD_B, BTN_CROSS},     {RETRO_DEVICE_ID_JOYPAD_A, BTN_CIRCLE},
+               {RETRO_DEVICE_ID_JOYPAD_Y, BTN_SQUARE},    {RETRO_DEVICE_ID_JOYPAD_X, BTN_TRIANGLE},
+               {RETRO_DEVICE_ID_JOYPAD_R, BTN_R1},        {RETRO_DEVICE_ID_JOYPAD_L, BTN_L1},
+               {RETRO_DEVICE_ID_JOYPAD_R2, BTN_R2},       {RETRO_DEVICE_ID_JOYPAD_L2, BTN_L2},
+               {RETRO_DEVICE_ID_JOYPAD_UP, BTN_UP},       {RETRO_DEVICE_ID_JOYPAD_DOWN, BTN_DOWN},
+               {RETRO_DEVICE_ID_JOYPAD_LEFT, BTN_LEFT},   {RETRO_DEVICE_ID_JOYPAD_RIGHT, BTN_RIGHT}};
+    int n = 0;
+    for (int i = 0; loaded && n < max; ++i)
+    {
+        const char *name = "";
+        int number = 0;
+        const int id = pcsx2x6_retro_system246_control(i, &name, &number);
+        if (id < 0)
+            break;
+        for (size_t b = 0; b < sizeof(PAD) / sizeof(PAD[0]); ++b)
+            if (PAD[b].id == id)
+            {
+                out[n].button = PAD[b].button;
+                if (number)
+                    snprintf(out[n].name, sizeof(out[n].name), "%s (%d)", tr(name), number);
+                else
+                    str_copy(out[n].name, sizeof(out[n].name), tr(name));
+                ++n;
+                break;
+            }
+    }
+    return n;
+}
+
+#endif
+
 bool host_save_state(const char *path)
 {
 #if defined(STATION_EMBEDDED)
@@ -5335,6 +5455,17 @@ bool host_save_state(const char *path)
 #if defined(STATION_XBASED)
     emu_sync();
     return loaded && xbased_retro_chihiro_state_save(path);
+#endif
+#if defined(STATION_PCSX2X6)
+    emu_sync();
+    {
+        char temp[SwanStationPS5_PATH_MAX];
+        snprintf(temp, sizeof(temp), "%s.tmp", path);
+        const bool ok = loaded && pcsx2x6_retro_system246_state(temp, true) && rename(temp, path) == 0;
+        if (!ok)
+            remove(temp);
+        return ok;
+    }
 #endif
     size_t size = host_state_size();
     if (size == 0)
@@ -5490,6 +5621,14 @@ bool host_load_state(const char *path)
         app_restart_into_state(path);
         return false;
     }
+#endif
+#if defined(STATION_PCSX2X6)
+    emu_sync();
+    if (!loaded || !path_exists(path) || !pcsx2x6_retro_system246_state(path, false))
+        return false;
+    plat_audio_clear();
+    ra_clear_indicators();
+    return true;
 #endif
     emu_sync();
     if (!loaded)

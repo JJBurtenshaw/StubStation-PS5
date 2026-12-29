@@ -2323,6 +2323,10 @@ static void draw_info(const Game *g, float alpha)
     tags[3] = players;    /* after its versions */
     tags[4] = played_tag; /* no "last played" pill (Today, Yesterday...): the play time in its place */
     shelf_controls_tag(g, source, sizeof(source));
+#if defined(STATION_SYSTEM246)
+    tags[4] = source; /* the players, then the controls; the play time last */
+    tags[5] = played_tag;
+#endif
 #elif defined(STATION_STEREO)
     if (library_media(g) == LIBRARY_STEREO_ARCADE)
         tags[0] = ""; /* an arcade game: no region (its sets are its regions: the version menu) */

@@ -1,0 +1,441 @@
+diff --git a/common/Assertions.cpp b/common/Assertions.cpp
+index 2b2bdc1..36f0dbf 100644
+--- a/common/Assertions.cpp
++++ b/common/Assertions.cpp
+@@ -20,6 +20,8 @@
+ 
+ static std::mutex s_assertion_failed_mutex;
+ 
++void (*g_assertion_listener)(const char* message) = nullptr;
++
+ static inline void FreezeThreads(void** handle)
+ {
+ #if defined(_WIN32)
+@@ -87,6 +89,9 @@ void pxOnAssertFail(const char* file, int line, const char* func, const char* ms
+ 	char full_msg[512];
+ 	std::snprintf(full_msg, sizeof(full_msg), "%s:%d: assertion failed in function %s: %s\n", file, line, func, msg);
+ 
++	if (g_assertion_listener)
++		g_assertion_listener(full_msg);
++
+ #if defined(_WIN32)
+ 	HANDLE error_handle = GetStdHandle(STD_ERROR_HANDLE);
+ 	if (error_handle != INVALID_HANDLE_VALUE)
+diff --git a/common/Assertions.h b/common/Assertions.h
+index ad3f272..d56d0c9 100644
+--- a/common/Assertions.h
++++ b/common/Assertions.h
+@@ -20,6 +20,9 @@
+ // pxAssume[Msg] - assertion check in Debug/Devel builds, optimization hint in Release builds.
+ // pxFail - aborts program only in Debug/Devel builds, noop in Release.
+ 
++// Told of an assertion that stops the program, before it does (SystemStation: into the app's log)
++extern void (*g_assertion_listener)(const char* message);
++
+ extern void pxOnAssertFail(const char* file, int line, const char* func, const char* msg);
+ 
+ #define pxAssertRel(cond, msg) do { if (!(cond)) [[unlikely]] { pxOnAssertFail(__FILE__, __LINE__, __pxFUNCTION__, msg); } } while(0)
+diff --git a/common/Image.cpp b/common/Image.cpp
+index de6e510..a81079c 100644
+--- a/common/Image.cpp
++++ b/common/Image.cpp
+@@ -9,16 +9,19 @@
+ #include "StringUtil.h"
+ 
+ #include <common/FastJmp.h>
+-#include <jpeglib.h>
+ #include <png.h>
++#ifndef __PROSPERO__ // The PS5's core reads PNG and BMP only
++#include <jpeglib.h>
+ #include <webp/decode.h>
+ #include <webp/encode.h>
++#endif
+ 
+ static bool PNGBufferLoader(RGBA8Image* image, const void* buffer, size_t buffer_size);
+ static bool PNGBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality);
+ static bool PNGFileLoader(RGBA8Image* image, const char* filename, std::FILE* fp);
+ static bool PNGFileSaver(const RGBA8Image& image, const char* filename, std::FILE* fp, u8 quality);
+ 
++#ifndef __PROSPERO__
+ static bool JPEGBufferLoader(RGBA8Image* image, const void* buffer, size_t buffer_size);
+ static bool JPEGBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality);
+ static bool JPEGFileLoader(RGBA8Image* image, const char* filename, std::FILE* fp);
+@@ -28,6 +31,7 @@ static bool WebPBufferLoader(RGBA8Image* image, const void* buffer, size_t buffe
+ static bool WebPBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality);
+ static bool WebPFileLoader(RGBA8Image* image, const char* filename, std::FILE* fp);
+ static bool WebPFileSaver(const RGBA8Image& image, const char* filename, std::FILE* fp, u8 quality);
++#endif
+ 
+ static bool BMPBufferLoader(RGBA8Image* image, const void* buffer, size_t buffer_size);
+ static bool BMPBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality);
+@@ -45,9 +49,11 @@ struct FormatHandler
+ 
+ static constexpr FormatHandler s_format_handlers[] = {
+ 	{"png", PNGBufferLoader, PNGBufferSaver, PNGFileLoader, PNGFileSaver},
++#ifndef __PROSPERO__
+ 	{"jpg", JPEGBufferLoader, JPEGBufferSaver, JPEGFileLoader, JPEGFileSaver},
+ 	{"jpeg", JPEGBufferLoader, JPEGBufferSaver, JPEGFileLoader, JPEGFileSaver},
+ 	{"webp", WebPBufferLoader, WebPBufferSaver, WebPFileLoader, WebPFileSaver},
++#endif
+ 	{"bmp", BMPBufferLoader, BMPBufferSaver, BMPFileLoader, BMPFileSaver},
+ };
+ 
+@@ -382,6 +388,7 @@ bool PNGBufferSaver(const RGBA8Image& image, std::vector<u8>* buffer, u8 quality
+ 	return true;
+ }
+ 
++#ifndef __PROSPERO__
+ namespace
+ {
+ 	struct JPEGErrorHandler
+@@ -740,6 +747,8 @@ bool WebPFileSaver(const RGBA8Image& image, const char* filename, std::FILE* fp,
+ 	return (std::fwrite(buffer.data(), buffer.size(), 1, fp) == 1);
+ }
+ 
++#endif // __PROSPERO__
++
+ // Some of this code is adapted from Qt's BMP handler (https://github.com/qt/qtbase/blob/dev/src/gui/image/qbmphandler.cpp)
+ #pragma pack(push, 1)
+ struct BMPFileHeader
+diff --git a/common/emitter/jmp.cpp b/common/emitter/jmp.cpp
+index a068bca..f543444 100644
+--- a/common/emitter/jmp.cpp
++++ b/common/emitter/jmp.cpp
+@@ -76,7 +76,7 @@ namespace x86Emitter
+ 		}
+ 		else
+ 		{
+-			xLEA(rax, ptr64[f]);
++			xLoadFarAddr(rax, const_cast<void*>(f));
+ 			xCALL(rax);
+ 		}
+ 	}
+@@ -91,7 +91,7 @@ namespace x86Emitter
+ 		}
+ 		else
+ 		{
+-			xLEA(rax, ptr64[f]);
++			xLoadFarAddr(rax, const_cast<void*>(f));
+ 			xCALL(rax);
+ 		}
+ 	}
+diff --git a/common/emitter/x86emitter.cpp b/common/emitter/x86emitter.cpp
+index 3056c1e..dfcb3f2 100644
+--- a/common/emitter/x86emitter.cpp
++++ b/common/emitter/x86emitter.cpp
+@@ -321,7 +321,9 @@ const xRegister32
+ 		}
+ 		else
+ 		{
+-			pxAssertMsg(displacement == (s32)displacement, "SIB target is too far away, needs an indirect register");
++			// (in release builds too: SystemStation's memory is far from the PS5 app's, and a cut address would be a wild one)
++			if (displacement != (s32)displacement) [[unlikely]]
++				pxFailRel("SIB target is too far away, needs an indirect register");
+ 			ModRM(0, regfield, ModRm_UseSib);
+ 			SibSB(0, Sib_EIZ, Sib_UseDisp32);
+ 		}
+@@ -1458,7 +1460,7 @@ const xRegister32
+ 			if (tbase == (s32)tbase)
+ 				return offset + RTEXTPTR + tbase;
+ 		}
+-		xLEA(tmpRegister, ptr[base]);
++		xLoadFarAddr(tmpRegister, base);
+ 		return offset + tmpRegister;
+ 	}
+ 
+diff --git a/pcsx2/CDVD/CDVDdiscThread.cpp b/pcsx2/CDVD/CDVDdiscThread.cpp
+index 466c832..3007199 100644
+--- a/pcsx2/CDVD/CDVDdiscThread.cpp
++++ b/pcsx2/CDVD/CDVDdiscThread.cpp
+@@ -36,7 +36,11 @@ static std::mutex s_cache_lock;
+ static std::atomic<bool> cdvd_is_open;
+ 
+ //bits: 12 would use 1<<12 entries, or 4096*16 sectors ~ 128MB
++#if defined(__PROSPERO__)
++#define CACHE_SIZE 1 // (no drive is read, and this is 150 MB of the app's memory)
++#else
+ #define CACHE_SIZE 12
++#endif
+ 
+ static constexpr u32 CacheSize = 1U << CACHE_SIZE;
+ static SectorInfo Cache[CacheSize];
+diff --git a/pcsx2/CDVD/GzippedFileReader.cpp b/pcsx2/CDVD/GzippedFileReader.cpp
+index 2fb077c..c01c4b2 100644
+--- a/pcsx2/CDVD/GzippedFileReader.cpp
++++ b/pcsx2/CDVD/GzippedFileReader.cpp
+@@ -15,6 +15,8 @@
+ 
+ #include "fmt/format.h"
+ 
++bool (*GzipIndexProgress)(s64 done) = nullptr;
++
+ #define GZIP_ID "PCSX2.index.gzip.v1|"
+ #define GZIP_ID_LEN (sizeof(GZIP_ID) - 1) /* sizeof includes the \0 terminator */
+ 
+diff --git a/pcsx2/CDVD/zlib_indexed.h b/pcsx2/CDVD/zlib_indexed.h
+index 2d7a3fd..6cdd218 100644
+--- a/pcsx2/CDVD/zlib_indexed.h
++++ b/pcsx2/CDVD/zlib_indexed.h
+@@ -217,6 +217,9 @@ static inline struct access* addpoint(struct access* index, int bits,
+    returns the number of access points on success (>= 1), Z_MEM_ERROR for out
+    of memory, Z_DATA_ERROR for an error in the input file, or Z_ERRNO for a
+    file read error.  On success, *built points to the resulting index. */
++/* SystemStation: told how much of the file is read as its index is made, from the thread that makes it; false stops it */
++extern bool (*GzipIndexProgress)(s64 done);
++
+ static inline int build_index(FILE* in, s64 span, struct access** built)
+ {
+ 	int ret;
+@@ -305,6 +308,11 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+ 				last = totout;
+ 			}
+ 		} while (strm.avail_in != 0);
++		if (GzipIndexProgress && !GzipIndexProgress(totin))
++		{
++			ret = Z_ERRNO;
++			goto build_index_error;
++		}
+ 		if (totin / (50 * 1024 * 1024) != totPrinted / (50 * 1024 * 1024))
+ 		{
+ 			printf("%dMB ", (int)(totin / (1024 * 1024)));
+diff --git a/pcsx2/DEV9/ACJV.h b/pcsx2/DEV9/ACJV.h
+index 4d1ebe4..5b399c4 100644
+--- a/pcsx2/DEV9/ACJV.h
++++ b/pcsx2/DEV9/ACJV.h
+@@ -6,7 +6,7 @@
+ #include "common/ARCADE.h"
+ 
+ class SettingsInterface;
+-struct InputBindingInfo;
++#include "Config.h" // InputBindingInfo, which libc++ wants whole in a span
+ 
+ #define ACJV_BASE_ADDDR 0x12400000
+ #define ACJV_RANGE      0x1240
+diff --git a/pcsx2/GS/GS.cpp b/pcsx2/GS/GS.cpp
+index b74ba58..fc08086 100644
+--- a/pcsx2/GS/GS.cpp
++++ b/pcsx2/GS/GS.cpp
+@@ -1034,7 +1034,7 @@ void GSFreeWrappedMemory(void* ptr, size_t size, size_t repeat)
+ 	s_fh = NULL;
+ }
+ 
+-#else
++#elif !defined(__PROSPERO__) // (the PS5's are with its memory, cores/pcsx2x6/compat/pcsx2x6_ps5_hostsys.cpp)
+ 
+ #include <sys/mman.h>
+ #include <sys/stat.h>
+diff --git a/pcsx2/Input/InputManager.cpp b/pcsx2/Input/InputManager.cpp
+index 2827907..252a692 100644
+--- a/pcsx2/Input/InputManager.cpp
++++ b/pcsx2/Input/InputManager.cpp
+@@ -252,7 +252,7 @@ std::optional<InputBindingKey> InputManager::ParseInputBindingKey(const std::str
+ 	{
+ 		for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 		{
+-			if (s_input_sources[i]->IsInitialized())
++			if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 			{
+ 				std::optional<InputBindingKey> key = s_input_sources[i]->ParseKeyString(source, sub_binding);
+ 				if (key.has_value())
+@@ -272,7 +272,7 @@ bool InputManager::ParseBindingAndGetSource(const std::string_view binding, Inpu
+ 
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 		{
+ 			std::optional<InputBindingKey> parsed_key = s_input_sources[i]->ParseKeyString(source_string, sub_binding);
+ 			if (parsed_key.has_value())
+@@ -1483,7 +1483,8 @@ bool InputManager::PreprocessEvent(InputBindingKey key, float value, GenericInpu
+ 	}
+ 	else if (generic_key != GenericInputBinding::Unknown)
+ 	{
+-		InputLayout layout = s_input_sources[static_cast<u32>(InputSourceType::SDL)]->GetControllerLayout(key.source_index);
++		const auto& sdl = s_input_sources[static_cast<u32>(InputSourceType::SDL)];
++		InputLayout layout = sdl ? sdl->GetControllerLayout(key.source_index) : InputLayout::Unknown;
+ 		if (ImGuiManager::ProcessGenericInputEvent(generic_key, layout, value) && value != 0.0f)
+ 			return true;
+ 	}
+@@ -1882,7 +1883,7 @@ bool InputManager::ReloadDevices()
+ 
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 			changed |= s_input_sources[i]->ReloadDevices();
+ 	}
+ 
+@@ -1905,7 +1906,7 @@ void InputManager::PollSources()
+ {
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 			s_input_sources[i]->PollEvents();
+ 	}
+ 
+@@ -1925,7 +1926,7 @@ std::vector<std::pair<std::string, std::string>> InputManager::EnumerateDevices(
+ 
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 		{
+ 			std::vector<std::pair<std::string, std::string>> devs(s_input_sources[i]->EnumerateDevices());
+ 			if (ret.empty())
+@@ -1944,7 +1945,7 @@ std::vector<InputBindingKey> InputManager::EnumerateMotors()
+ 
+ 	for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 	{
+-		if (s_input_sources[i]->IsInitialized())
++		if (s_input_sources[i] && s_input_sources[i]->IsInitialized())
+ 		{
+ 			std::vector<InputBindingKey> devs(s_input_sources[i]->EnumerateMotors());
+ 			if (ret.empty())
+@@ -2004,7 +2005,7 @@ InputManager::GenericInputBindingMapping InputManager::GetGenericBindingMapping(
+ 	{
+ 		for (u32 i = FIRST_EXTERNAL_INPUT_SOURCE; i < LAST_EXTERNAL_INPUT_SOURCE; i++)
+ 		{
+-			if (s_input_sources[i]->IsInitialized() && s_input_sources[i]->GetGenericBindingMapping(device, &mapping))
++			if (s_input_sources[i] && s_input_sources[i]->IsInitialized() && s_input_sources[i]->GetGenericBindingMapping(device, &mapping))
+ 				break;
+ 		}
+ 	}
+@@ -2062,7 +2063,9 @@ void InputManager::UpdateInputSourceState(SettingsInterface& si, std::unique_loc
+ 
+ void InputManager::ReloadSources(SettingsInterface& si, std::unique_lock<std::mutex>& settings_lock)
+ {
++#ifndef __PROSPERO__
+ 	UpdateInputSourceState<SDLInputSource>(si, settings_lock, InputSourceType::SDL);
++#endif
+ #ifdef _WIN32
+ 	UpdateInputSourceState<DInputSource>(si, settings_lock, InputSourceType::DInput);
+ 	UpdateInputSourceState<XInputSource>(si, settings_lock, InputSourceType::XInput);
+diff --git a/pcsx2/Memory.cpp b/pcsx2/Memory.cpp
+index f1adc5a..32e0744 100644
+--- a/pcsx2/Memory.cpp
++++ b/pcsx2/Memory.cpp
+@@ -413,7 +413,9 @@ void memMapPhy()
+ 
+ 	// Various ROMs (all read-only)
+ 	vtlb_MapBlock(eeMem->ROM,	0x1fc00000, Ps2MemSize::Rom);
+-	vtlb_MapBlock(eeMem->ROM1,	0xB0000000, Ps2MemSize::Rom1); // on a COH-H model, rom1: is declared by rom0:ACDEV. https://github.com/ps2dev/ps2sdk/blob/566ed82da2c57ed0e86dfbec5b69a8f1d0ecb76b/iop/arcade/acdev/src/acdev.c#L39-L56
++	// (SystemStation: ROM1 isn't mapped here. PCSX2X6 maps it at 0xB0000000, which is past the end of the 512 MB table: it
++	// was never seen by the EE, and its 1024 entries were written over other variables, or to no memory at all on a PS5.
++	// The IOP, which reads it, has its own map: IopMem.cpp.)
+ 	vtlb_MapBlock(eeMem->ROM2,	0x1e400000, Ps2MemSize::Rom2);
+ 
+ 	// IOP memory
+diff --git a/pcsx2/Memory.h b/pcsx2/Memory.h
+index 4efb4db..450844e 100644
+--- a/pcsx2/Memory.h
++++ b/pcsx2/Memory.h
+@@ -54,29 +54,40 @@ namespace HostMemoryMap
+ 	// Code
+ 	//////////////////////////////////////////////////////////////////////////
+ 
++	// The PS5's core keeps the code areas small (112mb in all, as PS5SX2 found enough): each is emptied and filled again
++	// when it runs out.
++	static constexpr u32 CodeAreaSize(u32 size, u32 ps5_size)
++	{
++#if defined(__PROSPERO__) || defined(PCSX2X6_PS5_LAYOUT) // (the second to try it on a PC)
++		return ps5_size;
++#else
++		return size;
++#endif
++	}
++
+ 	// EE recompiler code cache area (64mb)
+ 	static constexpr u32 EErecOffset = 0x00000000;
+-	static constexpr u32 EErecSize = 0x4000000;
++	static constexpr u32 EErecSize = CodeAreaSize(0x4000000, 0x2800000);
+ 
+ 	// IOP recompiler code cache area (32mb)
+ 	static constexpr u32 IOPrecOffset = EErecOffset + EErecSize;
+-	static constexpr u32 IOPrecSize = 0x2000000;
++	static constexpr u32 IOPrecSize = CodeAreaSize(0x2000000, 0x400000);
+ 
+ 	// newVif0 recompiler code cache area (8mb)
+ 	static constexpr u32 VIF0recOffset = IOPrecOffset + IOPrecSize;
+-	static constexpr u32 VIF0recSize = 0x800000;
++	static constexpr u32 VIF0recSize = CodeAreaSize(0x800000, 0x200000);
+ 
+ 	// newVif1 recompiler code cache area (8mb)
+ 	static constexpr u32 VIF1recOffset = VIF0recOffset + VIF0recSize;
+-	static constexpr u32 VIF1recSize = 0x800000;
++	static constexpr u32 VIF1recSize = CodeAreaSize(0x800000, 0x400000);
+ 
+ 	// microVU1 recompiler code cache area (64mb)
+ 	static constexpr u32 mVU0recOffset = VIF1recOffset + VIF1recSize;
+-	static constexpr u32 mVU0recSize = 0x4000000;
++	static constexpr u32 mVU0recSize = CodeAreaSize(0x4000000, 0x600000);
+ 
+ 	// microVU0 recompiler code cache area (64mb)
+ 	static constexpr u32 mVU1recOffset = mVU0recOffset + mVU0recSize;
+-	static constexpr u32 mVU1recSize = 0x4000000;
++	static constexpr u32 mVU1recSize = CodeAreaSize(0x4000000, 0x2800000);
+ 
+ 	// SSE-optimized VIF unpack functions (1mb)
+ 	static constexpr u32 VIFUnpackRecOffset = mVU1recOffset + mVU1recSize;
+@@ -84,7 +95,7 @@ namespace HostMemoryMap
+ 
+ 	// Software Renderer JIT buffer (64mb)
+ 	static constexpr u32 SWrecOffset = VIFUnpackRecOffset + VIFUnpackRecSize;
+-	static constexpr u32 SWrecSize = 0x04000000;
++	static constexpr u32 SWrecSize = CodeAreaSize(0x04000000, 0xF00000);
+ 
+ 	// Overall size.
+ 	static constexpr u32 CodeSize = SWrecOffset + SWrecSize; // 305 mb
+diff --git a/pcsx2/vtlb.cpp b/pcsx2/vtlb.cpp
+index 36e7d47..4b42eec 100644
+--- a/pcsx2/vtlb.cpp
++++ b/pcsx2/vtlb.cpp
+@@ -1107,6 +1107,27 @@ void vtlb_AddLoadStoreInfo(uptr code_address, u32 code_size, u32 guest_pc, u32 g
+ 	s_fastmem_backpatch_info.emplace(code_address, info);
+ }
+ 
++// Can the system make as many mappings as a game's memory takes: size bytes of it, a page at a time, at so many addresses?
++// A game can't run with a part of them refused, so the core turns fastmem off when they are. Before a game starts only.
++bool vtlb_TryFastmem(u32 size, u32 copies)
++{
++	const u32 pages = size / __pagesize;
++	u32 mapped = 0;
++	while (mapped < pages * copies &&
++		   s_fastmem_area->Map(SysMemory::GetDataFileHandle(), HostMemoryMap::EEmemOffset + (mapped % pages) * __pagesize,
++			   s_fastmem_area->PagePointer(mapped), __pagesize, PageAccess_ReadWrite()))
++	{
++		mapped++;
++	}
++	const bool all = (mapped == pages * copies);
++	for (u32 page = 0; page < mapped; page++)
++	{
++		if (!s_fastmem_area->Unmap(s_fastmem_area->PagePointer(page), __pagesize))
++			pxFailRel("Failed to unmap a tried fastmem page");
++	}
++	return all;
++}
++
+ bool vtlb_BackpatchLoadStore(uptr code_address, uptr fault_address)
+ {
+ 	uptr fastmem_start = (uptr)vtlbdata.fastmem_base;
+@@ -1502,7 +1523,7 @@ PageFaultHandler::HandlerResult PageFaultHandler::HandlePageFault(void* exceptio
+ 
+ 		uptr ptr = (uptr)PSM(vaddr);
+ 		uptr offset = (ptr - (uptr)eeMem->Main);
+-		if (ptr && m_PageProtectInfo[offset >> __pageshift].Mode == ProtMode_Write)
++		if (ptr && offset < Ps2MemSize::ExposedRam && m_PageProtectInfo[offset >> __pageshift].Mode == ProtMode_Write)
+ 		{
+ 			// fprintf(stderr, "Not backpatching code write at %08X\n", vaddr);
+ 			mmap_ClearCpuBlock(offset);
+diff --git a/pcsx2/vtlb.h b/pcsx2/vtlb.h
+index 8f32170..b6e9aa3 100644
+--- a/pcsx2/vtlb.h
++++ b/pcsx2/vtlb.h
+@@ -46,6 +46,7 @@ extern void vtlb_Init();
+ extern void vtlb_Shutdown();
+ extern void vtlb_Reset();
+ extern void vtlb_ResetFastmem();
++extern bool vtlb_TryFastmem(u32 size, u32 copies);
+ 
+ extern vtlbHandler vtlb_NewHandler();
+ 

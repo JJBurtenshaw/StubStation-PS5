@@ -20,6 +20,9 @@
 
 #include "config.h"
 #include "core/host.h"
+#if defined(STATION_SYSTEM246)
+#include "core/system246_games.h"
+#endif
 #include "core/swanstation_options.h"
 #include "bezels.h"
 #include "black_frames.h"
@@ -1321,6 +1324,24 @@ void app_describe_firmware(const char *row, char *out, size_t size)
     else
         snprintf(out, size, "%s", tr("Missing"));
 }
+#elif defined(STATION_SYSTEM246)
+/* SystemStation: an arcade (COH-H) BIOS, in the BIOS folder under any name (src/core/system246_games.c) */
+void app_describe_bios(char *out, size_t size)
+{
+    static char said[200];
+    static uint64_t said_at;
+    const uint64_t now = plat_ticks_us();
+    if (!said[0] || now - said_at > 5000000u) /* asked for every frame it is shown: the files are read every 5 seconds */
+    {
+        char files[160];
+        if (system246_bios_list(app.paths.bios, files, sizeof(files)))
+            snprintf(said, sizeof(said), "%s %s", tr("Found:"), files);
+        else
+            str_copy(said, sizeof(said), tr("Missing"));
+        said_at = now;
+    }
+    str_copy(out, size, said);
+}
 #elif defined(STATION_NO_BIOS)
 /* a system without a BIOS (StubStation's test core); a new system that needs one describes it here, as above */
 void app_describe_bios(char *out, size_t size)
@@ -1379,6 +1400,21 @@ static void toast_game_count(void)
 
 #define SCAN_ROOTS_MAX (3 + DRIVE_COUNT * 2 * 2 + DRIVE_COUNT * 2 + GAME_FOLDERS_MAX + NFS_MAX_SHARES + NTFSFS_MAX_VOLUMES * 3)
 #define SCAN_PATH_MAX (NFS_PATH_MAX > SwanStationPS5_PATH_MAX ? NFS_PATH_MAX : SwanStationPS5_PATH_MAX)
+
+#if defined(STATION_PCSX2X6)
+/* SystemStation: a game whose disc image is missing or damaged is played from MAME's CHD, in any folder of games */
+void pcsx2x6_retro_system246_folders(const char *list);
+
+static void pcsx2x6_folders(const char *const *roots, int count)
+{
+    static char list[SCAN_ROOTS_MAX * (SCAN_PATH_MAX + 1)];
+    size_t at = 0;
+    list[0] = '\0';
+    for (int i = 0; i < count; ++i)
+        at += (size_t)snprintf(list + at, sizeof(list) - at, "%s\n", roots[i]);
+    pcsx2x6_retro_system246_folders(list);
+}
+#endif
 
 /* The scan that follows an NFS mount lists the shares over the network: it runs on its own thread, into a library of its
  * own, while the shelf keeps the games it had. The main loop takes the result when the thread is done. */
@@ -1738,6 +1774,9 @@ void app_rescan(void)
     }
     for (int n = 0; n < shared_count; ++n)
         roots[root_count++] = nfs_roots[n];
+#if defined(STATION_PCSX2X6)
+    pcsx2x6_folders(roots, root_count);
+#endif
     char index[SwanStationPS5_PATH_MAX];
     path_join(index, sizeof(index), app.paths.root, "library.txt");
     char serials[SwanStationPS5_PATH_MAX];
@@ -2396,15 +2435,27 @@ static bool speed_changed; /* fast forward or rewind: not the game's normal spee
 
 static BlackFramePhase black_frame_phase;
 
-#if defined(STATION_XBASED)
+#if defined(STATION_XBASED) || defined(STATION_PCSX2X6)
 /* ChihiroStation: from the boot until the game's first picture, a card at the bottom with a moving bar (xbased
- * says nothing of how far along it is: it reads the disc as the game asks) */
+ * says nothing of how far along it is: it reads the disc as the game asks). SystemStation: the same, and while a zipped
+ * disc is read to index it, the first time its game starts, a bar that fills. */
+#if defined(STATION_XBASED)
 bool xbased_retro_chihiro_booting(void);
+#else
+int pcsx2x6_retro_system246_loading(float *progress, float *seconds); /* 0 nothing, 1 the disc is indexed (0 to 1, seconds left), 2 the game starts */
+void pcsx2x6_retro_system246_describe(const void *address, char *place, size_t place_size, char *board, size_t board_size);
+#endif
 
 static void draw_core_loading(void)
 {
     static uint64_t since;
-    if (!xbased_retro_chihiro_booting())
+    float done = 0.0f, left = 0.0f;
+#if defined(STATION_XBASED)
+    const int loading = xbased_retro_chihiro_booting() ? 2 : 0;
+#else
+    const int loading = pcsx2x6_retro_system246_loading(&done, &left);
+#endif
+    if (!loading)
     {
         since = 0;
         return;
@@ -2416,13 +2467,46 @@ static void draw_core_loading(void)
     if (t < 0.6f)
         return; /* (a quick start shows none) */
     const float a = fminf((t - 0.6f) / 0.3f, 1.0f);
-    const float w = 520, h = 96, x = plat_width() * 0.5f - w * 0.5f, y = plat_height() - h - 72;
+    const float w = loading == 1 ? 760 : 520, h = 96, x = plat_width() * 0.5f - w * 0.5f, y = plat_height() - h - 72;
     draw_rrect(x, y, w, h, TH_RADIUS, argb_alpha(TH_CARD_A(0xe8), a));
     char line[64];
-    snprintf(line, sizeof(line), "%s  %d s", tr("Loading the game..."), (int)t);
-    text_draw(x + 28, y + 22, 26, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_LEFT, line);
+    if (loading == 1)
+        snprintf(line, sizeof(line), "%s  %d%%", tr("Preparing the disc, once..."), (int)(done * 100.0f));
+    else
+        snprintf(line, sizeof(line), "%s  %d s", tr("Loading the game..."), (int)t);
+    float tx = x + 28;
+    if (loading == 1)
+    {
+        /* a spinner, that turns however slowly the bar fills: eight dots round a ring, the brightest going round */
+        const float cx = x + 40, cy = y + 37;
+        for (int i = 0; i < 8; ++i)
+        {
+            const float at = 6.2831853f * (float)i / 8;
+            const int age = ((int)(now / 100000u % 8u) - i + 8) % 8;
+            draw_rrect(cx + 11 * sinf(at) - 2.5f, cy - 11 * cosf(at) - 2.5f, 5, 5, 2.5f,
+                       argb_alpha(TH_TEXT, a * (1.0f - age * 0.115f)));
+        }
+        tx += 38;
+        if (t > 4.0f) /* (by then the core knows how fast this disc is read) */
+        {
+            char time[64];
+            if (left > 90.0f)
+                snprintf(time, sizeof(time), tr("about %d min left"), (int)(left / 60.0f + 0.5f));
+            else if (left > 5.0f)
+                snprintf(time, sizeof(time), tr("about %d s left"), (int)ceilf(left / 5.0f) * 5);
+            else
+                str_copy(time, sizeof(time), tr("a few seconds left"));
+            text_draw(x + w - 28, y + 24, 24, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, a), ALIGN_RIGHT, time);
+        }
+    }
+    text_draw(tx, y + 22, 26, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_LEFT, line);
     const float bx = x + 28, by = y + h - 30, bw = w - 56, seg = bw * 0.28f;
     draw_rrect(bx, by, bw, 8, 4, argb_alpha(0x40ffffffu, a));
+    if (loading == 1)
+    {
+        draw_rrect(bx, by, fmaxf(bw * done, 8.0f), 8, 4, argb_alpha(TH_FOCUS | 0xff000000u, a));
+        return;
+    }
     const float phase = fmodf(t * 0.6f, 1.0f), sx = bx - seg + (bw + seg) * phase;
     const float l = fmaxf(sx, bx), r = fminf(sx + seg, bx + bw);
     if (r > l)
@@ -2506,7 +2590,7 @@ void app_draw_game(uint8_t dim)
         controls_draw_maracas(&app.settings);
 #endif
         draw_timer();
-#if defined(STATION_XBASED)
+#if defined(STATION_XBASED) || defined(STATION_PCSX2X6)
         draw_core_loading();
 #endif
     }
@@ -3633,8 +3717,30 @@ static void game_help_draw(void)
         snprintf(menu, sizeof(menu), "%s %s", combo, tr("(hold)"));
     else
         str_copy(menu, sizeof(menu), combo);
-    const char *lines[7][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
+    const char *lines[10][2] = {{menu, tr("Game menu")}, {"{Touchpad}", tr("Insert coin")}, {"{Options}", tr("Start")}};
     int n = 3;
+#if defined(STATION_SYSTEM246)
+    /* the cabinet's own controls, where they aren't a joystick's */
+    const char *path = app.game->path;
+    if (system246_game_guns(path))
+    {
+        lines[n][0] = "{R2}", lines[n++][1] = tr("Fire");
+        if (system246_game_two_guns(path))
+            lines[n][0] = "{L2} / {Square}", lines[n++][1] = tr("Reload");
+        else
+        {
+            lines[n][0] = "{L2} / {Cross}", lines[n++][1] = tr("Pedal");
+            lines[n][0] = "{Square}", lines[n++][1] = tr("Shoot off the screen");
+        }
+    }
+    else if (system246_game_touchscreen(path))
+        lines[n][0] = controls_touchpad_aim() ? "{Touchpad}" : "{R2}", lines[n++][1] = tr("Touch the screen");
+    else if (system246_game_drums(path))
+    {
+        lines[n][0] = "{Down} {Right} {Square} {Cross}", lines[n++][1] = tr("Drum's face (Don)");
+        lines[n][0] = "{Up} {Left} {Triangle} {Circle}", lines[n++][1] = tr("Drum's rim (Ka)");
+    }
+#endif
 #if defined(STATION_WHEEL)
     int steer, gas, brake;
     if (plat_wheel_read(&steer, &gas, &brake))
@@ -3653,7 +3759,7 @@ static void game_help_draw(void)
         lines[n][0] = "{Up}", lines[n++][1] = tr("Test menu");
         lines[n][0] = "{Down}", lines[n++][1] = tr("Service");
     }
-#if !defined(STATION_CHIHIRO) && !defined(STATION_NAOMI) /* (theirs is the D-pad's alone: R3 never reaches a game) */
+#if !defined(STATION_CHIHIRO) && !defined(STATION_NAOMI) && !defined(STATION_SYSTEM246) /* (theirs is the D-pad's alone: R3 never reaches a game) */
     else
         lines[n][0] = "{R3}", lines[n++][1] = tr("Service");
 #endif
@@ -4064,7 +4170,7 @@ void app_start_game(int index, bool resume)
     {
         controls_stop();
         app.settings = app.global;
-        if (strstr(error, "libcrypt protection") || strstr(error, "System Card") || strstr(error, "/bios") ||
+        if (host_stop_reason()[0] || strstr(error, "libcrypt protection") || strstr(error, "System Card") || strstr(error, "/bios") ||
             strstr(error, tr("The System Card couldn't be prepared")))
             app_message_box(error); /* it stays until X: it says what to do */
         else
@@ -4169,6 +4275,11 @@ void app_start_game(int index, bool resume)
     if (resume)
         play_load_resume();
     plat_prepare_game(&app.settings);
+#if defined(STATION_SYSTEM246)
+    if (controls_touchpad_aim())
+        app_toast("Touchscreen: touch the {Touchpad} where you want to touch the screen");
+    else
+#endif
     if (controls_gun_active())
         app_toast("Light gun: point the controller at the screen, {R2} fires, {L3} re-centres");
     app.screen = SCREEN_GAME;
@@ -4222,6 +4333,71 @@ void app_start_bios(void)
     app.screen = SCREEN_GAME;
 }
 
+#if defined(__PROSPERO__) && defined(STATION_PCSX2X6)
+/* SystemStation: leaving Time Crisis 3 left a black screen, the title neither gone nor started again: LoadExec had been
+ * called with the screen, the sound and the pads still open, and hadn't come back. They are closed first, as when the title
+ * is closed; a thread asks for the restart all the same if closing them takes too long, and each step is in the log. */
+extern int sceSystemServiceLoadExec(const char *path, const char **arguments);
+static int stop_services(void *done);
+static SDL_atomic_t restart_released;
+
+static void restart_ask(const char *who)
+{
+    for (int i = 1; i <= 5; ++i)
+    {
+        SwanStationPS5_log("restart: asked for by %s, time %d", who, i);
+        SwanStationPS5_log_flush();
+        int rc = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
+        SwanStationPS5_log("restart: the answer is 0x%x and the title still runs", (unsigned)rc);
+        SwanStationPS5_log_flush();
+        plat_sleep_us(2000000);
+    }
+    for (;;) /* closed, at least, rather than a black screen */
+    {
+        int rc = sceSystemServiceLoadExec("exit", NULL);
+        SwanStationPS5_log("restart: given up, closing the title (0x%x)", (unsigned)rc);
+        SwanStationPS5_log_flush();
+        plat_sleep_us(1000000);
+    }
+}
+
+static int restart_watch(void *arg)
+{
+    (void)arg;
+    for (int waited = 0; waited < 6000; waited += 50)
+    {
+        if (SDL_AtomicGet(&restart_released))
+            return 0;
+        plat_sleep_us(50000);
+    }
+    SwanStationPS5_log("restart: closing the screen, the sound and the pads takes over 6 s");
+    restart_ask("the watch");
+    return 0;
+}
+
+static void restart_after_release(void)
+{
+    SDL_Thread *watch = SDL_CreateThread(restart_watch, "restart-watch", NULL);
+    if (watch)
+        SDL_DetachThread(watch);
+    static SDL_atomic_t services_done;
+    SDL_Thread *stopper = SDL_CreateThread(stop_services, "stop-services", &services_done);
+    for (int waited = 0; stopper && !SDL_AtomicGet(&services_done) && waited < 2000; waited += 10)
+        plat_sleep_us(10000);
+    SwanStationPS5_log("restart: services %s", SDL_AtomicGet(&services_done) ? "stopped" : "did not stop in 2 s");
+    if (stopper)
+        SDL_DetachThread(stopper);
+    icons_shutdown();
+    ra_badges_shutdown();
+    text_shutdown();
+    SwanStationPS5_log("restart: interface freed");
+    SwanStationPS5_log_flush();
+    plat_release();
+    SDL_AtomicSet(&restart_released, 1);
+    restart_ask("the main loop");
+}
+#endif
+
 /* A game leaves memory behind that the heap cannot give back (a console that rests with it mapped does not wake up), so
  * going back to the library starts the title again: the system ends this process and runs the title's executable. */
 static void restart_for_clean_memory(void)
@@ -4247,6 +4423,9 @@ static void restart_for_clean_memory(void)
     plat_wheel_stop(); /* a wheel keeps its last force: none left on it */
 #endif
     SwanStationPS5_log_flush();
+#if defined(STATION_PCSX2X6)
+    restart_after_release(); /* (doesn't return) */
+#endif
     int rc = sceSystemServiceLoadExec("/app0/eboot.bin", NULL);
     SwanStationPS5_log("restart: refused (0x%x), staying in this process", (unsigned)rc);
     remove(path);
@@ -4446,10 +4625,11 @@ void app_stop_game(void)
     }
     else if (app.global.restart_after_game)
         restart_for_clean_memory();
-#if defined(STATION_XBASED) || defined(STATION_NAOMI)
+#if defined(STATION_XBASED) || defined(STATION_NAOMI) || defined(STATION_PCSX2X6)
     else if (true)
         restart_for_clean_memory(); /* ChihiroStation: xbased can't start another game in the same process (its
                                      * threads, its guest's memory, its GPU device): the app starts again.
+                                     * SystemStation: nor can PCSX2X6's core.
                                      * NaomiStation: Flycast's memory isn't all given back either, and the next
                                      * GD-ROM game's load ran out of it (the system closed the app): likewise */
 #endif
@@ -4858,6 +5038,16 @@ static void game_screen(PadState *pads)
                 controls_recenter_player(i);
             l3_before[i] = l3;
         }
+#if defined(STATION_SYSTEM246)
+        static uint32_t start_before[2];
+        for (int i = 0; i < 2 && i < SwanStationPS5_MAX_PADS; ++i)
+        {
+            const uint32_t start = pads[i].buttons & BIT(BTN_START);
+            if (start && !start_before[i])
+                controls_gun_start(i);
+            start_before[i] = start;
+        }
+#endif
 #if defined(STATION_NAOMI)
         for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
             if (controls_maraca_centre(i, (pads[i].buttons & BIT(BTN_L3)) && !(pads[i].buttons & BIT(BTN_R3)), app.dt))
@@ -4898,7 +5088,7 @@ static void game_screen(PadState *pads)
         if (touch_of[i])
             pads[i].buttons &= ~(BIT(BTN_L3) | BIT(BTN_R3));
         pads[i].buttons &= ~BIT(BTN_L3);
-#if defined(STATION_NAOMI)
+#if defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
         /* nor R3: it is the core's Service, which some games take as a credit or a new game (Love and Berry), and it is
          * half of the menu's L3 + R3, pressed on the way to opening the menu. Service comes from the D-pad (below) */
         pads[i].buttons &= ~BIT(BTN_R3);
@@ -5319,6 +5509,17 @@ static void game_screen(PadState *pads)
     if (host_core_stopped())
     {
         SwanStationPS5_log("the core stopped the game on an emulation error: back to the shelf");
+#if defined(STATION_PCSX2X6) && defined(__PROSPERO__)
+        /* the title starts again as the game is left, and says why as it comes back */
+        char marker[SwanStationPS5_PATH_MAX];
+        path_join(marker, sizeof(marker), app.paths.root, "load-error");
+        FILE *f = fopen(marker, "w");
+        if (f)
+        {
+            fprintf(f, "%s", host_stop_reason());
+            fclose(f);
+        }
+#endif
         app_stop_game();
         app_toast_for("The game stopped: the emulator hit an error it can't go on from", 6.0f);
         return;
@@ -6098,6 +6299,9 @@ int main(int argc, char **argv)
     SwanStationPS5_log_open(log_path);
 #if !defined(STATION_EMBEDDED) /* the host's crash report and console */
     ps5_crash_install(log_path);
+#if defined(STATION_PCSX2X6) && defined(__PROSPERO__)
+    ps5_crash_describe(pcsx2x6_retro_system246_describe);
+#endif
 #if defined(__PROSPERO__)
     /* the log's stderr lines go to klog: nc <PS5 IP> 3232 shows them live */
     extern int ps5_klog_capture_stderr(const char *prefix);
@@ -6154,7 +6358,7 @@ int main(int argc, char **argv)
         disc_after_game = true;
         SwanStationPS5_log("started again after a game: the disc in the drive is shown on the shelf, with no question");
     }
-#if defined(STATION_NAOMI)
+#if defined(STATION_NAOMI) || defined(STATION_PCSX2X6)
     {
         /* a game that didn't load (main.c's launch): why, from before the title started again */
         char marker[SwanStationPS5_PATH_MAX], why[512] = "";
@@ -6509,6 +6713,29 @@ resume:;
                 snprintf(note, sizeof(note), "Memory test for xbased: %s. Report: %s", failed ? "some checks failed" : "all passed",
                          log_path);
                 app_toast_for(note, 8.0f);
+            }
+        }
+#endif
+#if defined(STATION_SYSTEM246) && defined(__PROSPERO__)
+        /* SystemStation: PCSX2X6's memory test (src/core/system246_probe.c), the first time the shelf shows, only when asked
+         * for: a file named run-pcsx2x6-probe in the data folder, taken away as the test starts */
+        static bool probed;
+        if (!probed && app.screen == SCREEN_LIBRARY)
+        {
+            probed = true;
+            const char *log_path = SwanStationPS5_DATA_ROOT "/pcsx2x6-probe-app.log";
+            const char *marker = SwanStationPS5_DATA_ROOT "/run-pcsx2x6-probe";
+            if (path_exists(marker))
+            {
+                remove(marker);
+                extern int pcsx2x6_probe_run(const char *log_path, int to_stdout);
+                SwanStationPS5_log("pcsx2x6: the memory test, into %s", log_path);
+                const int failed = pcsx2x6_probe_run(log_path, 0);
+                SwanStationPS5_log("pcsx2x6: the memory test: %d failed", failed);
+                char note[200];
+                snprintf(note, sizeof(note), "Memory test for PCSX2X6: %s. Report: %s",
+                         failed ? "some checks failed" : "all passed", log_path);
+                app_toast_for(note, 12.0f);
             }
         }
 #endif

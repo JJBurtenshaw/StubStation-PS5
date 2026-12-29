@@ -260,6 +260,106 @@ static const Theme THEMES[THEME_COUNT] = {
         .light = true,
         .font_regular = "fonts/Roboto-400.ttf", .font_bold = "fonts/Roboto-600.ttf"},
 };
+#elif defined(STATION_SYSTEM246)
+/* SystemStation's own set, after the boards and their maker: the ids are the arcade shelf's (ui/theme.h), the default
+ * first */
+const char *const THEME_NAMES[THEME_COUNT] = {"System 246", "System 256", "Attract Mode", "Dongle", "Midnight", "Cabinet",
+                                              "Arena", "Coast Road", "Ruins", "Harbour"};
+const char *const THEME_ABOUT[THEME_COUNT] = {
+    "Namco's red on near-black, crossed by beams of red and blue light.",
+    "Deep blue and violet: the title screens on a lit stage.",
+    "A dark arcade: cyan and magenta over a glowing grid floor.",
+    "A security dongle's amber on a dark wall and floor.",
+    "True black for OLED screens, with white accents. With Background set to Black, the whole screen too.",
+    "Light: a white cabinet with red buttons.",
+    "A fight night: violet and magenta spotlights over a shining floor.",
+    "A coast road at dusk: a lit city across the water, in orange and blue.",
+    "Stone arches under an ember sky, in gold and crimson.",
+    "A harbour at night: cranes, a searchlight and orange lamps on the water."};
+
+/* Fonts: Chakra Petch, Montserrat, IBM Plex Sans, DM Sans, Inter, Roboto (assets/fonts, SIL Open Font License) */
+static const Theme THEMES[THEME_COUNT] = {
+    [THEME_MODEL3] = { /* System 246, the default: Namco's red */
+        .bg = 0xff0d0807u, .bg_deep = 0xff070403u, .card = 0xff1c1110u, .card_soft = 0xe01c1110u,
+        .row_selected = 0xff4c1a14u, .focus = 0xffff6a4du, .pill = 0xff261614u, .switch_on = 0xffe0452bu,
+        .switch_off = 0xff46302du, .text = 0xfffbf1eeu, .text_dim = 0xffb39a94u, .text_soft = 0xffecd8d2u,
+        .hint = 0xffb8a09au, .gold = 0xfff2c14eu, .danger = 0xffff8f80u, .good = 0xff7fd08au,
+        .divider = 0xff33211eu, .cover_outline = 0xffff6a4du, .backdrop_tint = 0xffd9482eu, .backdrop = BACKDROP_LAMP,
+        .plain_selection = true, .wallpaper = "shelf_bg.jpg",
+        .font_regular = "fonts/ChakraPetch-500.ttf", .font_bold = "fonts/ChakraPetch-700.ttf"},
+    [THEME_REAL3D] = { /* System 256: blue and violet */
+        .bg = 0xff0a0a1cu, .bg_deep = 0xff060613u, .card = 0xff151534u, .card_soft = 0xe0151534u,
+        .row_selected = 0xff2b2a66u, .focus = 0xff8f8cffu, .pill = 0xff1b1a40u, .switch_on = 0xff6a62f0u,
+        .switch_off = 0xff38375cu, .text = 0xfff1f1ffu, .text_dim = 0xff9896bcu, .text_soft = 0xffd8d7f4u,
+        .hint = 0xff9d9bc2u, .gold = 0xffffcf4au, .danger = 0xffff8a90u, .good = 0xff6fd3b0u,
+        .divider = 0xff25244cu, .cover_outline = 0xff8f8cffu, .backdrop_tint = 0xff6f6ae8u, .backdrop = BACKDROP_STAGE,
+        .plain_selection = true,
+        .font_regular = "fonts/Montserrat-500.ttf", .font_bold = "fonts/Montserrat-700.ttf"},
+    [THEME_NEON] = { /* Attract Mode: cyan and magenta */
+        .bg = 0xff100818u, .bg_deep = 0xff0a0510u, .card = 0xff1d102cu, .card_soft = 0xe01d102cu,
+        .row_selected = 0xff4a1a58u, .focus = 0xff3fe6f2u, .pill = 0xff261539u, .switch_on = 0xffe23fb8u,
+        .switch_off = 0xff43305au, .text = 0xfff8f0ffu, .text_dim = 0xffa890bcu, .text_soft = 0xffe4d4f2u,
+        .hint = 0xffae97c2u, .gold = 0xffffd45cu, .danger = 0xffff7f8cu, .good = 0xff5fe0b0u,
+        .divider = 0xff301f45u, .cover_outline = 0xff3fe6f2u, .backdrop_tint = 0xffe23fb8u, .backdrop = BACKDROP_GRID,
+        .plain_selection = true,
+        .font_regular = "fonts/IBMPlexSans-400.ttf", .font_bold = "fonts/IBMPlexSans-600.ttf"},
+    [THEME_SUNSET] = { /* Dongle: amber */
+        .bg = 0xff13100bu, .bg_deep = 0xff0b0906u, .card = 0xff201b12u, .card_soft = 0xe0201b12u,
+        .row_selected = 0xff463514u, .focus = 0xfff5b83du, .pill = 0xff282116u, .switch_on = 0xffd99a22u,
+        .switch_off = 0xff493e2cu, .text = 0xfffdf6eau, .text_dim = 0xffb8a78cu, .text_soft = 0xffebdec8u,
+        .hint = 0xffbcab90u, .gold = 0xffffd45cu, .danger = 0xffff8070u, .good = 0xff9fd68au,
+        .divider = 0xff372d1cu, .cover_outline = 0xfff5b83du, .backdrop_tint = 0xffe6a63cu, .backdrop = BACKDROP_FLOOR,
+        .plain_selection = true,
+        .font_regular = "fonts/DMSans-400.ttf", .font_bold = "fonts/DMSans-700.ttf"},
+    [THEME_MIDNIGHT] = {
+        .bg = 0xff000000u, .bg_deep = 0xff000000u, .card = 0xff0c0c0eu, .card_soft = 0xe00c0c0eu,
+        .row_selected = 0xff1c1c22u, .focus = 0xffffffffu, .pill = 0xff141418u, .switch_on = 0xffffffffu,
+        .switch_off = 0xff333338u, .text = 0xfff2f2f2u, .text_dim = 0xff8a8a90u, .text_soft = 0xffcfcfd4u,
+        .hint = 0xff8a8a90u, .gold = 0xffe6c35cu, .danger = 0xffff6b6bu, .good = 0xff6fd38au,
+        .divider = 0xff1e1e22u, .cover_outline = 0xffffffffu, .backdrop_tint = 0xff0e0e10u, .backdrop = BACKDROP_FLAT,
+        .plain_selection = true,
+        .font_regular = "fonts/Inter-400.ttf", .font_bold = "fonts/Inter-600.ttf"},
+    [THEME_SILVER] = { /* Cabinet: white and red, light */
+        .bg = 0xfff1eeedu, .bg_deep = 0xffe4dfddu, .card = 0xfffcfafau, .card_soft = 0xf0fcfafau,
+        .row_selected = 0xfff7d6cfu, .focus = 0xffc2331bu, .pill = 0xffe7e1dfu, .switch_on = 0xffd23c22u,
+        .switch_off = 0xffc2b9b6u, .text = 0xff261d1bu, .text_dim = 0xff685a56u, .text_soft = 0xff443835u,
+        .hint = 0xff675955u, .gold = 0xffb88000u, .danger = 0xffb3261eu, .good = 0xff23864eu,
+        .divider = 0xffd5cdcau, .cover_outline = 0xffc2331bu, .backdrop_tint = 0xfff1eeedu, .backdrop = BACKDROP_FLAT,
+        .light = true,
+        .font_regular = "fonts/Roboto-400.ttf", .font_bold = "fonts/Roboto-600.ttf"},
+    [THEME_ARENA] = { /* Arena: violet and magenta */
+        .bg = 0xff0f0a1eu, .bg_deep = 0xff080512u, .card = 0xff1c1336u, .card_soft = 0xe01c1336u,
+        .row_selected = 0xff442070u, .focus = 0xffff6fd8u, .pill = 0xff251a47u, .switch_on = 0xffd43fb4u,
+        .switch_off = 0xff40335eu, .text = 0xfffbf3ffu, .text_dim = 0xffa998c4u, .text_soft = 0xffe2d5f4u,
+        .hint = 0xffae9dc9u, .gold = 0xffffcf5cu, .danger = 0xffff8494u, .good = 0xff6fdcb4u,
+        .divider = 0xff2c1f50u, .cover_outline = 0xffff6fd8u, .backdrop_tint = 0xffa03fd0u, .backdrop = BACKDROP_STAGE,
+        .plain_selection = true, .wallpaper = "theme_arena.jpg",
+        .font_regular = "fonts/ChakraPetch-500.ttf", .font_bold = "fonts/ChakraPetch-700.ttf"},
+    [THEME_COAST] = { /* Coast Road: dusk orange over deep blue */
+        .bg = 0xff0a1220u, .bg_deep = 0xff060b15u, .card = 0xff122036u, .card_soft = 0xe0122036u,
+        .row_selected = 0xff2a3f66u, .focus = 0xffffa25au, .pill = 0xff182a47u, .switch_on = 0xfff08436u,
+        .switch_off = 0xff35476au, .text = 0xfffff6eeu, .text_dim = 0xff97a8c2u, .text_soft = 0xffd6e0eeu,
+        .hint = 0xff9dadc6u, .gold = 0xffffd166u, .danger = 0xffff8a80u, .good = 0xff74d4b0u,
+        .divider = 0xff1d3050u, .cover_outline = 0xffffa25au, .backdrop_tint = 0xff4a78b8u, .backdrop = BACKDROP_STAGE,
+        .plain_selection = true, .wallpaper = "theme_coast.jpg",
+        .font_regular = "fonts/Montserrat-500.ttf", .font_bold = "fonts/Montserrat-700.ttf"},
+    [THEME_RUINS] = { /* Ruins: gold and crimson */
+        .bg = 0xff170c0au, .bg_deep = 0xff0d0605u, .card = 0xff261512u, .card_soft = 0xe0261512u,
+        .row_selected = 0xff5a2418u, .focus = 0xfff2c063u, .pill = 0xff321c17u, .switch_on = 0xffc8602au,
+        .switch_off = 0xff4e3530u, .text = 0xfffdf3e4u, .text_dim = 0xffbca28eu, .text_soft = 0xffecd9c4u,
+        .hint = 0xffc0a793u, .gold = 0xfff2c063u, .danger = 0xffff8a78u, .good = 0xffa3d08au,
+        .divider = 0xff3c231cu, .cover_outline = 0xfff2c063u, .backdrop_tint = 0xffc0582au, .backdrop = BACKDROP_STAGE,
+        .plain_selection = true, .wallpaper = "theme_ruins.jpg",
+        .font_regular = "fonts/WorkSans-400.ttf", .font_bold = "fonts/Fraunces-600.ttf"},
+    [THEME_HARBOUR] = { /* Harbour: steel blue and lamp orange */
+        .bg = 0xff0a1014u, .bg_deep = 0xff05090cu, .card = 0xff13202au, .card_soft = 0xe013202au,
+        .row_selected = 0xff25475au, .focus = 0xff7fd0f0u, .pill = 0xff1a2c38u, .switch_on = 0xff3f9cc8u,
+        .switch_off = 0xff354a56u, .text = 0xffeef7fbu, .text_dim = 0xff93a8b4u, .text_soft = 0xffcfdee6u,
+        .hint = 0xff99aebau, .gold = 0xffffb454u, .danger = 0xffff8a7au, .good = 0xff7cd4a4u,
+        .divider = 0xff1f3440u, .cover_outline = 0xff7fd0f0u, .backdrop_tint = 0xff3f7c98u, .backdrop = BACKDROP_STAGE,
+        .plain_selection = true, .wallpaper = "theme_harbour.jpg",
+        .font_regular = "fonts/IBMPlexSans-400.ttf", .font_bold = "fonts/IBMPlexSans-600.ttf"},
+};
 #elif defined(STATION_ARCADE_SHELF) && defined(STATION_NAOMI)
 /* NaomiStation's own: Naomi Orange (the default, the board's logo), Naomi 2 (its blue and silver), Atomiswave (Sammy's
  * board: aqua on a grid), GD-ROM (the disc's gold on black), Midnight (true black) and Cabinet (light: a white
@@ -636,6 +736,10 @@ static const char *const BACKDROPS[] = {"stage", "grid", "flat", "lamp", "floor"
 #define EXAMPLE_SHELF "ChihiroStation's"
 #define EXAMPLE_BASES "Xbox, Chihiro, Debug Kit, GD-ROM, Midnight or Crystal"
 #define EXAMPLE_BASE "Xbox"
+#elif defined(STATION_SYSTEM246)
+#define EXAMPLE_SHELF "SystemStation's"
+#define EXAMPLE_BASES "System 246, System 256, Attract Mode, Dongle, Midnight, Cabinet, Arena, Coast Road, Ruins or Harbour"
+#define EXAMPLE_BASE "System 246"
 #else
 #define EXAMPLE_SHELF "Supermodel's"
 #define EXAMPLE_BASES "Model 3, Real3D, Neon Arcade, Sunset, Midnight or Silver"

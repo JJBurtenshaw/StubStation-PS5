@@ -121,7 +121,10 @@ def app_splash(word_source, back, assets, meta):
             font = ROOT / "assets" / "fonts" / meta["splash_font"].strip()
     return make_splash(word_source, back, assets, meta.get("systems", ""), font,
                        hex_rgb(meta.get("splash_colour", "#a8b0be")), BODY_FONT,
-                       centred=meta.get("splash_centred", "").strip() == "1")
+                       centred=meta.get("splash_centred", "").strip() == "1",
+                       # wordmark_line: "<from, 0..1 of the logo's height> <colour>", its small print's own on the splash
+                       line=(lambda at, colour: (float(at), hex_rgb(colour)))(*meta["wordmark_line"].split())
+                       if meta.get("wordmark_line") else None)
 
 
 def main():
