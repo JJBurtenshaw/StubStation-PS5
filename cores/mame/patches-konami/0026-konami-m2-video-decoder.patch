@@ -1,0 +1,1106 @@
+KonamiStation: the 3DO M2's video decoder, for Battle Tryst's movies
+
+  The M2 has an MPEG-1 decoder, which MAME left out: the game waited forever for its first picture, and patch 0016 made
+  it skip its movies. The decoder is written from how the system's own driver uses it, and the movies (the opening, the
+  characters' endings and the staff's) are played. The skipping is gone.
+
+--- a/src/mame/konami/3dom2.cpp
++++ b/src/mame/konami/3dom2.cpp
+@@ -10,6 +10,7 @@
+ #include "3dom2.h"
+ 
+ #include "endianness.h"
++#include "multibyte.h"
+ 
+ #include <algorithm> // std::min
+ 
+@@ -291,7 +292,7 @@
+ 	M2_CTRLPORT(config, m_ctrlport, DERIVED_CLOCK(1, 1));
+ 
+ 	M2_MPEG(config, m_mpeg, DERIVED_CLOCK(1, 1));
+-//  m_mpeg->int_handler().set(m_powerbus, FUNC(m2_powerbus_device::int_line<BDAINT_MPEG_LINE>));
++	m_mpeg->int_handler().set(m_powerbus, FUNC(m2_powerbus_device::int_line<BDAINT_MPEG_LINE>));
+ 
+ 	DSPP_BULLDOG(config, m_dspp, DERIVED_CLOCK(1, 1));
+ 	m_dspp->int_handler().set(m_powerbus, FUNC(m2_powerbus_device::int_line<BDAINT_DSP_LINE>));
+@@ -1954,14 +1955,83 @@
+ 
+ /***************************************************************************
+  MPEG DEVICE
++
++    An MPEG-1 video decoder. What is known of it comes from how the system's
++    driver uses it:
++
++    00  R   Revision (0 here: the driver has another way with later ones)
++    04  RW  Control: a bit for each part of the decoder to run; 1fff runs all.
++            Writing bit 4 moves on to the next byte left in the bit buffer.
++    08  W   Interrupt enable
++    0c  RW  Interrupt status, a 1 clears
++            0: the input has been read      4: a strip has been written
++            5: the picture is done          6: error in the stream
++    10  R   Input address reached
++    14  R   Input bytes left
++    18  W   Input address
++    1c  W   Input size: starts reading
++    20  R   Bytes left in the input FIFO
++    24  W   Picture: ---b -bbb ---f -fff ---- ---- ---- -ttt
++            (full pel, f code - 1: backward, forward; picture type)
++    28  R   Bit buffer: its next byte is in bits 15-8
++    2c  W   Size in macroblocks: height << 8 | width
++    30  W   Forward reference frame
++    34  W   Frame to write; bit 2 set: a strip buffer, its size in bits 1-0
++    38  W   Output format: bit 20: 16 bits a pixel; bits 8-0: line length / 32
++    3c  W   Frame to convert to pixels
++    40  W   Macroblocks to convert: left << 24 | top << 16 | right << 8 | bottom
++    44  W   Output address
++    48  W   Dither matrix (4c too)
++    50  W   Size of the frame to convert, as 2c
++    54  W   Backward reference frame
++    5c  R   Bit buffer: bits 15-8: the start code that ended the picture;
++            bits 20-16: how many bits it holds
++    60  W   Alpha of the output pixels
++    200 W   Intra matrix, a value in each word, in zigzag order
++    300 W   Non intra matrix
++
++    Frames are written to RAM as they are decoded, except those of B pictures,
++    which nothing refers to: they go through a small buffer straight to the
++    conversion. Their layout in RAM is this decoder's own: nothing else reads
++    them.
+  ***************************************************************************/
+ 
++enum
++{
++	MPEG_CONTROL    = 0x04,
++	MPEG_INTENABLE  = 0x08,
++	MPEG_INTSTATUS  = 0x0c,
++	MPEG_INADDR     = 0x10,
++	MPEG_INLEFT     = 0x14,
++	MPEG_INNEXT     = 0x18,
++	MPEG_INSIZE     = 0x1c,
++	MPEG_FIFO       = 0x20,
++	MPEG_PICTURE    = 0x24,
++	MPEG_BITS       = 0x28,
++	MPEG_SIZE       = 0x2c,
++	MPEG_FORWARD    = 0x30,
++	MPEG_WRITE      = 0x34,
++	MPEG_FORMAT     = 0x38,
++	MPEG_CONVERT    = 0x3c,
++	MPEG_WINDOW     = 0x40,
++	MPEG_OUTPUT     = 0x44,
++	MPEG_BACKWARD   = 0x54,
++	MPEG_BITSTATE   = 0x5c,
++	MPEG_ALPHA      = 0x60,
++	MPEG_INTRA      = 0x200,
++	MPEG_INTER      = 0x300,
++
++	MPEG_INT_INPUT  = 0x01,
++	MPEG_INT_DONE   = 0x20
++};
++
+ //-------------------------------------------------
+ //  m2_mpeg_device - constructor
+ //-------------------------------------------------
+ 
+ m2_mpeg_device::m2_mpeg_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock) :
+-	device_t(mconfig, M2_MPEG, tag, owner, clock)
++	device_t(mconfig, M2_MPEG, tag, owner, clock),
++	m_int_handler(*this)
+ {
+ }
+ 
+@@ -1972,7 +2042,16 @@
+ 
+ void m2_mpeg_device::device_start()
+ {
++	m_input = make_unique_clear<uint8_t[]>(INPUT_SIZE);
++	m_timer = timer_alloc(FUNC(m2_mpeg_device::finish), this);
+ 
++	save_pointer(NAME(m_input), INPUT_SIZE);
++	save_item(NAME(m_regs));
++	save_item(NAME(m_input_size));
++	save_item(NAME(m_scan));
++	save_item(NAME(m_status));
++	save_item(NAME(m_status_next));
++	save_item(NAME(m_after));
+ }
+ 
+ //-------------------------------------------------
+@@ -1981,7 +2060,230 @@
+ 
+ void m2_mpeg_device::device_reset()
+ {
++	memset(m_regs, 0, sizeof(m_regs));
++	m_status = 0;
++	m_after = 0;
++	stop();
++	update_interrupts();
++}
+ 
++//-------------------------------------------------
++//  update_interrupts
++//-------------------------------------------------
++
++void m2_mpeg_device::update_interrupts()
++{
++	m_int_handler(m_status & reg(MPEG_INTENABLE) ? ASSERT_LINE : CLEAR_LINE);
++}
++
++//-------------------------------------------------
++//  stop - forget the picture under way
++//-------------------------------------------------
++
++void m2_mpeg_device::stop()
++{
++	m_timer->adjust(attotime::never);
++	m_status_next = 0;
++	m_input_size = 0;
++	m_scan = 0;
++}
++
++//-------------------------------------------------
++//  finish - what was started is done
++//-------------------------------------------------
++
++TIMER_CALLBACK_MEMBER(m2_mpeg_device::finish)
++{
++	reg(MPEG_INLEFT) = 0;
++	m_status |= m_status_next;
++	m_status_next = 0;
++	update_interrupts();
++}
++
++//-------------------------------------------------
++//  picture_end - find the start code after the
++//  slices, once the two bytes after it are there
++//-------------------------------------------------
++
++bool m2_mpeg_device::picture_end(uint32_t &end) const
++{
++	for (end = m_scan; end + 6 <= m_input_size; end++)
++	{
++		const uint8_t *const p = &m_input[end];
++		if (!p[0] && !p[1] && p[2] == 1 && (p[3] < 0x01 || p[3] > 0xaf))
++			return true;
++	}
++	return false;
++}
++
++//-------------------------------------------------
++//  input - read a buffer of the stream, and decode
++//  the picture when all of it is there
++//-------------------------------------------------
++
++void m2_mpeg_device::input()
++{
++	m2_bda_device &bda = *downcast<m2_bda_device *>(owner());
++	uint32_t const address = reg(MPEG_INNEXT), size = reg(MPEG_INSIZE) & 0xffff;
++
++	if (address < bda.ram_start() || address > bda.ram_end() || size > bda.ram_end() - address + 1)
++	{
++		logerror("%s: MPEG input from %08X, %X bytes\n", machine().describe_context(), address, size);
++		return;
++	}
++	if (m_input_size + size > INPUT_SIZE)
++	{
++		// not a picture: drop it
++		m_input_size = 0;
++		m_scan = 0;
++	}
++	uint32_t const before = m_input_size;
++	for (uint32_t i = 0; i < size; i++)
++		m_input[m_input_size++] = bda.read_bus8(address + i);
++
++	uint32_t end;
++	if (!picture_end(end))
++	{
++		m_scan = end;
++		reg(MPEG_INADDR) = address + size;
++		reg(MPEG_INLEFT) = size;
++		m_status_next = MPEG_INT_INPUT;
++		m_timer->adjust(attotime::from_nsec(1000 + size * 10));
++		return;
++	}
++
++	decode_picture(end);
++
++	// The driver puts back what was read past the picture, starting with the start code: say it is that and the two
++	// bytes after it, the least it takes for granted.
++	reg(MPEG_INADDR) = address + (end + 6 - before);
++	reg(MPEG_INLEFT) = size;
++	reg(MPEG_FIFO) = 0;
++	reg(MPEG_BITSTATE) = m_input[end + 3] << 8;
++	m_after = m_input[end + 4] << 8 | m_input[end + 5];
++	m_input_size = 0;
++	m_scan = 0;
++	m_status_next = MPEG_INT_DONE;
++
++	// A guess, that lets it decode 640x480 at 30 pictures a second with some room to spare
++	uint32_t const macroblocks = (reg(MPEG_SIZE) >> 8 & 0xff) * (reg(MPEG_SIZE) & 0xff);
++	m_timer->adjust(attotime::from_usec(std::max<uint32_t>(macroblocks, 1) * 16));
++}
++
++//-------------------------------------------------
++//  load_frame, store_frame - frames in RAM
++//-------------------------------------------------
++
++void m2_mpeg_device::load_frame(offs_t address, uint8_t *data, uint32_t size)
++{
++	m2_bda_device &bda = *downcast<m2_bda_device *>(owner());
++	address &= ~0xf;
++	if (address < bda.ram_start() || address > bda.ram_end() || size > bda.ram_end() - address + 1)
++		return;
++	for (uint32_t i = 0; i < size; i += 4)
++		put_u32be(data + i, bda.read_bus32(address + i));
++}
++
++void m2_mpeg_device::store_frame(offs_t address, const uint8_t *data, uint32_t size)
++{
++	m2_bda_device &bda = *downcast<m2_bda_device *>(owner());
++	address &= ~0xf;
++	if (address < bda.ram_start() || address > bda.ram_end() || size > bda.ram_end() - address + 1)
++		return;
++	for (uint32_t i = 0; i < size; i += 4)
++		bda.write_bus32(address + i, get_u32be(data + i));
++}
++
++//-------------------------------------------------
++//  decode_picture - decode the picture in the input
++//  and convert a frame to pixels
++//-------------------------------------------------
++
++void m2_mpeg_device::decode_picture(uint32_t size)
++{
++	uint32_t const picture = reg(MPEG_PICTURE);
++	int const mb_width = reg(MPEG_SIZE) & 0xff, mb_height = reg(MPEG_SIZE) >> 8 & 0xff;
++	uint32_t const luma = mb_width * mb_height * 256, total = luma * 3 / 2;
++	if (!total)
++		return;
++
++	enum { OUT, FORWARD, BACKWARD, SOURCE };
++	for (std::vector<uint8_t> &frame : m_frames)
++		if (frame.size() < total)
++			frame.resize(total);
++	auto const frame = [this, luma] (int i)
++	{
++		uint8_t *const p = &m_frames[i][0];
++		return m2_mpeg_picture::frame{ p, p + luma, p + luma + luma / 4 };
++	};
++
++	m_picture.type = picture & 7;
++	m_picture.mb_width = mb_width;
++	m_picture.mb_height = mb_height;
++	m_picture.full_pel[0] = BIT(picture, 20);
++	m_picture.f_code[0] = BIT(picture, 16, 3) + 1;
++	m_picture.full_pel[1] = BIT(picture, 28);
++	m_picture.f_code[1] = BIT(picture, 24, 3) + 1;
++	for (int i = 0; i < 64; i++)
++	{
++		m_picture.intra_matrix[i] = reg(MPEG_INTRA + i * 4);
++		m_picture.inter_matrix[i] = reg(MPEG_INTER + i * 4);
++	}
++
++	if (m_picture.type != m2_mpeg_picture::TYPE_I)
++		load_frame(reg(MPEG_FORWARD), &m_frames[FORWARD][0], total);
++	if (m_picture.type == m2_mpeg_picture::TYPE_B)
++		load_frame(reg(MPEG_BACKWARD), &m_frames[BACKWARD][0], total);
++
++	m_picture.decode(m_input.get(), size, frame(OUT), frame(FORWARD), frame(BACKWARD));
++	if (!BIT(reg(MPEG_WRITE), 2))
++		store_frame(reg(MPEG_WRITE), &m_frames[OUT][0], total);
++
++	if (!((reg(MPEG_CONVERT) ^ reg(MPEG_WRITE)) & ~0xf))
++	{
++		convert(frame(OUT), mb_width * 16, mb_height * 16);
++	}
++	else
++	{
++		load_frame(reg(MPEG_CONVERT), &m_frames[SOURCE][0], total);
++		convert(frame(SOURCE), mb_width * 16, mb_height * 16);
++	}
++}
++
++//-------------------------------------------------
++//  convert - write a frame as pixels
++//-------------------------------------------------
++
++void m2_mpeg_device::convert(const m2_mpeg_picture::frame &source, int width, int height)
++{
++	m2_bda_device &bda = *downcast<m2_bda_device *>(owner());
++	uint32_t const window = reg(MPEG_WINDOW), alpha = reg(MPEG_ALPHA) << 24;
++	bool const rgb16 = BIT(reg(MPEG_FORMAT), 20);
++	int const bpp = rgb16 ? 2 : 4;
++	uint32_t const pitch = (reg(MPEG_FORMAT) & 0x1ff) * 32;
++	int const x0 = BIT(window, 24, 7) * 16, y0 = BIT(window, 16, 7) * 16;
++	int const x1 = std::min<int>((BIT(window, 8, 7) + 1) * 16, width), y1 = std::min<int>((BIT(window, 0, 7) + 1) * 16, height);
++
++	for (int y = y0; y < y1; y++)
++	{
++		offs_t dst = (reg(MPEG_OUTPUT) & ~3) + (y - y0) * pitch;
++		if (x1 <= x0 || dst < bda.ram_start() || dst + (x1 - x0) * bpp - 1 > bda.ram_end())
++			return;
++		const uint8_t *const luma = source.y + y * width;
++		const uint8_t *const cb = source.cb + (y >> 1) * (width >> 1), *const cr = source.cr + (y >> 1) * (width >> 1);
++		for (int x = x0; x < x1; x++, dst += bpp)
++		{
++			// ITU-R BT.601
++			int const l = (luma[x] - 16) * 76309 + 32768, u = cb[x >> 1] - 128, v = cr[x >> 1] - 128;
++			uint32_t const r = std::clamp((l + 104597 * v) >> 16, 0, 255);
++			uint32_t const g = std::clamp((l - 25675 * u - 53279 * v) >> 16, 0, 255);
++			uint32_t const b = std::clamp((l + 132201 * u) >> 16, 0, 255);
++			if (rgb16)
++				bda.write_bus16(dst, (alpha >> 31) << 15 | (r >> 3) << 10 | (g >> 3) << 5 | b >> 3);
++			else
++				bda.write_bus32(dst, alpha | r << 16 | g << 8 | b);
++		}
++	}
+ }
+ 
+ //-------------------------------------------------
+@@ -1990,7 +2292,23 @@
+ 
+ uint32_t m2_mpeg_device::read(offs_t offset)
+ {
+-	logerror("%s: MPEG READ: %08X\n", machine().describe_context(), offset);
++	uint32_t const byte_offs = offset << 2;
++
++	switch (byte_offs)
++	{
++		case MPEG_CONTROL:
++		case MPEG_INADDR:
++		case MPEG_INLEFT:
++		case MPEG_FIFO:
++		case MPEG_BITSTATE:
++			return reg(byte_offs);
++
++		case MPEG_INTSTATUS:
++			return m_status;
++
++		case MPEG_BITS:
++			return m_after & 0xffff;
++	}
+ 	return 0;
+ }
+ 
+@@ -2000,5 +2318,45 @@
+ 
+ void m2_mpeg_device::write(offs_t offset, uint32_t data)
+ {
+-	logerror("%s: MPEG WRITE: %08X %08X\n", machine().describe_context(), offset, data);
++	uint32_t const byte_offs = offset << 2;
++	if (byte_offs >= sizeof(m_regs))
++		return;
++
++	switch (byte_offs)
++	{
++		case MPEG_CONTROL:
++			reg(MPEG_CONTROL) = data;
++			if (!data)
++				stop();
++			else if (BIT(data, 4))
++				m_after <<= 8;
++			break;
++
++		case MPEG_INTENABLE:
++			reg(MPEG_INTENABLE) = data;
++			update_interrupts();
++			break;
++
++		case MPEG_INTSTATUS:
++			m_status &= ~data;
++			update_interrupts();
++			break;
++
++		case MPEG_INSIZE:
++			reg(MPEG_INSIZE) = data;
++			if (data & 0xffff)
++				input();
++			break;
++
++		case MPEG_INADDR:
++		case MPEG_INLEFT:
++		case MPEG_FIFO:
++		case MPEG_BITS:
++		case MPEG_BITSTATE:
++			break;
++
++		default:
++			reg(byte_offs) = data;
++			break;
++	}
+ }
+--- a/src/mame/konami/3dom2.h
++++ b/src/mame/konami/3dom2.h
+@@ -13,6 +13,8 @@
+ 
+ #pragma once
+ 
++#include "3dom2_mpeg.h"
++
+ #include "3dom2_te.h"
+ 
+ #include "cpu/dspp/dspp.h"
+@@ -463,12 +465,43 @@
+ public:
+ 	m2_mpeg_device(const machine_config &mconfig, const char *tag, device_t *owner, uint32_t clock);
+ 
++	auto int_handler() { return m_int_handler.bind(); }
++
+ 	uint32_t read(offs_t offset);
+ 	void write(offs_t offset, uint32_t data);
+ 
+ protected:
+ 	virtual void device_start() override ATTR_COLD;
+ 	virtual void device_reset() override ATTR_COLD;
++
++private:
++	static constexpr uint32_t INPUT_SIZE = 512 * 1024;   // more than a picture can take
++
++	TIMER_CALLBACK_MEMBER(finish);
++
++	uint32_t &reg(uint32_t byte_offs) { return m_regs[byte_offs >> 2]; }
++	void update_interrupts();
++	void stop();
++	void input();
++	bool picture_end(uint32_t &end) const;
++	void decode_picture(uint32_t size);
++	void convert(const m2_mpeg_picture::frame &source, int width, int height);
++	void load_frame(offs_t address, uint8_t *data, uint32_t size);
++	void store_frame(offs_t address, const uint8_t *data, uint32_t size);
++
++	devcb_write_line m_int_handler;
++
++	m2_mpeg_picture m_picture;
++	std::unique_ptr<uint8_t[]> m_input;
++	std::vector<uint8_t> m_frames[4];
++	emu_timer *m_timer;
++
++	uint32_t m_regs[0x400 / 4];
++	uint32_t m_input_size;
++	uint32_t m_scan;            // how much of the input has been looked at for the picture's end
++	uint32_t m_status;
++	uint32_t m_status_next;
++	uint32_t m_after;           // the two bytes after the start code that ended the picture
+ };
+ 
+ 
+--- a/src/mame/konami/3dom2_mpeg.cpp
++++ b/src/mame/konami/3dom2_mpeg.cpp
+@@ -0,0 +1,489 @@
++// license:BSD-3-Clause
++// copyright-holders:JJBurtenshaw
++/***************************************************************************
++
++    3DO M2 MPEG video decoder: the picture layer (KonamiStation)
++
++***************************************************************************/
++
++#include "emu.h"
++#include "3dom2_mpeg.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#include <iterator>
++
++namespace {
++
++struct vlc_entry { const char *bits; int value; };
++
++enum { STUFFING = 100, ESCAPE = 101 };
++
++const vlc_entry MBA[] = {
++	{ "1", 1 }, { "011", 2 }, { "010", 3 }, { "0011", 4 }, { "0010", 5 }, { "00011", 6 }, { "00010", 7 },
++	{ "0000111", 8 }, { "0000110", 9 }, { "00001011", 10 }, { "00001010", 11 }, { "00001001", 12 },
++	{ "00001000", 13 }, { "00000111", 14 }, { "00000110", 15 }, { "0000010111", 16 }, { "0000010110", 17 },
++	{ "0000010101", 18 }, { "0000010100", 19 }, { "0000010011", 20 }, { "0000010010", 21 }, { "00000100011", 22 },
++	{ "00000100010", 23 }, { "00000100001", 24 }, { "00000100000", 25 }, { "00000011111", 26 }, { "00000011110", 27 },
++	{ "00000011101", 28 }, { "00000011100", 29 }, { "00000011011", 30 }, { "00000011010", 31 }, { "00000011001", 32 },
++	{ "00000011000", 33 }, { "00000001111", STUFFING }, { "00000001000", ESCAPE } };
++
++// what a macroblock has
++enum { FWD = 1, BWD = 2, PATTERN = 4, INTRA = 8, QUANT = 16 };
++
++const vlc_entry TYPE_IS[] = { { "1", INTRA }, { "01", INTRA | QUANT } };
++const vlc_entry TYPE_PS[] = {
++	{ "1", FWD | PATTERN }, { "01", PATTERN }, { "001", FWD }, { "00011", INTRA }, { "00010", FWD | PATTERN | QUANT },
++	{ "00001", PATTERN | QUANT }, { "000001", INTRA | QUANT } };
++const vlc_entry TYPE_BS[] = {
++	{ "10", FWD | BWD }, { "11", FWD | BWD | PATTERN }, { "010", BWD }, { "011", BWD | PATTERN }, { "0010", FWD },
++	{ "0011", FWD | PATTERN }, { "00011", INTRA }, { "00010", FWD | BWD | PATTERN | QUANT },
++	{ "000011", FWD | PATTERN | QUANT }, { "000010", BWD | PATTERN | QUANT }, { "000001", INTRA | QUANT } };
++
++const vlc_entry CBP[] = {
++	{ "111", 60 }, { "1101", 4 }, { "1100", 8 }, { "1011", 16 }, { "1010", 32 }, { "10011", 12 }, { "10010", 48 },
++	{ "10001", 20 }, { "10000", 40 }, { "01111", 28 }, { "01110", 44 }, { "01101", 52 }, { "01100", 56 }, { "01011", 1 },
++	{ "01010", 61 }, { "01001", 2 }, { "01000", 62 }, { "001111", 24 }, { "001110", 36 }, { "001101", 3 },
++	{ "001100", 63 }, { "0010111", 5 }, { "0010110", 9 }, { "0010101", 17 }, { "0010100", 33 }, { "0010011", 6 },
++	{ "0010010", 10 }, { "0010001", 18 }, { "0010000", 34 }, { "00011111", 7 }, { "00011110", 11 }, { "00011101", 19 },
++	{ "00011100", 35 }, { "00011011", 13 }, { "00011010", 49 }, { "00011001", 21 }, { "00011000", 41 },
++	{ "00010111", 14 }, { "00010110", 50 }, { "00010101", 22 }, { "00010100", 42 }, { "00010011", 15 },
++	{ "00010010", 51 }, { "00010001", 23 }, { "00010000", 43 }, { "00001111", 25 }, { "00001110", 37 },
++	{ "00001101", 26 }, { "00001100", 38 }, { "00001011", 29 }, { "00001010", 45 }, { "00001001", 53 },
++	{ "00001000", 57 }, { "00000111", 30 }, { "00000110", 46 }, { "00000101", 54 }, { "00000100", 58 },
++	{ "000000111", 31 }, { "000000110", 47 }, { "000000101", 55 }, { "000000100", 59 }, { "000000011", 27 },
++	{ "000000010", 39 } };
++
++// without the sign that follows all but 0
++const vlc_entry MOTION[] = {
++	{ "1", 0 }, { "01", 1 }, { "001", 2 }, { "0001", 3 }, { "000011", 4 }, { "0000101", 5 }, { "0000100", 6 },
++	{ "0000011", 7 }, { "000001011", 8 }, { "000001010", 9 }, { "000001001", 10 }, { "0000010001", 11 },
++	{ "0000010000", 12 }, { "0000001111", 13 }, { "0000001110", 14 }, { "0000001101", 15 }, { "0000001100", 16 } };
++
++const vlc_entry DC_LUMA[] = {
++	{ "100", 0 }, { "00", 1 }, { "01", 2 }, { "101", 3 }, { "110", 4 }, { "1110", 5 }, { "11110", 6 }, { "111110", 7 },
++	{ "1111110", 8 } };
++const vlc_entry DC_CHROMA[] = {
++	{ "00", 0 }, { "01", 1 }, { "10", 2 }, { "110", 3 }, { "1110", 4 }, { "11110", 5 }, { "111110", 6 },
++	{ "1111110", 7 }, { "11111110", 8 } };
++
++// run << 8 | level, without the sign
++#define RL(r, l) ((r) << 8 | (l))
++enum { END = 0x7f00, ESC = 0x7f01 };
++const vlc_entry COEF[] = {
++	{ "10", END }, { "000001", ESC },
++	{ "11", RL(0, 1) }, { "011", RL(1, 1) }, { "0100", RL(0, 2) }, { "0101", RL(2, 1) }, { "00101", RL(0, 3) },
++	{ "00111", RL(3, 1) }, { "00110", RL(4, 1) }, { "000110", RL(1, 2) }, { "000111", RL(5, 1) }, { "000101", RL(6, 1) },
++	{ "000100", RL(7, 1) }, { "0000110", RL(0, 4) }, { "0000100", RL(2, 2) }, { "0000111", RL(8, 1) },
++	{ "0000101", RL(9, 1) }, { "00100110", RL(0, 5) }, { "00100001", RL(0, 6) }, { "00100101", RL(1, 3) },
++	{ "00100100", RL(3, 2) }, { "00100111", RL(10, 1) }, { "00100011", RL(11, 1) }, { "00100010", RL(12, 1) },
++	{ "00100000", RL(13, 1) }, { "0000001010", RL(0, 7) }, { "0000001100", RL(1, 4) }, { "0000001011", RL(2, 3) },
++	{ "0000001111", RL(4, 2) }, { "0000001001", RL(5, 2) }, { "0000001110", RL(14, 1) }, { "0000001101", RL(15, 1) },
++	{ "0000001000", RL(16, 1) }, { "000000011101", RL(0, 8) }, { "000000011000", RL(0, 9) }, { "000000010011", RL(0, 10) },
++	{ "000000010000", RL(0, 11) }, { "000000011011", RL(1, 5) }, { "000000010100", RL(2, 4) }, { "000000011100", RL(3, 3) },
++	{ "000000010010", RL(4, 3) }, { "000000011110", RL(6, 2) }, { "000000010101", RL(7, 2) }, { "000000010001", RL(8, 2) },
++	{ "000000011111", RL(17, 1) }, { "000000011010", RL(18, 1) }, { "000000011001", RL(19, 1) }, { "000000010111", RL(20, 1) },
++	{ "000000010110", RL(21, 1) }, { "0000000011010", RL(0, 12) }, { "0000000011001", RL(0, 13) },
++	{ "0000000011000", RL(0, 14) }, { "0000000010111", RL(0, 15) }, { "0000000010110", RL(1, 6) },
++	{ "0000000010101", RL(1, 7) }, { "0000000010100", RL(2, 5) }, { "0000000010011", RL(3, 4) },
++	{ "0000000010010", RL(5, 3) }, { "0000000010001", RL(9, 2) }, { "0000000010000", RL(10, 2) },
++	{ "0000000011111", RL(22, 1) }, { "0000000011110", RL(23, 1) }, { "0000000011101", RL(24, 1) },
++	{ "0000000011100", RL(25, 1) }, { "0000000011011", RL(26, 1) }, { "00000000011111", RL(0, 16) },
++	{ "00000000011110", RL(0, 17) }, { "00000000011101", RL(0, 18) }, { "00000000011100", RL(0, 19) },
++	{ "00000000011011", RL(0, 20) }, { "00000000011010", RL(0, 21) }, { "00000000011001", RL(0, 22) },
++	{ "00000000011000", RL(0, 23) }, { "00000000010111", RL(0, 24) }, { "00000000010110", RL(0, 25) },
++	{ "00000000010101", RL(0, 26) }, { "00000000010100", RL(0, 27) }, { "00000000010011", RL(0, 28) },
++	{ "00000000010010", RL(0, 29) }, { "00000000010001", RL(0, 30) }, { "00000000010000", RL(0, 31) },
++	{ "000000000011000", RL(0, 32) }, { "000000000010111", RL(0, 33) }, { "000000000010110", RL(0, 34) },
++	{ "000000000010101", RL(0, 35) }, { "000000000010100", RL(0, 36) }, { "000000000010011", RL(0, 37) },
++	{ "000000000010010", RL(0, 38) }, { "000000000010001", RL(0, 39) }, { "000000000010000", RL(0, 40) },
++	{ "000000000011111", RL(1, 8) }, { "000000000011110", RL(1, 9) }, { "000000000011101", RL(1, 10) },
++	{ "000000000011100", RL(1, 11) }, { "000000000011011", RL(1, 12) }, { "000000000011010", RL(1, 13) },
++	{ "000000000011001", RL(1, 14) }, { "0000000000010011", RL(1, 15) }, { "0000000000010010", RL(1, 16) },
++	{ "0000000000010001", RL(1, 17) }, { "0000000000010000", RL(1, 18) }, { "0000000000010100", RL(6, 3) },
++	{ "0000000000011010", RL(11, 2) }, { "0000000000011001", RL(12, 2) }, { "0000000000011000", RL(13, 2) },
++	{ "0000000000010111", RL(14, 2) }, { "0000000000010110", RL(15, 2) }, { "0000000000010101", RL(16, 2) },
++	{ "0000000000011111", RL(27, 1) }, { "0000000000011110", RL(28, 1) }, { "0000000000011101", RL(29, 1) },
++	{ "0000000000011100", RL(30, 1) }, { "0000000000011011", RL(31, 1) } };
++
++const uint8_t ZIGZAG[64] = {
++	 0,  1,  8, 16,  9,  2,  3, 10, 17, 24, 32, 25, 18, 11,  4,  5,
++	12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13,  6,  7, 14, 21, 28,
++	35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
++	58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63 };
++
++template <typename T, size_t N>
++void build(T *table, int bits, const vlc_entry (&entries)[N])
++{
++	for (int i = 0; i < (1 << bits); i++)
++		table[i] = { -1, 0 };
++	for (const vlc_entry &e : entries)
++	{
++		int const length = int(strlen(e.bits));
++		uint32_t code = 0;
++		for (int i = 0; i < length; i++)
++			code = code << 1 | (e.bits[i] - '0');
++		code <<= bits - length;
++		for (uint32_t i = 0; i < (1U << (bits - length)); i++)
++			table[code + i] = { int16_t(e.value), uint8_t(length) };
++	}
++}
++
++inline uint8_t clip(int v)
++{
++	return uint8_t(std::clamp(v, 0, 255));
++}
++
++} // anonymous namespace
++
++
++m2_mpeg_picture::m2_mpeg_picture()
++{
++	std::fill(std::begin(intra_matrix), std::end(intra_matrix), 16);
++	std::fill(std::begin(inter_matrix), std::end(inter_matrix), 16);
++	build(m_mba, 11, MBA);
++	build(m_type[0], 6, TYPE_IS);
++	build(m_type[TYPE_I], 6, TYPE_IS);
++	build(m_type[TYPE_P], 6, TYPE_PS);
++	build(m_type[TYPE_B], 6, TYPE_BS);
++	build(m_cbp, 9, CBP);
++	build(m_motion, 10, MOTION);
++	build(m_dc_size[0], 8, DC_LUMA);
++	build(m_dc_size[1], 8, DC_CHROMA);
++	build(m_coef, 16, COEF);
++	for (int x = 0; x < 8; x++)
++		for (int u = 0; u < 8; u++)
++			m_cos[x][u] = int32_t(std::lround((u ? 0.5 : std::sqrt(0.125)) * std::cos((2 * x + 1) * u * 3.14159265358979323846 / 16) * 8192));
++}
++
++// Up to 25 bits; zeroes after the end
++uint32_t m2_mpeg_picture::peek(int bits)
++{
++	size_t const byte = m_pos >> 3, size = m_bits >> 3;
++	uint32_t v = 0;
++	for (size_t i = 0; i < 4; i++)
++		v = v << 8 | (byte + i < size ? m_data[byte + i] : 0);
++	return (v << (m_pos & 7)) >> (32 - bits);
++}
++
++int m2_mpeg_picture::vlc(const code *table, int bits)
++{
++	code const c = table[peek(bits)];
++	skip(c.length);
++	return c.value;
++}
++
++void m2_mpeg_picture::decode(const uint8_t *data, size_t size, const frame &out, const frame &forward, const frame &backward)
++{
++	m_out = out;
++	m_ref[0] = forward;
++	m_ref[1] = backward;
++	if (type < TYPE_I || type > TYPE_B)
++		return;
++
++	size_t start = 0;
++	while (start + 4 <= size)
++	{
++		if (data[start] || data[start + 1] || data[start + 2] != 1)
++		{
++			start++;
++			continue;
++		}
++		size_t end = start + 4;
++		while (end + 3 <= size && (data[end] || data[end + 1] || data[end + 2] != 1))
++			end++;
++		if (end + 3 > size)
++			end = size;
++		int const row = data[start + 3] - 1;
++		if (row >= 0 && row < mb_height)
++		{
++			m_data = data + start + 4;
++			m_bits = (end - start - 4) * 8;
++			m_pos = 0;
++			slice(row);
++		}
++		start = end;
++	}
++}
++
++void m2_mpeg_picture::slice(int row)
++{
++	int address = row * mb_width - 1;
++	int const last = mb_width * mb_height;
++	bool first = true;
++
++	m_quant = get(5);
++	while (get(1) && m_pos < m_bits)
++		skip(8);
++	m_dc[0] = m_dc[1] = m_dc[2] = 128;
++	memset(m_mv, 0, sizeof(m_mv));
++	m_last_dirs = 0;
++
++	while (m_pos < m_bits && peek(23))
++	{
++		int increment = 0, v;
++		while ((v = vlc(m_mba, 11)) >= STUFFING)
++			if (v == ESCAPE)
++				increment += 33;
++		if (v < 0)
++			return;
++		increment += v;
++
++		if (first)
++		{
++			address += increment;
++			first = false;
++		}
++		else
++		{
++			if (increment > 1)
++			{
++				m_dc[0] = m_dc[1] = m_dc[2] = 128;
++				if (type == TYPE_P)
++					memset(m_mv, 0, sizeof(m_mv));
++			}
++			while (--increment)
++				if (++address < last)
++					skipped(address);
++			address++;
++		}
++		if (address >= last)
++			return;
++
++		int const mode = vlc(m_type[type], 6);
++		if (mode < 0)
++			return;
++		if (mode & QUANT)
++			m_quant = get(5);
++
++		int const mb_x = address % mb_width, mb_y = address / mb_width;
++		if (mode & INTRA)
++		{
++			memset(m_mv, 0, sizeof(m_mv));
++			m_last_dirs = 0;
++		}
++		else
++		{
++			m_dc[0] = m_dc[1] = m_dc[2] = 128;
++			if (mode & FWD)
++			{
++				if (!motion(0))
++					return;
++			}
++			else if (type == TYPE_P)
++				memset(m_mv, 0, sizeof(m_mv));
++			if ((mode & BWD) && !motion(1))
++				return;
++			m_last_dirs = type == TYPE_P ? FWD : mode & (FWD | BWD);
++			predict(mb_x, mb_y, m_last_dirs);
++		}
++
++		int pattern = mode & INTRA ? 63 : 0;
++		if (mode & PATTERN)
++		{
++			pattern = vlc(m_cbp, 9);
++			if (pattern < 0)
++				return;
++		}
++		int const stride = mb_width * 16;
++		uint8_t *const y = m_out.y + (mb_y * stride + mb_x) * 16;
++		size_t const c = mb_y * 8 * (stride / 2) + mb_x * 8;
++		for (int b = 0; b < 6; b++)
++		{
++			if (!(pattern & (32 >> b)))
++				continue;
++			uint8_t *const dst = b < 4 ? y + (b >> 1) * 8 * stride + (b & 1) * 8 : (b == 4 ? m_out.cb : m_out.cr) + c;
++			int const line = b < 4 ? stride : stride / 2;
++			if (!(mode & INTRA ? intra_block(b, dst, line) : inter_block(dst, line)))
++				return;
++		}
++	}
++}
++
++void m2_mpeg_picture::skipped(int address)
++{
++	if (type != TYPE_I)
++		predict(address % mb_width, address / mb_width, type == TYPE_P ? int(FWD) : m_last_dirs);
++}
++
++bool m2_mpeg_picture::motion(int dir)
++{
++	int const r_size = f_code[dir] - 1, f = 1 << r_size;
++	for (int i = 0; i < 2; i++)
++	{
++		int delta = vlc(m_motion, 10);
++		if (delta < 0)
++			return false;
++		if (delta)
++		{
++			bool const negative = get(1);
++			delta = ((delta - 1) << r_size) + 1 + (r_size ? get(r_size) : 0);
++			if (negative)
++				delta = -delta;
++		}
++		int v = m_mv[dir][i] + delta;
++		if (v < -16 * f)
++			v += 32 * f;
++		else if (v > 16 * f - 1)
++			v -= 32 * f;
++		m_mv[dir][i] = v;
++	}
++	return true;
++}
++
++void m2_mpeg_picture::predict(int mb_x, int mb_y, int dirs)
++{
++	bool average = false;
++	for (int dir = 0; dir < 2; dir++)
++	{
++		if (!(dirs & (dir ? BWD : FWD)))
++			continue;
++		int const mx = m_mv[dir][0] * (full_pel[dir] ? 2 : 1), my = m_mv[dir][1] * (full_pel[dir] ? 2 : 1);
++
++		for (int plane = 0; plane < 3; plane++)
++		{
++			int const n = plane ? 8 : 16;
++			int const w = mb_width * n, h = mb_height * n;
++			int const vx = plane ? mx / 2 : mx, vy = plane ? my / 2 : my;
++			int const hx = vx & 1, hy = vy & 1;
++			// a vector out of the picture is an error in the stream: stay inside
++			int const x = std::clamp(mb_x * n + (vx >> 1), 0, w - n - hx), y = std::clamp(mb_y * n + (vy >> 1), 0, h - n - hy);
++			frame const &r = m_ref[dir];
++			const uint8_t *src = (plane == 0 ? r.y : plane == 1 ? r.cb : r.cr) + y * w + x;
++			uint8_t *dst = (plane == 0 ? m_out.y : plane == 1 ? m_out.cb : m_out.cr) + (mb_y * w + mb_x) * n;
++			for (int j = 0; j < n; j++, src += w, dst += w)
++				for (int i = 0; i < n; i++)
++				{
++					int v;
++					if (hx && hy)
++						v = (src[i] + src[i + 1] + src[i + w] + src[i + w + 1] + 2) >> 2;
++					else if (hx)
++						v = (src[i] + src[i + 1] + 1) >> 1;
++					else if (hy)
++						v = (src[i] + src[i + w] + 1) >> 1;
++					else
++						v = src[i];
++					dst[i] = average ? (dst[i] + v + 1) >> 1 : v;
++				}
++		}
++		average = true;
++	}
++}
++
++bool m2_mpeg_picture::intra_block(int block, uint8_t *dst, int stride)
++{
++	int const plane = block < 4 ? 0 : block - 3;
++	int const size = vlc(m_dc_size[plane ? 1 : 0], 8);
++	if (size < 0)
++		return false;
++	if (size)
++	{
++		int diff = get(size);
++		if (!(diff >> (size - 1)))
++			diff -= (1 << size) - 1;
++		m_dc[plane] += diff;
++	}
++	memset(m_block, 0, sizeof(m_block));
++	m_block[0] = m_dc[plane] * 8;
++	if (!coefficients(1, true))
++		return false;
++	add_block(dst, stride, true);
++	return true;
++}
++
++bool m2_mpeg_picture::inter_block(uint8_t *dst, int stride)
++{
++	memset(m_block, 0, sizeof(m_block));
++	if (!coefficients(0, false))
++		return false;
++	add_block(dst, stride, false);
++	return true;
++}
++
++bool m2_mpeg_picture::coefficients(int n, bool intra)
++{
++	const uint8_t *const matrix = intra ? intra_matrix : inter_matrix;
++	for (bool first = !intra; ; first = false)
++	{
++		int run, level;
++		if (first && peek(1))
++		{
++			// the first of a block can't be its end, so 0,1 is shorter
++			skip(1);
++			run = 0;
++			level = get(1) ? -1 : 1;
++		}
++		else
++		{
++			int const v = vlc(m_coef, 16);
++			if (v < 0)
++				return false;
++			if (v == END)
++				return true;
++			if (v == ESC)
++			{
++				run = get(6);
++				level = int8_t(get(8));
++				if (level == 0)
++					level = get(8);
++				else if (level == -128)
++					level = int(get(8)) - 256;
++			}
++			else
++			{
++				run = v >> 8;
++				level = get(1) ? -(v & 0xff) : v & 0xff;
++			}
++		}
++		n += run;
++		if (n > 63)
++			return false;
++
++		int const sign = level < 0 ? -1 : 1;
++		int c = std::abs(level) * 2 + (intra ? 0 : 1);
++		c = (c * m_quant * matrix[n]) >> 4;
++		if (level && c && !(c & 1))
++			c--;
++		m_block[ZIGZAG[n]] = std::clamp(c * sign, -2048, 2047);
++		n++;
++	}
++}
++
++void m2_mpeg_picture::add_block(uint8_t *dst, int stride, bool intra)
++{
++	// Most coefficients are 0, and so are most rows: only the others are looked at
++	int32_t t[64];
++	int rows[8], count = 0;
++	for (int v = 0; v < 8; v++)
++	{
++		const int32_t *const s = m_block + v * 8;
++		int32_t sum[8] = { };
++		bool any = false;
++		for (int u = 0; u < 8; u++)
++		{
++			if (!s[u])
++				continue;
++			if (!any)
++				std::fill(std::begin(sum), std::end(sum), 1 << 8);
++			any = true;
++			for (int x = 0; x < 8; x++)
++				sum[x] += s[u] * m_cos[x][u];
++		}
++		if (!any)
++			continue;
++		rows[count++] = v;
++		for (int x = 0; x < 8; x++)
++			t[v * 8 + x] = sum[x] >> 9;
++	}
++	for (int y = 0; y < 8; y++, dst += stride)
++	{
++		int64_t sum[8];
++		std::fill(std::begin(sum), std::end(sum), 1 << 16);
++		for (int i = 0; i < count; i++)
++			for (int x = 0; x < 8; x++)
++				sum[x] += int64_t(t[rows[i] * 8 + x]) * m_cos[y][rows[i]];
++		for (int x = 0; x < 8; x++)
++			dst[x] = clip(int(sum[x] >> 17) + (intra ? 0 : dst[x]));
++	}
++}
+--- a/src/mame/konami/3dom2_mpeg.h
++++ b/src/mame/konami/3dom2_mpeg.h
+@@ -0,0 +1,78 @@
++// license:BSD-3-Clause
++// copyright-holders:JJBurtenshaw
++/***************************************************************************
++
++    3DO M2 MPEG video decoder: the picture layer (KonamiStation)
++
++    Decodes the slices of one MPEG-1 picture (ISO/IEC 11172-2). The sequence, group and picture headers are read by the
++    system's driver, which gives what they say to the hardware's registers.
++
++***************************************************************************/
++
++#ifndef MAME_KONAMI_3DOM2_MPEG_H
++#define MAME_KONAMI_3DOM2_MPEG_H
++
++#pragma once
++
++#include <cstddef>
++#include <cstdint>
++
++class m2_mpeg_picture
++{
++public:
++	enum { TYPE_I = 1, TYPE_P = 2, TYPE_B = 3 };
++
++	// A frame is its luminance, then its two chrominances at half the size each way
++	struct frame
++	{
++		uint8_t *y, *cb, *cr;
++	};
++
++	m2_mpeg_picture();
++
++	int type = TYPE_I;
++	int mb_width = 0, mb_height = 0;
++	bool full_pel[2] = { false, false };    // forward, backward
++	int f_code[2] = { 1, 1 };
++	uint8_t intra_matrix[64];               // in zigzag order, as in the stream
++	uint8_t inter_matrix[64];
++
++	// Slices only, each with its start code. Macroblocks no slice holds are left as they were.
++	void decode(const uint8_t *data, size_t size, const frame &out, const frame &forward, const frame &backward);
++
++private:
++	struct code { int16_t value; uint8_t length; };
++
++	uint32_t peek(int bits);
++	void skip(int bits) { m_pos += bits; }
++	uint32_t get(int bits) { uint32_t const v = peek(bits); skip(bits); return v; }
++	int vlc(const code *table, int bits);
++
++	void slice(int row);
++	bool intra_block(int block, uint8_t *dst, int stride);
++	bool inter_block(uint8_t *dst, int stride);
++	bool coefficients(int n, bool intra);
++	void add_block(uint8_t *dst, int stride, bool intra);
++	bool motion(int dir);
++	void predict(int mb_x, int mb_y, int dirs);
++	void skipped(int address);
++
++	const uint8_t *m_data = nullptr;
++	size_t m_bits = 0, m_pos = 0;
++	frame m_out, m_ref[2];
++	int m_quant = 1;
++	int m_dc[3];
++	int m_mv[2][2];     // forward and backward; across and down
++	int m_last_dirs = 0;
++	int32_t m_block[64];
++
++	code m_mba[1 << 11];
++	code m_type[4][1 << 6];
++	code m_cbp[1 << 9];
++	code m_motion[1 << 10];
++	code m_dc_size[2][1 << 8];
++	code m_coef[1 << 16];
++	int32_t m_cos[8][8];
++};
++
++#endif // MAME_KONAMI_3DOM2_MPEG_H
+--- a/src/mame/konami/konamim2.cpp
++++ b/src/mame/konami/konamim2.cpp
+@@ -304,7 +304,6 @@
+ 	void ppc2_int(int state);
+ 
+ 	void cde_sdbg_out(uint32_t data);
+-	void btltryst_skip_movies(int state); // KonamiStation
+ 
+ 	void ldac_out(uint16_t data);
+ 	void rdac_out(uint16_t data);
+@@ -1285,37 +1284,11 @@
+ 	set_ntsc2(config);
+ }
+ 
+-// KonamiStation: the M2's MPEG decoder isn't emulated, and Battle Tryst waits forever for its first picture.
+-// Its movies are one task, mpeg(). Make its first step go on to its last, which clears the screen and ends the task.
+-void konamim2_state::btltryst_skip_movies(int state)
+-{
+-	static constexpr offs_t LAST_STEP = 0x1d154 - 0x1d018;
+-
+-	if (!state)
+-		return;
+-
+-	// The system picks where the program goes, near the start of memory, long before the first movie.
+-	// Look through a sixteenth of the first megabyte each frame.
+-	offs_t const start = m_bda->ram_start() + ((m_screen->frame_number() & 15) << 16);
+-	for (offs_t step = start; step < start + 0x10000; step += 4)
+-	{
+-		if (m_bda->read_bus32(step + 0x04) == 0x387d517c        // addi r3,r29,0x517c
+-				&& m_bda->read_bus32(step + 0x0c) == 0x38a00018 // li   r5,0x18
+-				&& m_bda->read_bus32(step + 0x10) == 0x38c00280 // li   r6,0x280
+-				&& m_bda->read_bus32(step + 0x14) == 0x38e000b0 // li   r7,0xb0
+-				&& m_bda->read_bus32(step + LAST_STEP) == 0x817e0008) // lwz r11,8(r30)
+-		{
+-			m_bda->write_bus32(step, 0x48000000 | LAST_STEP); // b
+-		}
+-	}
+-}
+-
+ void konamim2_state::btltryst(machine_config &config)
+ {
+ 	konamim2(config);
+ 	add_mt48t58(config);
+ 	set_ntsc(config);
+-	m_screen->screen_vblank().set(FUNC(konamim2_state::btltryst_skip_movies));
+ }
+ 
+ void konamim2_state::heatof11(machine_config &config)

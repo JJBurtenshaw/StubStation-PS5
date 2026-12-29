@@ -19,7 +19,8 @@ cabinets.
 | **Evil Night** (Hell Night in Europe) | 1998 | Light gun horror shooter |
 | **Heat of Eleven '98** | 1998 | Football |
 
-All five have been played on a PS5. Battle Tryst plays without its movies, and Total Vice is its European version only.
+All five have been played on a PS5. Battle Tryst has its anime movies, played by a video decoder written for this app
+(MAME has none for the M2), and Total Vice is its European version only.
 Their disk images are listed [below](#getting-started).
 
 ## The rest of the collection
@@ -67,7 +68,7 @@ console.
 | Evil Night / Hell Night | M2 | `evilngt`, `hellngt` |
 | Tobe! Polystars | M2 | `polystar` |
 | Heat of Eleven '98 | M2 | `heatof11` |
-| Battle Tryst (without its movies) | M2 | `btltryst` |
+| Battle Tryst | M2 | `btltryst` |
 | Lethal Enforcers II | System GX | `le2u`, `le2`, `le2j` |
 | Fantastic Journey | System GX | `fantjour`, `fantjoura`, `gokuparo` |
 | Crazy Cross | System GX | `crzcross`, `puzldama` |
