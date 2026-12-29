@@ -97,6 +97,10 @@ namespace MediaFinder
 		return ends(".CHD") ? 3 : (ends(".ISO") || ends(".IMG") || ends(".CUE")) ? 2 : (ends(".ISO.GZ") || ends(".IMG.GZ")) ? 1 : 0;
 	}
 
+	// Whether a game's dongle plays its own version's disc only: Netchuu! Pro Baseball 2002's Ver.B freezes on CD0C, as it reads
+	// where only CD0B has sectors
+	inline bool OwnDiscOnly(std::string_view number) { return number == "NM00009"; }
+
 	// The game's image among a folder's file names, or -1. In order: one for the dongle's part of the cabinet; the one whose
 	// set is the most like the dongle's, or the nearest before it (TE53 has none of its own: Tekken 5.1's TE52, not TE51);
 	// the dongle's version, if it is a later one than A; the newest; the one that reads best; the first by name.
@@ -113,7 +117,7 @@ namespace MediaFinder
 			if (number.empty() || !kind || GameNumber(names[i]) != number)
 				continue;
 			const DumpName disc = ReadDumpName(names[i]);
-			if (disc.updater)
+			if (disc.updater || (OwnDiscOnly(number) && disc.version != wanted.version))
 				continue;
 
 			const bool same_part = (wanted.station && disc.station) || (wanted.tower && disc.tower);

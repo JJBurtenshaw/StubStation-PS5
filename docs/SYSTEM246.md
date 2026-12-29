@@ -217,8 +217,10 @@ one, and says so if not. A game that can't start for another reason, or crashes,
 From 0.3.12 a game whose image is missing or damaged is played from MAME's CHD (`MameDiscs.h`, from `namcops2.cpp`):
 `<set>/<name>.chd`, or the CHD by itself, beside the dongle, in any folder the shelf's games come from (`mame/chds` as an NFS
 share) or in its `chds` folder. A good image beside the dongle still goes first. Tried on a PC with Ridge Racer V's dongle and a
-damaged image. MAME's only Bloody Roar 3 (NM00002) is a bootleg's disc (`bldyr3b`): whether it runs with the original dongle
-isn't known.
+damaged image. MAME's only Bloody Roar 3 (NM00002) is a bootleg's disc (`bldyr3b`); the game runs on the PS5 with 0.3.12, most likely from it (no log).
+From 0.3.13 a clone's CHD is found in its parent's folder too, as merged collections keep them (`netchu02c/npy1cd0b.chd`): 0.3.12
+missed it, gave Netchuu! Pro Baseball 2002's (NM00009) Ver.B dongle the Ver.C disc, and the game froze at its setup, reading sector
+152300 of a disc of 94857. That game now takes its own version's disc only (`OwnDiscOnly`).
 
 Ridge Racer V's (NM00001) as `.cue` and `.bin`, named by its title, is whole: all 126,311 sectors' checksums are right. From
 0.3.4 a disc named by the title in PCSX2X6's list is found too (a CD's before one named by number), and a `.cue` leads to its

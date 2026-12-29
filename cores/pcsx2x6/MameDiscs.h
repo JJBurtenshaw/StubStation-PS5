@@ -81,7 +81,8 @@ namespace MameDiscs
 	};
 
 	// Where a dongle's game may be under a folder of games or of CHDs, the best first: the disc of the dongle's version, if it
-	// is a later one than A (npy1cd0b for a Ver.B), then as listed; in the set's folder, or by itself.
+	// is a later one than A (npy1cd0b for a Ver.B), then as listed; in the set's folder, in another set's of the game (a
+	// merged collection keeps a clone's CHD in its parent's: netchu02c/npy1cd0b.chd), or by itself.
 	inline std::vector<std::string> Paths(std::string_view dongle)
 	{
 		const std::string number = MediaFinder::GameNumber(dongle);
@@ -89,7 +90,7 @@ namespace MameDiscs
 		std::vector<const Disc*> discs;
 		for (const Disc& disc : DISCS)
 		{
-			if (number == disc.number)
+			if (number == disc.number && !(MediaFinder::OwnDiscOnly(number) && MediaFinder::Upper(disc.name).back() != version))
 				discs.push_back(&disc);
 		}
 		std::stable_partition(discs.begin(), discs.end(), [version](const Disc* disc) {
@@ -98,7 +99,15 @@ namespace MameDiscs
 		std::vector<std::string> paths;
 		for (const Disc* disc : discs)
 		{
-			for (const std::string& path : {std::string(disc->set) + "/" + disc->name + ".chd", std::string(disc->name) + ".chd"})
+			const std::string file = std::string(disc->name) + ".chd";
+			std::vector<std::string> places = {std::string(disc->set) + "/" + file};
+			for (const Disc& other : DISCS)
+			{
+				if (number == other.number)
+					places.push_back(std::string(other.set) + "/" + file);
+			}
+			places.push_back(file);
+			for (const std::string& path : places)
 			{
 				if (std::find(paths.begin(), paths.end(), path) == paths.end())
 					paths.push_back(path);
