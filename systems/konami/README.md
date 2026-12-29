@@ -19,9 +19,18 @@ cabinets.
 | **Evil Night** (Hell Night in Europe) | 1998 | Light gun horror shooter |
 | **Heat of Eleven '98** | 1998 | Football |
 
-All five have been played on a PS5. Battle Tryst has its anime movies, played by a video decoder written for this app
-(MAME has none for the M2), and Total Vice is its European version only.
-Their disk images are listed [below](#getting-started).
+All five have been played on a PS5. Total Vice is its European version only.
+
+### Battle Tryst's movies, which MAME doesn't play
+
+Battle Tryst's disk holds 13 anime movies: the opening, the characters' endings and the staff roll. The M2 played them
+with a video decoder chip that MAME doesn't emulate: as of December 2026 (version 0.289 and its latest source), MAME has
+only an empty placeholder for it, and lists the game as not working.
+
+KonamiStation has [its own decoder](cores/mame/patches-konami/0026-konami-m2-video-decoder.patch), written from how the
+M2's system software uses the chip. **The movies play on a PS5, with picture and sound.**
+
+The five games' disk images are listed [below](#getting-started).
 
 ## The rest of the collection
 
