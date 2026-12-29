@@ -1,6 +1,8 @@
 <!-- SystemStation's README: the README.md of the SystemStation repository (release-station.sh copies it there; its paths
      are from the repository's root). -->
-<p align="center"><img src="systems/system246/art/station-logo.png" width="240" alt="SystemStation logo"></p>
+<p align="center">
+  <img src="systems/system246/assets/logo.png" width="60%" alt="SystemStation for PlayStation 5" />
+</p>
 
 # SystemStation-PS5
 

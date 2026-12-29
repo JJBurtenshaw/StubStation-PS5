@@ -319,3 +319,10 @@ show a part of a texture, and above 1x the bilinear filter reads past the part's
 `roundSprite: 2` for it, and with that setting `KeepSpriteInTexels` (`GSRendererHW.cpp`) keeps the filter inside the part where
 every sprite of a draw shows the same one. `roundSprite` alone left a faint line. Seen at 3x on a PC: films, logos, fighter
 select and a fight are clean. The black zigzags under the life bars are the game's own marks; they are there at 1x too.
+
+## Artwork
+
+Jonathan's three pictures are in `systems/system246/art/` (`systemstation-logo-source.png`, `-background-source.png`,
+`-wordmark-source.png`), used as the other arcade apps use theirs. `tools/make-station-art.py system246` makes the icon, the home
+and launch screens, the opening splash and the no-cover picture from them, and `tools/make-ymirstation-case-textures.py --system
+system246` the case. The shelf keeps its red light: the others' shelf pictures (a galaxy, a nebula) are pictures of their own.
