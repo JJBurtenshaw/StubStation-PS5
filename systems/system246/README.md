@@ -55,6 +55,9 @@ What a game writes to its hard disk is kept in the app's save folder: your image
 so ("a corrupted dump") rather than starting them: use another dump, as a `.chd` or a `.cue` and `.bin`. For a CD game, one
 named by the title is taken before one named by the number.
 
+When a game's own image is missing or damaged, MAME's CHD of it is played, under MAME's own names
+(`wanganmr/wmr1-a.chd`), from any of your games folders or a `chds` folder in one: add `mame/chds` as an NFS share.
+
 A `.chd` starts fastest: a `.gz` disc is read through once, the first time its game starts, to index it
 (under a minute for a DVD, with a bar that shows how far it is).
 `chdman createdvd -i game.iso -o game.chd` (MAME's chdman) makes a DVD's CHD; `createcd` a CD's.

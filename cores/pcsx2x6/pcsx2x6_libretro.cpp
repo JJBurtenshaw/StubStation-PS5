@@ -22,6 +22,7 @@
 
 #include "PipelineList.h"
 #include "GameDatabase.h"
+#include "MameDiscs.h"
 #include "MediaFinder.h"
 #include "Resampler.h"
 #include "VulkanHost.h"
@@ -613,6 +614,7 @@ void Host::PumpMessagesOnCPUThread()
 
 // ---------------------------------------------------------------- starting a game
 static std::string s_system_dir, s_save_dir, s_assets_dir;
+static std::vector<std::string> s_game_folders; // the host's (retro_system246_folders)
 
 // Whether a disc image is one of the damaged dumps that go around of some of these CDs: each 2048-byte sector is a CD
 // sector's 8-byte subheader and the data without its last 8 bytes, which are nowhere in the file. (PCSX2X6 finds them too, but
@@ -672,6 +674,28 @@ static std::string FindMedia(const std::string& dongle, std::string* damaged)
 	return path;
 }
 
+// MAME's CHD of the game's disc or hard disk, beside the dongle or in the host's folders of games and CHDs
+static std::string FindMameDisc(const std::string& dongle)
+{
+	std::vector<std::string> folders = {std::string(Path::GetDirectory(dongle))};
+	for (const std::string& folder : s_game_folders)
+	{
+		folders.push_back(folder);
+		folders.push_back(Path::Combine(folder, "chds"));
+	}
+	std::erase_if(folders, [](const std::string& folder) { return !FileSystem::DirectoryExists(folder.c_str()); });
+	for (const std::string& disc : MameDiscs::Paths(Path::GetFileName(dongle)))
+	{
+		for (const std::string& folder : folders)
+		{
+			std::string path = Path::Combine(folder, disc);
+			if (FileSystem::FileExists(path.c_str()))
+				return path;
+		}
+	}
+	return {};
+}
+
 // The arcade BIOS to start with: a System 246's or 256's by its own name, the larger dumps first, then by file name. The
 // early boards' (COH-H31000, which names no system) only when there is no other: games crash on it as they start.
 static std::string FindBios()
@@ -728,15 +752,21 @@ static bool WriteGame(const std::string& dongle, std::string* acgame, std::strin
 		return false;
 	}
 	std::string damaged;
-	const std::string media = FindMedia(dongle, &damaged);
-	if (media.empty() && !damaged.empty())
+	std::string media = FindMedia(dongle, &damaged);
+	if (media.empty())
 	{
-		*error = "This game's disc image is damaged: part of every sector is missing from the file. The game needs a good copy of it.\n" + damaged;
-		return false;
+		media = FindMameDisc(dongle);
+		if (!media.empty())
+			Say(RETRO_LOG_INFO, "%s: MAME's CHD is played instead", damaged.empty() ? "no image beside the dongle" : "its image is damaged");
 	}
 	if (media.empty())
 	{
-		*error = number + ": its disc or hard disk image (.chd, .cue with its .bin, .iso or .img, or either as .gz) isn't beside the dongle's file.";
+		const std::vector<std::string> mame = MameDiscs::Paths(Path::GetFileName(dongle));
+		const std::string other = mame.empty() ? std::string() : "\nMAME's CHD would do too, in any of your games folders: " + mame.front();
+		if (!damaged.empty())
+			*error = "This game's disc image is damaged: part of every sector is missing from the file. The game needs a good copy of it.\n" + damaged + other;
+		else
+			*error = number + ": its disc or hard disk image (.chd, .cue with its .bin, .iso or .img, or either as .gz) isn't beside the dongle's file." + other;
 		return false;
 	}
 	Say(RETRO_LOG_INFO, "dongle %s, disc %s", dongle.c_str(), media.c_str());
@@ -1269,6 +1299,14 @@ extern "C" RETRO_API int retro_system246_loading(float* progress)
 	if (s_core_state == CoreState::Starting)
 		return 2;
 	return (s_core_state == CoreState::Running && !s_picture_seen && s_frames_done < 3600) ? 2 : 0;
+}
+
+// SystemStation's own: the folders the shelf's games come from, a line each, where MAME's CHDs are looked for. Before a game starts.
+extern "C" RETRO_API void retro_system246_folders(const char* list)
+{
+	s_game_folders.clear();
+	for (const std::string_view folder : StringUtil::SplitString(list, '\n', true))
+		s_game_folders.emplace_back(folder);
 }
 
 RETRO_API void retro_reset(void)

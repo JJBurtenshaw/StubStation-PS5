@@ -56,6 +56,10 @@ without fastmem when one is refused; the app's log has the answer and the time.
   `GameIndex.yaml` and MAME's `namcops2.cpp`). A game is its dongle's dump, `.ps2` or `.bin`, gzipped or not, its name starting with
   its NM number; its disc, starting with the same number, is found beside it by the core (step 3) and isn't on the shelf. A game's
   dongles are its versions.
+- Left off the shelf from 0.3.12 (Settings > Library > Hide games that need a link; `needs_link`): Dragon Chronicle and its
+  Online, Druaga Online (MAME's list: satellites of a server) and THE IDOLM@STER (stations and a tower). PCSX2X6's
+  [tracker](https://github.com/PS2Homebrew-arcade/pcsx2x6/issues/9) has them at the attract film at best. The other games that
+  link are playable there, and stay.
 - The BIOS: any file in the BIOS folder whose ROMVER is an arcade board's (`T`, `Z`), as PCSX2X6 looks for. Dumps of 2 MB
   (a System 246C's) are found too: PCSX2X6 refuses a BIOS under 4 MB, and the core's patch lets it through.
 - No title screens are downloaded: MAME doesn't run these games, so ArcadeDB has none. Pictures come from the NFS shares
@@ -210,6 +214,11 @@ file. With zeros for them Vampire Night gets to its notice and then crashes. Its
 From 0.3.10 the core knows these dumps as a game is started (`IsDamaged`): it takes another image beside the dongle if there is
 one, and says so if not. A game that can't start for another reason, or crashes, goes back to the shelf, where the reason is shown
 (`load-error`): before, it was only in the log, and the screen stayed black.
+From 0.3.12 a game whose image is missing or damaged is played from MAME's CHD (`MameDiscs.h`, from `namcops2.cpp`):
+`<set>/<name>.chd`, or the CHD by itself, beside the dongle, in any folder the shelf's games come from (`mame/chds` as an NFS
+share) or in its `chds` folder. A good image beside the dongle still goes first. Tried on a PC with Ridge Racer V's dongle and a
+damaged image. MAME's only Bloody Roar 3 (NM00002) is a bootleg's disc (`bldyr3b`): whether it runs with the original dongle
+isn't known.
 
 Ridge Racer V's (NM00001) as `.cue` and `.bin`, named by its title, is whole: all 126,311 sectors' checksums are right. From
 0.3.4 a disc named by the title in PCSX2X6's list is found too (a CD's before one named by number), and a `.cue` leads to its

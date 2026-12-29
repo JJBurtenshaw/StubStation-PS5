@@ -393,6 +393,10 @@ static const Row LIBRARY[] = {
     {NULL, "Hide non-working games and non-games",
      "Games that can't be played on one cabinet here (they need linked cabinets or satellite seats, an online network, a card reader or a keyboard), and sets that aren't games: test boards and the satellite units of linked cabinets. On hides them (from every category and from search). A hidden game's Details says why. Nothing is deleted.",
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(hide_unlicensed), SHOWN_HIDDEN, 2, 0},
+#elif defined(STATION_NON_GAMES) && defined(STATION_SYSTEM246)
+    {NULL, "Hide games that need a link",
+     "Games that can't be played on one cabinet: each is a seat linked to a server or a tower (Dragon Chronicle and its Online, Druaga Online, THE IDOLM@STER). Games that can link but play alone too stay on the shelf. On hides them (from every category and from search). A hidden game's Details says why. Nothing is deleted.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(hide_unlicensed), SHOWN_HIDDEN, 2, 0},
 #elif defined(STATION_NON_GAMES)
     {NULL, "Hide non-games",
      "Sets that aren't games to play: firmware and update discs, setup and test utilities, the satellite units of linked cabinets. On hides them (from every category and from search). Nothing is deleted.",

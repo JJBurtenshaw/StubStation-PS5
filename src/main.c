@@ -1401,6 +1401,21 @@ static void toast_game_count(void)
 #define SCAN_ROOTS_MAX (3 + DRIVE_COUNT * 2 * 2 + DRIVE_COUNT * 2 + GAME_FOLDERS_MAX + NFS_MAX_SHARES + NTFSFS_MAX_VOLUMES * 3)
 #define SCAN_PATH_MAX (NFS_PATH_MAX > SwanStationPS5_PATH_MAX ? NFS_PATH_MAX : SwanStationPS5_PATH_MAX)
 
+#if defined(STATION_PCSX2X6)
+/* SystemStation: a game whose disc image is missing or damaged is played from MAME's CHD, in any folder of games */
+void pcsx2x6_retro_system246_folders(const char *list);
+
+static void pcsx2x6_folders(const char *const *roots, int count)
+{
+    static char list[SCAN_ROOTS_MAX * (SCAN_PATH_MAX + 1)];
+    size_t at = 0;
+    list[0] = '\0';
+    for (int i = 0; i < count; ++i)
+        at += (size_t)snprintf(list + at, sizeof(list) - at, "%s\n", roots[i]);
+    pcsx2x6_retro_system246_folders(list);
+}
+#endif
+
 /* The scan that follows an NFS mount lists the shares over the network: it runs on its own thread, into a library of its
  * own, while the shelf keeps the games it had. The main loop takes the result when the thread is done. */
 static struct
@@ -1759,6 +1774,9 @@ void app_rescan(void)
     }
     for (int n = 0; n < shared_count; ++n)
         roots[root_count++] = nfs_roots[n];
+#if defined(STATION_PCSX2X6)
+    pcsx2x6_folders(roots, root_count);
+#endif
     char index[SwanStationPS5_PATH_MAX];
     path_join(index, sizeof(index), app.paths.root, "library.txt");
     char serials[SwanStationPS5_PATH_MAX];

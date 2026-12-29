@@ -124,6 +124,19 @@ static void version_of(const char *path, char *out, size_t size)
     }
 }
 
+/* Why a game can't be played on one cabinet; NULL for one that can. The others that link (the Gundams, the driving games,
+ * Zoids Infinity, Time Crisis) play alone too. MAME's namcops2.cpp has the satellites' notes. */
+static const char *needs_link(const char *number)
+{
+    static const char *const SATELLITES[] = {"NM00014", "NM00020", "NM00028"}; /* Dragon Chronicle, its Online, Druaga Online */
+    for (size_t i = 0; i < sizeof(SATELLITES) / sizeof(SATELLITES[0]); ++i)
+        if (!strcmp(number, SATELLITES[i]))
+            return "The cabinet is one of several seats linked to a server, which isn't emulated: it can't be played alone.";
+    if (!strcmp(number, "NM00022")) /* THE IDOLM@STER */
+        return "The cabinet is a station linked to a tower and a server, which aren't emulated: it can't be played alone.";
+    return NULL;
+}
+
 /* A game's disc is read as it plays, as the Chihiro's (chihiro_games.c): nothing is copied from an NFS share before it
  * starts (src/main.c, nfs_copy_begin). 0 for a game on the list, -1 for another file. */
 int arcade_sets_of(const char *name, char *out, size_t size)
@@ -146,6 +159,12 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     str_copy(out->board, sizeof(out->board), g->board);
     str_copy(out->media, sizeof(out->media), g->media);
     str_copy(out->controls, sizeof(out->controls), g->controls);
+    const char *link = needs_link(g->number);
+    if (link)
+    {
+        out->non_game = true; /* Settings > Library > Hide games that need a link */
+        str_copy(out->about, sizeof(out->about), link);
+    }
     return true;
 }
 
