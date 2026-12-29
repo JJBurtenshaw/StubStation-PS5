@@ -130,6 +130,9 @@ ln -sf cc "$bin/c++"
 # (another list of drivers: its projects made again)
 regenie=
 [[ ! -f $out/.games || $(cat "$out/.games") == "$games" ]] || regenie=1
+# (files the patches add: its projects list them only when made again)
+added=$(cat /dev/null "${patches[@]}" | awk '/^\+\+\+ /{f=$2} /^@@ -0,0 /{print f}' | sort)
+[[ ! -f $out/.games || $(cat "$out/.added" 2>/dev/null) == "$added" ]] || regenie=1
 # REGENIE empty: its projects made again only when MAME's scripts change (made again, every file is compiled again)
 echo "==> [mame] building $version ($jobs jobs)"
 make -C "$src" -f Makefile.libretro SUBTARGET="$subset" SOURCES="$games" NOWERROR=1 REGENIE=$regenie \
@@ -137,6 +140,7 @@ make -C "$src" -f Makefile.libretro SUBTARGET="$subset" SOURCES="$games" NOWERRO
     { grep -E 'error:|Error [0-9]' "$out/build.log" | head -40 >&2; echo "building MAME failed: $out/build.log" >&2; exit 1; }
 
 echo "$games" >"$out/.games"
+echo "$added" >"$out/.added"
 echo "==> [mame] isolating its symbols"
 b="$src/build/libretro"
 o="$b/obj/x64/libretro"
