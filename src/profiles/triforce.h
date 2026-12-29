@@ -26,7 +26,7 @@
 #define SwanStationPS5_TITLE "TriforceStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA98664"             /* also in systems/triforce/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/TriforceStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.1.14" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.1.15" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "Triforce"                  /* the system, in the interface's texts */
 #define STATION_CORE_NAME "Dolphin"                    /* the emulator */
