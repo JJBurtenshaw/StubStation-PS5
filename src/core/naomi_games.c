@@ -8,6 +8,7 @@
 #include "../arcade.h"
 
 #include <ctype.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -185,25 +186,35 @@ bool naomi_game_maracas_2000(const char *path)
     return naomi_game_maracas(path) && arcade_game_info(path, &info) && info.year == 2000;
 }
 
-/* A steering wheel's paddles, left and right, by the game's main set: the cabinet's gear lever, down and up, on the
- * buttons Flycast reads it from (naomi_roms_input.h, by libretro.cpp's nao_joymap and aw_joymap) */
-void naomi_game_paddles(const char *path, int *left, int *right)
+/* NaomiStation: Gun Survivor 2 */
+bool naomi_game_gunstand(const char *path)
+{
+    ArcadeGame info;
+    return arcade_game_info(path, &info) && !strcmp(info.controls, "Gun controller");
+}
+
+/* A steering wheel's paddles, left and right, by the game's main set: the cabinet's gear lever (or shift paddles), down and
+ * up, on the buttons Flycast reads it from (naomi_roms_input.h, by libretro.cpp's nao_joymap and aw_joymap). True when
+ * they are gears. */
+static bool paddles_of(const char *path, int *left, int *right)
 {
     static const struct
     {
         const char *set; /* a main set, or with a trailing '*' a family */
         int left, right;
+        bool gears;
     } PADDLES[] = {
-        {"initd*", BTN_CIRCLE, BTN_CROSS},     /* gear down, gear up */
-        {"inidv3c*", BTN_CIRCLE, BTN_CROSS},
-        {"crzytaxi", BTN_DOWN, BTN_UP},        /* reverse, drive */
-        {"ftspeed", BTN_DOWN, BTN_UP},         /* low, high */
-        {"maxspeed", BTN_DOWN, BTN_UP},
-        {"18wheel*", BTN_SQUARE, BTN_CIRCLE},  /* reverse, low / high */
-        {"kingrt66*", BTN_SQUARE, BTN_TRIANGLE}, /* low, high */
-        {"tokyobus", BTN_CIRCLE, BTN_SQUARE},  /* reverse, front */
-        {"jambo", BTN_CROSS, BTN_CIRCLE},      /* the lever down, up */
-        {"alienfnt*", BTN_CROSS, BTN_SQUARE},  /* left shot, right shot */
+        {"initd*", BTN_CIRCLE, BTN_CROSS, true},       /* gear down, gear up */
+        {"inidv3c*", BTN_CIRCLE, BTN_CROSS, true},
+        {"f355*", BTN_CROSS, BTN_CIRCLE, true},        /* the cabinet's own paddles, left and right */
+        {"crzytaxi", BTN_DOWN, BTN_UP, true},          /* reverse, drive */
+        {"ftspeed", BTN_DOWN, BTN_UP, true},           /* low, high */
+        {"maxspeed", BTN_DOWN, BTN_UP, true},
+        {"18wheel*", BTN_SQUARE, BTN_CIRCLE, true},    /* reverse, low / high */
+        {"kingrt66*", BTN_SQUARE, BTN_TRIANGLE, true}, /* low, high */
+        {"tokyobus", BTN_CIRCLE, BTN_SQUARE, true},    /* reverse, front */
+        {"jambo", BTN_CROSS, BTN_CIRCLE, true},        /* the lever down, up */
+        {"alienfnt*", BTN_CROSS, BTN_SQUARE, false},   /* left shot, right shot */
     };
     *left = BTN_L1;
     *right = BTN_R1;
@@ -218,9 +229,66 @@ void naomi_game_paddles(const char *path, int *left, int *right)
         {
             *left = PADDLES[i].left;
             *right = PADDLES[i].right;
-            return;
+            return PADDLES[i].gears;
         }
     }
+    return false;
+}
+
+void naomi_game_paddles(const char *path, int *left, int *right)
+{
+    paddles_of(path, left, right);
+}
+
+const signed char *naomi_game_buttons(const char *path)
+{
+    static signed char own[16];
+    for (int b = 0; b < 16; ++b)
+        own[b] = (signed char)b;
+    int down, up;
+    if (paddles_of(path, &down, &up))
+    {
+        /* the driving games' gears on L1 (down) and R1 (up), whatever button the cabinet's are; what L1 and R1 did goes to
+         * the buttons the gears were on, so no control is lost */
+        own[BTN_L1] = (signed char)down;
+        own[down] = BTN_L1;
+        own[BTN_R1] = (signed char)up;
+        own[up] = BTN_R1;
+        return own;
+    }
+    if (!naomi_game_gunstand(path))
+        return NULL;
+    /* Gun Survivor 2: its trigger (Circle to Flycast) on R2, and its button (Cross) on L2 too, so both can be pressed with
+     * the thumbs on the sticks. Circle takes R2's, which the cabinet doesn't have. */
+    own[BTN_R2] = BTN_CIRCLE;
+    own[BTN_CIRCLE] = BTN_R2;
+    own[BTN_L2] = BTN_CROSS;
+    return own;
+}
+
+static int16_t stick_axis(float v)
+{
+    return (int16_t)(v < -1.0f ? -32767 : v > 1.0f ? 32767 : (int)(v * 32767.0f));
+}
+
+void naomi_gunstand_pad(PadState *p, int deadzone)
+{
+    const float dead = (float)deadzone / 100.0f;
+    /* each stick rests on its own: the one that walks never turns the gun, nor the other way round */
+    float x = p->lx / 32767.0f, y = p->ly / 32767.0f, turn = p->rx / 32767.0f;
+    const float walk = sqrtf(x * x + y * y), k = walk > dead ? (walk - dead) / (1.0f - dead) / walk : 0.0f;
+    x *= k;
+    y *= k;
+    turn = fabsf(turn) > dead ? copysignf((fabsf(turn) - dead) / (1.0f - dead), turn) : 0.0f;
+    /* Flycast reads the gun's yaw and pitch (turned, slid forwards or back) from the left stick, and its roll (slid
+     * sideways) from the right stick's X, and takes its dead zone off each pair */
+    const float r = sqrtf(turn * turn + y * y), out = r > 0.0f ? (r * (1.0f - dead) + dead) / r : 0.0f;
+    p->lx = stick_axis(turn * out);
+    p->ly = stick_axis(y * out);
+    p->rx = stick_axis(x != 0.0f ? copysignf(fabsf(x) * (1.0f - dead) + dead, x) : 0.0f);
+    p->ry = 0;
+    if (p->buttons & BIT(BTN_START))
+        p->buttons |= BIT(BTN_CROSS);
 }
 
 /* The sets that can't be played on one cabinet here, and why (Details): Settings > Library > Hide non-working games
@@ -232,7 +300,8 @@ static const char *not_playable(const char *set)
         const char *name; /* a set, or with a trailing '*' a family */
         const char *why;
     } NOT_PLAYABLE[] = {
-        {"f355*", "It runs on linked boards (a main board and its screen boards). They start here as two copies of Flycast, but Flycast's multiboard emulation stops before the race, in its own app too."},
+        {"f355twinp", "A preview version of F355 Challenge Twin that waits for other cabinets on its network at start, and goes no further. F355 Challenge Twin itself works."},
+        {"f355p", "A prototype of F355 Challenge Deluxe that Flycast doesn't have in its game list. F355 Challenge Deluxe itself works."},
         {"sgdrvsim", "It needs its networked cabinets and their instructor's station."},
         {"mj1", "It plays against others over Sega's online network, which is gone, with a member card."},
         {"wccf*", "It needs its card reader and printer, and the satellite seats linked to its main unit."},
@@ -243,6 +312,16 @@ static const char *not_playable(const char *set)
         {"monomedal", "A medal game: its medal hopper isn't emulated for it."},
         {"hopper", "A test board for the medal hopper, not a game."},
         {"anpanman2*", "It runs a popcorn vending machine, whose control board isn't emulated: it stops at error 53."},
+        {"derbyo*", "It runs on a main unit, which runs the races, linked to at least four players' seats."},
+        {"drbyocw*", "It runs on a main unit, which runs the races, linked to at least four players' seats."},
+        {"brickppl", "It is played by stacking real blocks on a tray in front of the screen, which isn't emulated."},
+        {"huhimage", "It is the picture of a real air hockey table, which isn't emulated."},
+        {"oinori", "A medal game: the expansion board it needs isn't emulated."},
+        {"dinoki*", "It is played with collectible cards, and there is no way to scan one here: Insert Card gives a blank card."},
+        {"mushi*", "It is played with collectible cards, and there is no way to scan one here: Insert Card gives a blank card."},
+        {"loveber*", "It is played with collectible cards, and there is no way to scan one here: Insert Card gives a blank card."},
+        {"btlracer", "It is played with collectible cards, and there is no way to scan one here: Insert Card gives a blank card."},
+        {"inunoos", "It is played by walking on a treadmill, with a dog's lead in hand."},
     };
     for (size_t i = 0; i < sizeof(NOT_PLAYABLE) / sizeof(NOT_PLAYABLE[0]); ++i)
     {
@@ -303,6 +382,10 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
                 str_copy(out->about, sizeof(out->about),
                          "A typing game: plug a USB keyboard into the PS5 to play it, for one player. The controller's "
                          "touchpad still inserts a coin.");
+            if (!strcmp(out->controls, "Gun controller"))
+                str_copy(out->about, sizeof(out->about),
+                         "The cabinet has one mounted gun: slid to walk, turned to look. The left stick walks and sidesteps, the "
+                         "right stick turns, R2 fires, and L2 or Cross changes weapon and picks up items.");
             const char *why = not_playable(GAMES[i].name);
             if (why)
             {
