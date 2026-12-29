@@ -8,6 +8,11 @@ on the Station interface ([SwanStationPS5](https://github.com/darkxex/SwanStatio
 **A test build**: the games of eight boards, and of the 2D boards of 1989 to 1993, with their speed on screen. MAME's PowerPC recompiler runs on the
 console.
 
+<p align="center">
+  <img src="systems/konami/docs/screenshots/shelf.jpg" width="49%" alt="The shelf: Evil Night in front, Crypt Killer and Gradius IV beside it, in the Attract theme">
+  <img src="systems/konami/docs/screenshots/details.jpg" width="49%" alt="Thrill Drive 2's details: its board, maker, year, versions, time played and a gameplay picture">
+</p>
+
 | Game | Board | Sets (MAME 0.289), in the version menu's order |
 |---|---|---|
 | Midnight Run: Road Fighter 2 | ZR107 | `midnrun`, `midnruna2`, `midnruna`, `midnrunj` |
