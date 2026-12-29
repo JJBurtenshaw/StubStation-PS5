@@ -864,15 +864,17 @@ void stbi_image_free(void *retval_from_stbi_load);
  * won't load */
 static PlatTexture *wallpaper_texture(void)
 {
-    static const char *loaded;
+    /* by its path, not by the pointer: theme_apply writes every built-in theme's into the same buffer */
+    static char loaded[SwanStationPS5_PATH_MAX];
     static PlatTexture *tex;
-    if (theme.wallpaper == loaded)
+    const char *wanted = theme.wallpaper ? theme.wallpaper : "";
+    if (!strcmp(wanted, loaded))
         return tex;
     if (tex)
         plat_texture_free(tex);
     tex = NULL;
-    loaded = theme.wallpaper;
-    if (!loaded)
+    str_copy(loaded, sizeof(loaded), wanted);
+    if (!loaded[0])
         return NULL;
     int w = 0, h = 0, comp = 0;
     unsigned char *px = stbi_load(loaded, &w, &h, &comp, 4);
