@@ -1,0 +1,19 @@
+TriforceStation's source
+========================
+
+TriforceStation is free software under the GNU General Public License, version 3
+or later (LICENSE-SwanStationPS5.txt). Its emulator is Dolphin, licensed as a
+whole under the GPL, version 2 or later (LICENSE-dolphin.txt,
+dolphin-licenses.txt).
+
+- TriforceStation (the app, its PS5 port of Dolphin and its build scripts):
+  the StubStation framework (https://github.com/JJBurtenshaw/StubStation-PS5)
+  built with SYSTEM=triforce: tools/station/build-one.sh.
+- Dolphin, by the Dolphin Emulator Project:
+  https://github.com/dolphin-emu/dolphin, release 2612. dolphin-ps5.patch,
+  beside this file, is every change made to it for the PS5; the build applies
+  it to that release (tools/build-dolphin.sh).
+- libchdr: https://github.com/rtissera/libchdr, commit 47d7941.
+
+If the links above ever stop working, ask the person who gave you this build
+for the source: anyone who passes it on owes you the source under the GPL.

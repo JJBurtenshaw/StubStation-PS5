@@ -75,6 +75,7 @@ extern "C"
     void __real_funlockfile(FILE *f);
     int __real_open(const char *path, int flags, ...);
     int __real_close(int fd);
+    int __real_dup(int fd);
     ssize_t __real_read(int fd, void *buf, size_t n);
     ssize_t __real_pread(int fd, void *buf, size_t n, off_t off);
     off_t __real_lseek(int fd, off_t off, int whence);
@@ -168,6 +169,7 @@ struct File
     uint64_t mtime = 0;      // the server's, to tell a copy on the console is still this file's
     int local_fd = -1;       // read from the console's copy of the file (Keep disc copies on the console)
     std::string copy_path;   // where its copy is (or would go)
+    std::string path;        // as it was opened (dup opens it again)
 };
 
 struct DirH
@@ -179,6 +181,7 @@ struct DirH
     std::vector<std::string> names; // a folder above the shares: only their names
     std::vector<uint8_t> types;     // an NTFS folder: the type of each name
     size_t next = 0;
+    uint64_t listing = 0; // g_forgotten as it began (listing_started)
     bool synthetic = false;
     struct dirent ent;
 };
@@ -348,6 +351,8 @@ std::map<std::pair<const Share *, std::string>, std::chrono::steady_clock::time_
 // as missing when nothing listed matches it in any case
 std::set<std::pair<const Share *, std::string>> g_lower;
 
+uint64_t g_forgotten = 0; // how often all of it was forgotten (kAttrMax)
+
 std::string lower(std::string s)
 {
     for (char &c : s)
@@ -360,15 +365,20 @@ std::string child_rel(const std::string &dir, const char *name)
     return dir == "/" || dir.empty() ? "/" + std::string(name) : dir + "/" + name;
 }
 
-void listing_started(const Share *share, const std::string &rel)
+uint64_t listing_started(const Share *share, const std::string &rel)
 {
     std::lock_guard<std::mutex> g(g_attr_mutex);
     g_listed.erase({share, rel});
+    return g_forgotten;
 }
 
-void listing_complete(const Share *share, const std::string &rel)
+// started: what listing_started gave. A listing whose first names were forgotten before its end (a MAME folder of more
+// than kAttrMax files) says nothing of what isn't there: those names would all be taken as missing.
+void listing_complete(const Share *share, const std::string &rel, uint64_t started)
 {
     std::lock_guard<std::mutex> g(g_attr_mutex);
+    if (started != g_forgotten)
+        return;
     if (g_listed.size() >= kAttrMax / 8)
         g_listed.clear();
     g_listed[{share, rel}] = std::chrono::steady_clock::now();
@@ -386,6 +396,7 @@ void remember_attrs(const Share *share, const std::string &rel, const nfsdirent 
         g_attrs.clear();
         g_lower.clear();
         g_listed.clear();
+        ++g_forgotten;
     }
     const std::string child = child_rel(rel, e->name);
     g_attrs[{share, child}] = a;
@@ -485,6 +496,15 @@ int disc_stat(const char *path, struct stat *st)
     return 0;
 }
 
+bool reconnect(Share *s);
+
+// The server's own answer about a file, not a connection that went away
+bool is_answer(int rc)
+{
+    return rc >= 0 || rc == -ENOENT || rc == -EACCES || rc == -EPERM || rc == -ENOTDIR || rc == -EISDIR || rc == -ENAMETOOLONG ||
+           rc == -ELOOP || rc == -EINVAL;
+}
+
 int nfs_stat_path(const Where &w, struct stat *st)
 {
     if (w.synthetic)
@@ -499,7 +519,15 @@ int nfs_stat_path(const Where &w, struct stat *st)
     int rc;
     {
         std::lock_guard<std::mutex> g(w.share->lock);
-        rc = nfs_stat64(w.share->ctx, w.rel.c_str(), &s);
+        rc = w.share->ctx ? nfs_stat64(w.share->ctx, w.rel.c_str(), &s) : -EIO;
+        if (!is_answer(rc) && !w.share->dead)
+        {
+            /* (an idle connection the server closed) */
+            SwanStationPS5_log("nfs: %s: no answer about %s (error %d), asking again on a new connection", w.share->url.c_str(),
+                               w.rel.c_str(), -rc);
+            if (reconnect(w.share))
+                rc = nfs_stat64(w.share->ctx, w.rel.c_str(), &s);
+        }
     }
     if (rc < 0)
         return -rc;
@@ -1877,7 +1905,26 @@ extern "C"
             errno = e;
             return -1;
         }
+        f->path = path;
         return kFdBase + static_cast<int>(f - g_files);
+    }
+
+    /* A file opened again, at the same place: its own position from then on, where the C library's two share one (Dolphin
+     * reads its disc images from several threads, each with a descriptor of its own, by pread) */
+    int __wrap_dup(int fd)
+    {
+        File *from = file_of_fd(fd);
+        if (!from)
+            return __real_dup(fd);
+        if (from->path.empty())
+        {
+            errno = EBADF;
+            return -1;
+        }
+        const int copy = __wrap_open(from->path.c_str(), O_RDONLY);
+        if (File *to = file_of_fd(copy))
+            to->pos = from->pos;
+        return copy;
     }
 
     int __wrap_close(int fd)
@@ -2035,7 +2082,7 @@ extern "C"
         {
             d->share = w.share;
             d->rel = w.rel;
-            listing_started(w.share, w.rel);
+            d->listing = listing_started(w.share, w.rel);
             int rc;
             {
                 std::lock_guard<std::mutex> g(w.share->lock);
@@ -2076,7 +2123,7 @@ extern "C"
             }
             if (!e)
             {
-                listing_complete(d->share, d->rel); // every name it holds was seen
+                listing_complete(d->share, d->rel, d->listing); // every name it holds was seen
                 return nullptr;
             }
             remember_attrs(d->share, d->rel, e);

@@ -140,10 +140,15 @@ static void on_crash(int sig, siginfo_t *info, void *context)
         dump_code((sig == SIGILL && fault) ? fault : rip);
         /* return addresses near the top of the stack (works without frame pointers) */
         int found = 0;
-        for (int i = 0; i < 512 && found < 16; ++i)
+        /* (where not even this function's own memory "can be read", the pipe doesn't work here: the first 2 KB are read
+         * without asking, which a thread's stack nearly always has above a call) */
+        const int probing = readable((uintptr_t)line, 8);
+        if (!probing)
+            put("  (the stack's first 2 KB, unchecked)\n");
+        for (int i = 0; i < (probing ? 512 : 256) && found < 16; ++i)
         {
             uintptr_t at = rsp + (uintptr_t)i * 8;
-            if (!readable(at, 8))
+            if (probing && !readable(at, 8))
                 break;
             uintptr_t v = *(const uintptr_t *)at;
             if (v > lo && v < hi)

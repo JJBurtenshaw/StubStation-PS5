@@ -7,7 +7,7 @@
 # Settings (environment variables, all optional):
 #   SYSTEM       stub (StubStation, the default), saturn (YmirStation), pce (TurboStation), md (MegaStation), snes (CycleStation),
 #                vb (RedStation), stereo (StereoStation), naomi (NaomiStation), chihiro (ChihiroStation: the test core
-#                until xbased's is in, docs/CHIHIRO.md)
+#                until xbased's is in, docs/CHIHIRO.md), triforce (TriforceStation, docs/TRIFORCE.md)
 #   YMIR_SOURCE  YmirStation: a checkout of Ymir, cloned there if missing                 (default: ~/Ymir)
 #   YMIR_COMMIT  the Ymir commit to build (default: the one the app is tested on); "current": as checked out
 #   SATURN_BIOS  a folder holding your Saturn BIOS, with SATURN_GAME a disc image: also build and run the PC test of the
@@ -31,6 +31,8 @@
 #   MAME_COMMIT       the MAME commit to build (default: the one its patches are made for); "current": as checked out
 #   FLYCAST_SOURCE    NaomiStation: a checkout of Flycast, cloned there if missing           (default: ~/flycast)
 #   FLYCAST_COMMIT    the Flycast commit to build (default: the one tools/flycast-ps5.patch is made for); "current": as is
+#   DOLPHIN_SOURCE    TriforceStation: a checkout of Dolphin, cloned there if missing           (default: ~/dolphin)
+#   DOLPHIN_COMMIT    the Dolphin release to build (default: the one cores/dolphin/dolphin-ps5.patch is made for)
 #   NAOMI_GAME        NaomiStation: a MAME set (with NAOMI_BIOS, the folder of naomi.zip, naomi2.zip, awbios.zip) to run
 #   NAOMI_BIOS        in the PC test of the core first
 #   RC                a release candidate: RC=1 builds version X.Y.Z-rc1 (the profile's version, its suffix added),
@@ -356,6 +358,7 @@ fi
 step "Building $APP_NAME"
 export YMIR_SOURCE GEARGRAFX_SOURCE BLASTEM_SOURCE BSNES_SOURCE BEETLE_VB_SOURCE GEARSYSTEM_SOURCE MESEN_SOURCE SYSTEM
 export MAME_SOURCE FLYCAST_SOURCE
+[[ -z ${DOLPHIN_SOURCE:-} ]] || export DOLPHIN_SOURCE=$(realpath -m -- "$DOLPHIN_SOURCE")
 make
 
 zip=dist/$TITLE_ID.zip

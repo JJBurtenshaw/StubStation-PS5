@@ -68,7 +68,7 @@ void config_defaults(Settings *s)
     s->menu_hold = 1;
     s->menu_reminder = true;
     s->notice_time = 1;
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_TRIFORCE)
     s->hide_unlicensed = true; /* Hide non-games: on (region, firmware and update discs); kept as hide_non_games */
 #endif
     s->flycast_res = 0;
@@ -210,7 +210,7 @@ static bool config_apply(Settings *s, const char *path)
 #endif
         else if (strcmp(key, "menu_combo") == 0)
             s->menu_combo = atoi(value) >= 0 && atoi(value) < 3 ? atoi(value) : 1;
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_TRIFORCE)
         else if (strcmp(key, "hide_non_games") == 0) /* (its own key: hide_unlicensed was saved off before it was on) */
             s->hide_unlicensed = as_bool(value);
 #else
@@ -876,7 +876,7 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "wheel=%d\nwheel_range=%d\nwheel_force_percent=%d\nwheel_force_invert=%d\n", s->wheel, s->wheel_range,
             s->wheel_force, s->wheel_force_invert);
 #endif
-#if defined(STATION_CHIHIRO)
+#if defined(STATION_CHIHIRO) || defined(STATION_TRIFORCE)
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_non_games=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);
 #else
     fprintf(f, "menu_reminder=%d\nnotice_time=%d\nhide_unlicensed=%d\nsetup_next_start=%d\n", s->menu_reminder, s->notice_time, s->hide_unlicensed, s->setup_next_start);

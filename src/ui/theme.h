@@ -23,6 +23,15 @@ enum ThemeId
     THEME_SUNSET,   /* a racing dusk: warm red and orange under a lamp */
     THEME_MIDNIGHT, /* true black for OLED screens, white accents */
     THEME_SILVER,   /* light: a pale silver ground, Sega blue accents */
+#if defined(STATION_TRIFORCE)
+    /* TriforceStation's own, each over a picture (tools/make-triforce-themes.py) */
+    THEME_EMBLEM,    /* the app's emblem: navy, gold and silver */
+    THEME_OVERDRIVE, /* a track at full speed */
+    THEME_BALLPARK,  /* a stadium at sunset */
+    THEME_CANDY,     /* fun: a sweet-shop race track, light */
+    THEME_CARPET,    /* fun: an arcade's neon carpet */
+    THEME_PIXELS,    /* fun: 8-bit */
+#endif
     THEME_COUNT
 };
 #define THEME_DEFAULT THEME_MODEL3

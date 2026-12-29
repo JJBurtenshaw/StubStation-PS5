@@ -42,6 +42,21 @@ void xbased_retro_chihiro_buttons_reset(void);
 #define embedded_buttons_reset xbased_retro_chihiro_buttons_reset
 #define embedded_button_choices(i) 0
 #define GAME_BUTTONS_PAGE 1
+#elif defined(STATION_DOLPHIN)
+/* TriforceStation: the same page (cores/dolphin/dolphin_libretro.cpp) */
+#include "../embed.h"
+int dolphin_retro_triforce_buttons_count(void);
+const char *dolphin_retro_triforce_button_name(int index);
+int dolphin_retro_triforce_button_get(int index);
+void dolphin_retro_triforce_button_set(int index, int choice);
+void dolphin_retro_triforce_buttons_reset(void);
+#define embedded_buttons_count dolphin_retro_triforce_buttons_count
+#define embedded_button_name dolphin_retro_triforce_button_name
+#define embedded_button_get dolphin_retro_triforce_button_get
+#define embedded_button_set dolphin_retro_triforce_button_set
+#define embedded_buttons_reset dolphin_retro_triforce_buttons_reset
+#define embedded_button_choices(i) 0
+#define GAME_BUTTONS_PAGE 1
 #elif defined(STATION_EMBEDDED)
 #define GAME_BUTTONS_PAGE 1
 #elif defined(STATION_GAME_BUTTONS)
@@ -213,9 +228,9 @@ static bool item_shown_now(int i)
     if (i == MI_SAVE || i == MI_LOAD)
         return embedded_host_active() ? embedded_host_can_save() : true;
 #else
-#if defined(STATION_XBASED)
+#if defined(STATION_XBASED) || defined(STATION_DOLPHIN)
     if (i == MI_BUTTONS) /* the game's cabinet controls (buttons_page) */
-        return app.game != NULL && xbased_retro_chihiro_buttons_count() > 0;
+        return app.game != NULL && embedded_buttons_count() > 0;
 #elif defined(STATION_GAME_BUTTONS)
     if (i == MI_BUTTONS)
         return app.game != NULL && app_buttons_count() > 0;
@@ -775,7 +790,7 @@ void menu_screen(uint32_t pressed)
             M.shot_cursor = 0;
             M.shot_y = 0;
             return;
-#if (defined(STATION_XBASED) || defined(STATION_GAME_BUTTONS)) && !defined(STATION_EMBEDDED)
+#if (defined(STATION_XBASED) || defined(STATION_DOLPHIN) || defined(STATION_GAME_BUTTONS)) && !defined(STATION_EMBEDDED)
         case MI_BUTTONS: /* the game's cabinet controls (buttons_page) */
             sfx_play(SFX_SELECT);
             M.buttons = true;

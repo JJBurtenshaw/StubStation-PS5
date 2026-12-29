@@ -1,0 +1,147 @@
+# TriforceStation: Dolphin's Triforce on the Station framework
+
+`make SYSTEM=triforce` builds TriforceStation (PPSA98664): Dolphin's emulation of the Triforce, the arcade board Sega,
+Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
+builds it with the test core.
+
+**State: 0.1.15. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
+Arcade GP 2 (USA) since 0.1.7**, **Virtua Striker 4 Ver.2006 (Japan, Rev D, MAME's set on NFS shares) since 0.1.10**; Virtua Striker 4, Virtua Striker 2002 and Gekitou Pro Yakyuu (MAME's sets) with 0.1.11; both Mario Karts at full speed at 4x resolution (5 ms and 2.5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
+picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
+memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
+(10 ms more per write gives the same log on a PC). They are now kept in RAM and saved in the background
+(`Common/BufferedFile.h`). What has been checked, on a PC (Linux, Mesa's software Vulkan driver), with
+a small test program of our own on a made-up Triforce disc:
+
+- the libretro core loads it, makes its Vulkan device through the host's interface, boots, and hands over right frames;
+- the PowerPC recompiler, the GPU's pipelines, the audio DMA and the pacing work;
+- a save state brings the game back to where it was, and the game stops cleanly;
+- a MAME-style set (a zip with a PIC and a GD-ROM CHD), encrypted with the media board's cipher, opens and boots.
+
+With a real game, on the same PC (0.1.1): **F-Zero AX (Rev E)**, a disc image, from its start-up checks through the
+title screen, a coin, the menus and into a race, the machine driven with the trigger; its wheel adjustment kept for the
+next start; a state saved in the race and loaded after starting again.
+
+**Mario Kart Arcade GP (USA)**, a disc image, on the same PC (0.1.5): its title and demo races, a coin, the menus,
+driving in a race, sound, and a state saved in the menus and loaded after starting again. The game stops at "CAMERA
+ERROR" without the cabinet's camera, so it is started with the board's first switch on
+(`HW/Triforce/MarioKartGP.cpp`), which skips its device check: no camera, and no card reader either. It then looks for
+other cabinets for 60 of its seconds at each start.
+
+**Mario Kart Arcade GP 2 (USA)**, a disc image, on the same PC (0.1.7): its logos and demo, a coin, a new card, the name,
+class, character, photo (no picture) and course screens, driving in a race, sound, and a state saved in the race and
+loaded after starting again. It stopped at "CAMERA ERROR" as the first game did. Dolphin's codes "Skip Boot Check" and
+"Skip Link Check" are applied by themselves (`SkipMarioKartGP2BootCheck` in `HW/Triforce/MarioKartGP.cpp`), so it doesn't
+count 60 seconds looking for other cabinets either. They are for the revisions of 2007/02/07 (USA) and 2007/02/06
+(Japan, not tried): another gets the board's switch instead, which hasn't been tried with this game, and the log says so.
+
+**Virtua Striker 4 Ver.2006 (Japan, Rev D)**, on the same PC (0.1.10), from Redump's `.cue` and `.bin` files and from a
+CHD, with the key in MAME's `vs42006.zip`: a coin, the team selection, a match with the stick, passes and tackles, sound,
+and a state saved in the match and loaded. Three things stood in its way at a first start: a warning about the board's
+version, until its backup memory has one (written before it starts); its levers to be adjusted, both players' (the app
+does it, `levers_moved` in the core); and all the way up on a stick taken as all the way down, which Dolphin's own lever
+values allowed. It refuses Dolphin's blank IC card ("Invalid card"), so it runs without cards.
+
+**Virtua Striker 4** has its levers adjusted the same way at its first start since 0.1.12. That is not tried yet, for want
+of the game here: a console's log has it at a still screen like the later game's (193 draw calls, 195 there) from 10
+seconds in until Start. Virtua Striker 2002 and Gekitou Pro Yakyuu have digital levers, so nothing is done for them.
+
+The Key of Avalon's sets are off the shelf unless Settings > Library > Hide non-working games and non-games is set to
+show them.
+
+From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
+made-up MAME-style set, in a folder with a space in its name.
+
+The other games, the sound by ear, and everything that is the PS5's own (below) are to be tried on a console.
+
+## The pieces
+
+| Where | What |
+|---|---|
+| `tools/build-dolphin.sh` | gets Dolphin's release 2612, patches a copy, builds it with its own CMake, isolates its symbols, copies its data: `build/dolphin-ps5/libdolphin.a` |
+| `tools/dolphin-ps5-toolchain.cmake` | CMake's toolchain for the PS5 |
+| `cores/dolphin/dolphin_libretro.cpp` | the libretro core `src/core/host.c` drives (`dolphin_retro_*`) |
+| `cores/dolphin/dolphin-ps5.patch` | every change to Dolphin |
+| `cores/dolphin/export-patch.sh` | writes the patch from a checkout holding the changes |
+| `src/profiles/triforce.h`, `src/ui/settings_triforce.inc` | the profile and the settings |
+| `tools/make-triforce-themes.py` | the pictures behind six of the themes (`src/ui/theme.c`), `systems/triforce/assets/themes` |
+| `src/core/triforce_games.c`, `.inc` | the game list (`tools/make-triforce-games.py`, from MAME's driver) |
+
+## The patch to Dolphin
+
+- **Memory** (`Common/MemArenaPS5.cpp`, `MemoryUtil.cpp`): the emulated memory's views are the platform layer's shared
+  direct memory (`ps5platform/shm.h`), the recompilers' code its executable memory (`ps5platform/exec.h`).
+- **Faults** (`Core/MemTools.cpp`): fastmem's faults from the PS5's signal context, SIGBUS as well as SIGSEGV.
+- **Vulkan** (`VideoBackends/Vulkan/VulkanHost.*`): a device made for a host on its instance and GPU; finished frames go
+  to a ring of images the host shows, and every submit takes the host's queue lock.
+- **Sound** (`AudioCommon`): a "Host" backend, whose mixer the core reads.
+- **Controls** (`Core/HW/GCPad`): the pads' state from a function of the host's.
+- **The board's saves** (`Common/BufferedFile.h`: the media board's files, the baseboard's backup memory): in RAM, the
+  64 KiB blocks that changed written by a thread half a second after the last write, or every 5 seconds.
+- **States** (`Core/State`): saved to and loaded from memory. They hold no GPU copies, so after loading one the last
+  picture stays until the game draws its next (`VideoCommon/Present.cpp`), where Dolphin would show a fuchsia one.
+- **MAME's sets** (`DiscIO/TriforceGDBlob.*`, `Externals/libchdr`): a GD-ROM's CHD decrypted with the key in its PIC.
+- **Left out on the PS5**: OpenGL, USB and HID, libcurl, IPC.
+
+## How a game runs
+
+The app asks for a frame each time (`retro_run`). Dolphin's own speed limit is off: its CPU thread stops at the end of
+each video field until the next `retro_run`, so the app's clock paces the game, its menu pauses it, and fast forward
+asks for more fields. The GPU thread draws meanwhile, and its last finished frame is shown.
+
+The Vulkan device is the screen's until the app closes, so a game starts once in a process: quitting to the shelf and
+Reset start the app again (`STATION_RESTART_TO_RESET`), as in ChihiroStation. Save states load without that.
+
+As a game ends, Dolphin's core stops and the board's saves are written; Dolphin's own end (`UICommon::Shutdown`) is left
+out, as the process ends with the game. 0.1.10 crashed in it once on a console, leaving Virtua Striker 4 Ver.2006: a block
+of memory freed twice as the Wii's settings were written; it hasn't been seen since. The cause isn't known: AddressSanitizer finds nothing in the
+same steps on a PC.
+
+## Games
+
+- **Disc images** Dolphin reads, decrypted: `.iso`, `.gcm`, `.rvz`, `.ciso`, `.gcz`, `.wia`. The shelf knows a game by
+  the title in its file's name.
+- **MAME's GD-ROM sets**: `vs4.zip` (its PIC, the disc's key) with `vs4/gdt-0015a.chd` beside it, or in a `chds` folder
+  beside the ROMs folder, or in any other games folder or share (`vs4/` in it). Redump's `.cue` and `.bin` files do in
+  the CHD's place; the `.cue` is a game of its own too, with the MAME zip beside it, a folder above or in a games folder.
+  When the disc, the zip or the right key is missing, the message says which. A set that can't be loaded doesn't keep the
+  next game from starting.
+- MAME's **Mario Kart Arcade GP**, **GP 2** and **F-Zero AX Monster Ride** sets are dumps of the board's flash memory,
+  which Dolphin doesn't start: those games need a disc image.
+
+On an NFS share (Settings > System > NFS shares) they are read as in a folder of the console. Dolphin reads the whole
+disc into memory as the game starts, so the app doesn't as well: its two settings for that are left out.
+
+`segaboot.gcm` (the board's firmware) in the BIOS folder adds the test menu (Enable Test Menu in the game menu, then
+D-pad up); the games start without it.
+
+**F-Zero AX** says "Motor Initializing." for about 45 seconds at each start. The first time, it then waits for its wheel
+and pedals to be adjusted (the app says how): the left stick all the way up, down, left and right, L2 and R2 all the
+way, then Options. It keeps this in its backup memory (`saves/dolphin/Triforce`).
+
+`GameSettings` in the app's `dolphin-sys` holds what Dolphin sets for each Triforce game (F-Zero AX needs FPRF).
+
+## The machines' own checks
+
+F-Zero AX turns its wheel's motor for 45 seconds at each start ("Motor Initializing."), and Mario Kart Arcade GP counts
+60 down while it looks for other cabinets. `dolphin_libretro.cpp` (`in_checks`) runs these at full speed, as many fields
+in a frame of the app as fit: until F-Zero AX gives its wheel back to the player (command 7,
+`HW/Triforce/FZeroAX.cpp`), and until Mario Kart draws more than its checks do. The log says how long they took.
+
+## A game that stands still
+
+`dolphin_libretro.cpp` watches the fields. The log gets an account every 5 seconds (fields, frames, draw calls, the
+sound's peak, the game's CPU, faults). After 4 seconds without a field, and twice more, it gets where Dolphin's CPU and
+GPU threads are: their registers and the code addresses on their stacks, told from `dolphin_retro_run`
+(`llvm-nm build/llvm-pie.elf`, of the same build, names them). After 12 seconds the file `saves/dolphin/stood-still` is
+written: with it, this same build starts games with Dolphin's CPU and GPU on one thread, slower, but with no waits
+between the two. Another build tries both threads again; so does taking the file away.
+
+## To try on the console
+
+1. It starts, and the shelf opens with a game on it.
+2. A game boots to a picture (`logs/` says "the game's first picture"). A crash before that is likely the memory or the
+   fault handling above.
+3. Speed at each Internal resolution, and stutter as shaders are made (they are made in the background, drawn by
+   Dolphin's ubershaders meanwhile).
+4. Each game's controls, its Buttons page, coins, and the wheel in the driving games.
+5. Save states, Reset, Quit to shelf, and a second game after the first.

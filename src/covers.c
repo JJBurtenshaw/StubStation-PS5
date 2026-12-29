@@ -1862,6 +1862,73 @@ static void free_slots(void)
     slot_count = 0;
 }
 
+#if defined(STATION_ARCADE_SHELF)
+/* The picture picked for a game under this key, if there is one: its path and when it was picked */
+static bool custom_file(const char *dir, const char *key, char *out, size_t size, time_t *when)
+{
+    for (size_t i = 0; i < sizeof(IMAGE_EXTS) / sizeof(IMAGE_EXTS[0]); ++i)
+    {
+        char file[200];
+        struct stat st;
+        snprintf(file, sizeof(file), "%s.%s", key, IMAGE_EXTS[i]);
+        path_join(out, size, dir, file);
+        if (stat(out, &st) == 0)
+        {
+            *when = st.st_mtime;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A picture that is no longer the shelf's goes to screenshots/ as <game>-<date>-<time>, where Choose a cover offers it */
+static bool custom_retire(const Game *g, const char *from, time_t when)
+{
+    char dir[SwanStationPS5_PATH_MAX], to[SwanStationPS5_PATH_MAX], file[200];
+    struct tm tm;
+    localtime_r(&when, &tm);
+    path_join(dir, sizeof(dir), paths.root, STATION_SCREENSHOTS);
+    make_dirs(dir);
+    snprintf(file, sizeof(file), "%s-%04d%02d%02d-%02d%02d%02d.%s", g->id, tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday,
+             tm.tm_hour, tm.tm_min, tm.tm_sec, path_ext(from));
+    path_join(to, sizeof(to), dir, file);
+    return !path_exists(to) && rename(from, to) == 0;
+}
+
+/* A game's sets are one game on the shelf, and which one it shows can change (a USA disc added beside the Japanese one):
+ * the picture picked for another of them comes along. Of two, the newest is the shelf's. */
+static void customs_follow_shelf(const Library *lib)
+{
+    char dir[SwanStationPS5_PATH_MAX], kept[SwanStationPS5_PATH_MAX], other[SwanStationPS5_PATH_MAX], file[200];
+    char key[80], other_key[80];
+    covers_custom_dir(dir, sizeof(dir));
+    for (int i = 0; i < lib->count; ++i)
+    {
+        const Game *o = &lib->games[i], *g = NULL;
+        for (int k = 0; o->set_hidden && k < lib->count && !g; ++k)
+            if (!lib->games[k].set_hidden && !strcmp(lib->games[k].set, o->set))
+                g = &lib->games[k];
+        if (!g)
+            continue;
+        library_cover_key(g, key, sizeof(key));
+        library_cover_key(o, other_key, sizeof(other_key));
+        time_t when = 0, other_when = 0;
+        if (!strcmp(key, other_key) || !custom_file(dir, other_key, other, sizeof(other), &other_when))
+            continue;
+        if (custom_file(dir, key, kept, sizeof(kept), &when))
+        {
+            const bool newer = other_when > when;
+            if (!custom_retire(g, newer ? kept : other, newer ? when : other_when) || !newer)
+                continue;
+        }
+        snprintf(file, sizeof(file), "%s.%s", key, path_ext(other));
+        path_join(kept, sizeof(kept), dir, file);
+        if (rename(other, kept) == 0)
+            SwanStationPS5_log("covers: %s is now %s's picture on the shelf", other, key);
+    }
+}
+#endif
+
 void covers_start(const Library *lib, const Paths *p, const Settings *settings)
 {
     if (!lock)
@@ -1887,6 +1954,9 @@ void covers_start(const Library *lib, const Paths *p, const Settings *settings)
     local_art_enabled = settings->local_art;
     covers_local_forget(); /* a rescan (and every restart of the covers): the art folders are looked for again */
     network_failures = 0;
+#if defined(STATION_ARCADE_SHELF)
+    customs_follow_shelf(lib);
+#endif
     slot_count = lib->count;
     slots = calloc((size_t)(slot_count ? slot_count : 1), sizeof(Slot));
     for (int i = 0; i < slot_count; ++i)

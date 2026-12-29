@@ -76,6 +76,13 @@ STATION_DEFINITIONS := STATION_SYSTEM_CHIHIRO=1
 APP_CORE ?= xbased
 APP_PARAM ?= systems/chihiro/sce_sys/param.json
 APP_SCE_SYS ?= systems/chihiro/sce_sys
+else ifeq ($(SYSTEM),triforce)
+# TriforceStation: the Triforce board, Dolphin's core (tools/build-dolphin.sh, cores/dolphin), drawing through Vulkan;
+# APP_CORE=stub builds the test core
+STATION_DEFINITIONS := STATION_SYSTEM_TRIFORCE=1
+APP_CORE ?= dolphin
+APP_PARAM ?= systems/triforce/sce_sys/param.json
+APP_SCE_SYS ?= systems/triforce/sce_sys
 # NEW-STATION: a new system's block goes here (tools/new-station.py writes it)
 else
 $(error SYSTEM must be saturn, pce, md, snes, vb, stereo, naomi, odin, chihiro or stub (or a system tools/new-station.py added))
@@ -214,6 +221,31 @@ APP_CORE_LICENSES ?= build/xbased-ps5/src/LICENSE:LICENSE-xbased.txt build/xbase
 	build/xbased-ps5/src/licenses/nv2a_vsh_cpu.license.txt:xbased-nv2a_vsh_cpu.license.txt \
 	build/xbased-ps5/src/licenses/amd-fsr1.license.txt:xbased-amd-fsr1.license.txt \
 	cores/xbased/patches/0001-ps5-host.patch:xbased-ps5-host.patch systems/chihiro/SOURCE.txt:SOURCE.txt
+else ifeq ($(APP_CORE),dolphin)
+# TriforceStation: Dolphin's archive (tools/build-dolphin.sh: Dolphin's Triforce emulation, its Vulkan renderer and its
+# libraries inside, the libretro core cores/dolphin/dolphin_libretro.cpp); no libchdr of the app's; the other systems'
+# data left out. Dolphin's own data (Data/Sys, what a Triforce game needs of it) is copied into
+# systems/triforce/assets/dolphin-sys by the same script and goes with the art.
+SwanStationPS5_DOLPHIN := build/dolphin-ps5/libdolphin.a
+STATION_DEFINITIONS += STATION_DOLPHIN=1
+APP_ASSETS_EXCLUDE ?= sbi_files cheats-index.txt chtdb-index.txt chtdb-patches-index.txt bezels-index.txt \
+	boxarts-index.txt snaps-index.txt titles-index.txt game-kinds.txt game-tips.txt qr-github.png \
+	saturn-bezels-index.txt saturn-boxarts-index.txt saturn-snaps-index.txt saturn-titles-index.txt \
+	pce-bezels-index.txt pce-boxarts-index.txt pce-snaps-index.txt pce-titles-index.txt \
+	pcecd-bezels-index.txt pcecd-boxarts-index.txt pcecd-snaps-index.txt pcecd-titles-index.txt \
+	sgx-bezels-index.txt sgx-boxarts-index.txt sgx-snaps-index.txt sgx-titles-index.txt \
+	md-bezels-index.txt md-boxarts-index.txt md-snaps-index.txt md-titles-index.txt \
+	mdcd-bezels-index.txt mdcd-boxarts-index.txt mdcd-snaps-index.txt mdcd-titles-index.txt \
+	32x-bezels-index.txt 32x-boxarts-index.txt 32x-snaps-index.txt 32x-titles-index.txt \
+	snes-bezels-index.txt snes-boxarts-index.txt snes-snaps-index.txt snes-titles-index.txt \
+	fonts/IBMPlexSans-400.ttf fonts/IBMPlexSans-600.ttf fonts/Fraunces-600.ttf fonts/WorkSans-400.ttf
+APP_ASSETS_OVERLAY ?= systems/triforce/assets
+APP_THIRD_PARTY ?= systems/triforce/THIRD-PARTY.txt
+# Dolphin's licence (its COPYING says which part has which), the licences' texts, our patch to it (the source of what
+# differs from its release) and where the source is
+APP_CORE_LICENSES ?= build/dolphin-ps5/licenses/COPYING:LICENSE-dolphin.txt \
+	build/dolphin-ps5/licenses/LICENSES.txt:dolphin-licenses.txt \
+	cores/dolphin/dolphin-ps5.patch:dolphin-ps5.patch systems/triforce/SOURCE.txt:SOURCE.txt
 else ifeq ($(APP_CORE),odin)
 # OdinStation: Odin's archive (tools/build-odin.sh) and, as StubStation's, no libchdr; the other systems' data left out.
 # Odin's game list (odin-games.json) is copied into systems/odin/assets by tools/build-odin.sh and goes with the art.
@@ -372,13 +404,13 @@ endif
 # Frame generation (AMD FSR 3's frame interpolation, from PS5SX2), built by tools/build-framegen.sh
 SwanStationPS5_FRAMEGEN := build/framegen-ps5/libframegen.a
 endif
-APP_STATIC_ARCHIVES ?= $(SwanStationPS5_LIBNFS) $(SwanStationPS5_RCHEEVOS) $(SwanStationPS5_YMIR) $(SwanStationPS5_GEARGRAFX) $(SwanStationPS5_ODIN) $(SwanStationPS5_BLASTEM) $(SwanStationPS5_BSNES) $(SwanStationPS5_BEETLE_VB) $(SwanStationPS5_STEREO) $(SwanStationPS5_FLYCAST) $(SwanStationPS5_XBASED) $(SwanStationPS5_SWANSTATION) $(SwanStationPS5_FRAMEGEN)
+APP_STATIC_ARCHIVES ?= $(SwanStationPS5_LIBNFS) $(SwanStationPS5_RCHEEVOS) $(SwanStationPS5_YMIR) $(SwanStationPS5_GEARGRAFX) $(SwanStationPS5_ODIN) $(SwanStationPS5_BLASTEM) $(SwanStationPS5_BSNES) $(SwanStationPS5_BEETLE_VB) $(SwanStationPS5_STEREO) $(SwanStationPS5_FLYCAST) $(SwanStationPS5_XBASED) $(SwanStationPS5_DOLPHIN) $(SwanStationPS5_SWANSTATION) $(SwanStationPS5_FRAMEGEN)
 APP_RUNTIME_MODULES ?=
 # fcntl: console_curl. The allocator family: ps5_heap.c (the C heap is too small). The file family: src/nfs/nfs.cpp
 # (a game on an /nfs share is read through libnfs by the scan and by the core alike).
 APP_WRAP_SYMBOLS ?= fcntl malloc free calloc realloc reallocf memalign posix_memalign aligned_alloc malloc_usable_size \
 	fopen fclose fread fseek fseeko ftell ftello rewind feof ferror fileno fgetc getc fgets fflush setvbuf flockfile \
-	funlockfile open close read pread lseek fstat stat lstat access realpath opendir readdir closedir
+	funlockfile open close dup read pread lseek fstat stat lstat access realpath opendir readdir closedir
 APP_SOURCE_DIR ?=
 APP_PARAM ?=
 APP_SCE_SYS ?=
@@ -735,6 +767,9 @@ ifeq ($(APP_CORE),odin)
 endif
 ifeq ($(APP_CORE),xbased)
 	@bash tools/build-xbased.sh
+endif
+ifeq ($(APP_CORE),dolphin)
+	@bash tools/build-dolphin.sh
 endif
 ifeq ($(APP_CORE),blastem)
 	@bash tools/build-blastem.sh

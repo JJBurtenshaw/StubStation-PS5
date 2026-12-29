@@ -1,0 +1,134 @@
+/*
+ * TriforceStation's game list: every Triforce set in MAME's driver, by its set name (the zip's name), and a disc image
+ * (.iso, .gcm, .rvz...) by the title in its file name (triforce_games.inc, made by tools/make-triforce-games.py).
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ */
+#include "../SwanStationPS5.h"
+#if defined(STATION_TRIFORCE)
+#include "../arcade.h"
+#include "../library.h"
+
+#include <ctype.h>
+#include <stdio.h>
+#include <string.h>
+#include <strings.h>
+
+typedef struct
+{
+    const char *name, *parent, *title, *version, *maker;
+    int year;
+    const char *media; /* "GD-ROM", or "Flash": the game is in the board's flash memory, not on a disc */
+    int non_game;      /* a firmware or update disc */
+    const char *controls;
+    int buttons, players;
+} TriforceGame;
+
+static const TriforceGame GAMES[] = {
+#include "triforce_games.inc"
+};
+
+static const TriforceGame *by_set(const char *name, size_t n)
+{
+    for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]); ++i)
+        if (strlen(GAMES[i].name) == n && !strncasecmp(GAMES[i].name, name, n))
+            return &GAMES[i];
+    return NULL;
+}
+
+/* A disc image's game, by its file name's letters and digits ("Mario Kart Arcade GP 2 (Japan).iso": the first line whose
+ * words are all in it) */
+static const TriforceGame *by_title(const char *name, size_t n)
+{
+    static const struct
+    {
+        const char *a, *b, *set;
+    } NAMES[] = {
+        {"mariokart", "gp2", "mkartag2"},       {"mariokart", "", "mkartagp"},
+        {"fzeroax", "monster", "fzeroaxm"},     {"fzeroax", "", "fzeroax"},
+        {"virtuastriker4", "2006", "vs42006"},  {"virtuastriker4", "", "vs4"},
+        {"virtuastriker", "2002", "vs2002ex"},  {"virtuastriker3", "", "vs2002ex"},
+        {"gekitou", "", "gekpurya"},            {"avalon", "client", "avalonc"},
+        {"avalon", "", "avalons"},
+    };
+    char plain[128];
+    size_t k = 0;
+    for (size_t i = 0; i < n && k + 1 < sizeof(plain); ++i)
+        if (isalnum((unsigned char)name[i]))
+            plain[k++] = (char)tolower((unsigned char)name[i]);
+    plain[k] = '\0';
+    for (size_t i = 0; i < sizeof(NAMES) / sizeof(NAMES[0]); ++i)
+        if (strstr(plain, NAMES[i].a) && strstr(plain, NAMES[i].b))
+            return by_set(NAMES[i].set, strlen(NAMES[i].set));
+    return NULL;
+}
+
+/* image: the path is a disc image, known by its title and not by a set's name */
+static const TriforceGame *find(const char *path, bool *image)
+{
+    *image = false;
+    if (!path)
+        return NULL;
+    const char *slash = strrchr(path, '/');
+    const char *name = slash ? slash + 1 : path;
+    const char *dot = strrchr(name, '.');
+    const size_t n = dot ? (size_t)(dot - name) : strlen(name);
+    const bool set_file = !dot || !strcasecmp(dot, ".zip") || !strcasecmp(dot, ".chd");
+    const TriforceGame *g = by_set(name, n);
+    if (set_file)
+        return g;
+    *image = true;
+    return g ? g : by_title(name, n);
+}
+
+/* Every Triforce game is a disc read as it plays: nothing is copied from an NFS share before it starts (src/main.c,
+ * nfs_copy_begin). 0 for a set on the list, -1 for one that isn't. */
+int arcade_sets_of(const char *name, char *out, size_t size)
+{
+    (void)out, (void)size;
+    bool image;
+    return find(name, &image) ? 0 : -1;
+}
+
+bool arcade_game_info(const char *path, ArcadeGame *out)
+{
+    bool image;
+    const TriforceGame *g = find(path, &image);
+    if (!g || !out)
+        return false;
+    memset(out, 0, sizeof(*out));
+    str_copy(out->title, sizeof(out->title), g->title);
+    /* one game on the shelf for every set of a title: MAME has no parent for some (Virtua Striker 2002's three) */
+    const TriforceGame *first = g;
+    for (size_t i = sizeof(GAMES) / sizeof(GAMES[0]); i-- > 0;)
+        if (!GAMES[i].parent[0] && !strcmp(GAMES[i].title, g->title))
+            first = &GAMES[i];
+    str_copy(out->set, sizeof(out->set), first->name);
+    /* (an image's version isn't known from its title: its file name's region says what it can) */
+    str_copy(out->version, sizeof(out->version), image ? "Disc image" : g->version);
+    str_copy(out->maker, sizeof(out->maker), g->maker);
+    out->year = g->year;
+    /* the shelf's copy of a game: a disc image before MAME's sets (some don't start), the USA's before the others */
+    const char *slash = strrchr(path, '/');
+    const bool usa = image && library_name_region(slash ? slash + 1 : path) == 1;
+    out->rank = usa ? -2 : image ? -1 : g != first ? 1 : 0;
+    str_copy(out->board, sizeof(out->board), "Triforce");
+    str_copy(out->media, sizeof(out->media), image ? "" : g->media);
+    str_copy(out->controls, sizeof(out->controls), g->controls);
+    out->buttons = g->buttons;
+    out->players = g->players;
+    out->non_game = g->non_game != 0;
+    if (!image && !strcmp(g->media, "Flash"))
+    {
+        out->non_game = true;
+        str_copy(out->about, sizeof(out->about),
+                 "This MAME set is a dump of the board's flash memory, which Dolphin can't start. The game plays from a disc image (.iso, .gcm, .rvz) named after it.");
+    }
+    else if (strstr(g->title, "Avalon"))
+    {
+        out->non_game = true;
+        str_copy(out->about, sizeof(out->about),
+                 "A card game for linked cabinets: one alone waits for the others. Settings > Library > Hide non-working games and non-games hides it.");
+    }
+    return true;
+}
+#endif
