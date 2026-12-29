@@ -274,6 +274,20 @@ Time Crisis 3 (NM00012), with its files on a PC:
   anyway after 6 s, and each step is in the log. The cause of that black screen isn't proven.
 - Time Crisis 3's list of pipelines has 328, from the attract film and the first stage's first areas.
 
+## Vampire Night and Netchuu! Pro Baseball 2002
+
+- **Vampire Night (NM00003): no crosshair, no shots (0.3.14)**. On a PC the guns fire. With a gun aimed off the screen the game
+  neither draws nor fires, and the app hides its crosshair, which is what the user saw: the controller's position as the game
+  started had become the middle. The middle is now taken after the sensor has settled for a second, Start centres a gun that
+  points off the screen, a red dot at the picture's edge shows where such a gun points, and the log has the first 20 shots.
+- Its shots landed off (up to 60 lines, with a real cabinet's calibration in its table, `config_default`). `GunCalibration.h` puts
+  the CameraVN board's positions there, exactly halfway for the middle: one unit off, and the game's single precision
+  arithmetic (`GetDivisionRate`) misses by 29 pixels. Checked at eight places on a PC, with new and with saved settings.
+- **Netchuu Ver.B's Setup loop (0.3.14)**: MAME's `npy1cd0b.chd` is a CD packed as a hard disk: 155052 raw frames of 2352 bytes
+  (Mode 2) across 512-byte units, the first without its first 64 bytes, and no track. `ChdRawFrames::Detect` finds it from the
+  first sync pattern and its address, for the drive (`ACATA_IO_CHD.cpp`) and the PS2's disc reader (`ChdFileReader.cpp`). With
+  the user's files the game boots and gets to choosing a stadium on a PC.
+
 ## Step 8: save states
 
 The game menu's Save and Load, and Quick resume (Settings > System, off at first), from 0.3.2. A state is PCSX2's own

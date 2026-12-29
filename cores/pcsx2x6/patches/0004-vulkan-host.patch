@@ -166,6 +166,140 @@ index 4cb13d0..530f4d1 100644
 +#endif
 +
  #endif
+diff --git a/pcsx2/CDVD/ChdFileReader.cpp b/pcsx2/CDVD/ChdFileReader.cpp
+index d57acf7..c3ed401 100644
+--- a/pcsx2/CDVD/ChdFileReader.cpp
++++ b/pcsx2/CDVD/ChdFileReader.cpp
+@@ -200,6 +200,38 @@ private:
+ 	}
+ };
+ 
++ChdRawFrames ChdRawFrames::Detect(chd_file* chd)
++{
++	static constexpr u8 SYNC[12] = {0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x00};
++	static constexpr u32 LARGEST = 2448;
++	const chd_header* const header = chd_get_header(chd);
++	const u32 hunks = (LARGEST * 2 + 16 + header->hunkbytes - 1) / header->hunkbytes; // two frames and a third's beginning
++	if (header->unitbytes != 512 || header->totalhunks < hunks)
++		return {};
++	std::vector<u8> start(static_cast<size_t>(hunks) * header->hunkbytes);
++	for (u32 i = 0; i < hunks; i++)
++	{
++		if (chd_read(chd, i, start.data() + static_cast<size_t>(i) * header->hunkbytes) != CHDERR_NONE)
++			return {};
++	}
++	const auto bcd = [](u8 value) { return (value >> 4) * 10u + (value & 15); };
++	for (u32 at = 0; at < LARGEST; at++)
++	{
++		const u8* const first = start.data() + at;
++		if (std::memcmp(first, SYNC, sizeof(SYNC)) != 0)
++			continue;
++		for (const u32 frame : {2352u, LARGEST})
++		{
++			// its address says how many come before it, the two seconds of the lead-in left out
++			const u32 before = ((bcd(first[12]) * 60 + bcd(first[13])) * 75 + bcd(first[14]) - 150) * frame;
++			if (std::memcmp(first + frame, SYNC, sizeof(SYNC)) == 0 && before >= at && before - at < frame)
++				return {frame, first[15] == 2 ? 24u : 16u, before - at};
++		}
++		break;
++	}
++	return {};
++}
++
+ ChdFileReader::ChdFileReader() = default;
+ 
+ ChdFileReader::~ChdFileReader()
+@@ -382,7 +414,10 @@ bool ChdFileReader::Open2(std::string filename, Error* error)
+ 	hunk_size = chd_header->hunkbytes;
+ 	// CHD likes to use full 2448 byte blocks, but keeps the +24 offset of source ISOs
+ 	// The rest of PCSX2 likes to use 2448 byte buffers, which can't fit that so trim blocks instead
+-	m_internalBlockSize = chd_header->unitbytes;
++	// SystemStation: 512-byte units are a hard disk's, or a disc's image packed as one: its sectors are whatever their size,
++	// one after the other
++	m_internalBlockSize = chd_header->unitbytes == 512 ? 0 : chd_header->unitbytes;
++	m_missing = ChdRawFrames::Detect(ChdFile).missing;
+ 
+ 	// The file size in the header is incorrect, each track gets padded to a multiple of 4 frames.
+ 	// (see chdman.cpp from MAME). Instead, we pull the real frame count from the TOC.
+@@ -394,7 +429,7 @@ bool ChdFileReader::Open2(std::string filename, Error* error)
+ 	else
+ 	{
+ 		Console.Warning("Failed to parse CHD TOC, file size may be incorrect.");
+-		file_size = static_cast<u64>(chd_header->unitbytes) * chd_header->unitcount;
++		file_size = static_cast<u64>(chd_header->unitbytes) * chd_header->unitcount + m_missing;
+ 	}
+ 
+ 	return true;
+@@ -418,9 +453,10 @@ ThreadedFileReader::Chunk ChdFileReader::ChunkForOffset(u64 offset)
+ 	}
+ 	else
+ 	{
+-		chunk.chunkID = offset / hunk_size;
+-		chunk.length = hunk_size;
+-		chunk.offset = chunk.chunkID * hunk_size;
++		// the first hunk's comes with what is missing before it
++		chunk.chunkID = offset < m_missing ? 0 : (offset - m_missing) / hunk_size;
++		chunk.length = hunk_size + (chunk.chunkID == 0 ? m_missing : 0);
++		chunk.offset = chunk.chunkID == 0 ? 0 : chunk.chunkID * hunk_size + m_missing;
+ 	}
+ 	return chunk;
+ }
+@@ -430,14 +466,16 @@ int ChdFileReader::ReadChunk(void* dst, s64 chunkID)
+ 	if (chunkID < 0)
+ 		return -1;
+ 
+-	chd_error error = chd_read(ChdFile, chunkID, dst);
++	const u32 missing = chunkID == 0 ? m_missing : 0;
++	std::memset(dst, 0, missing);
++	chd_error error = chd_read(ChdFile, chunkID, static_cast<u8*>(dst) + missing);
+ 	if (error != CHDERR_NONE)
+ 	{
+ 		Console.Error("CDVD: chd_read returned error: %s", chd_error_string(error));
+ 		return 0;
+ 	}
+ 
+-	return hunk_size;
++	return hunk_size + missing;
+ }
+ 
+ void ChdFileReader::Close2()
+@@ -451,7 +489,7 @@ void ChdFileReader::Close2()
+ 
+ u32 ChdFileReader::GetBlockCount() const
+ {
+-	return (file_size - m_dataoffset) / m_internalBlockSize;
++	return (file_size - m_dataoffset) / (m_internalBlockSize ? m_internalBlockSize : m_blocksize);
+ }
+ 
+ bool ChdFileReader::ParseTOC(u64* out_frame_count)
+diff --git a/pcsx2/CDVD/ChdFileReader.h b/pcsx2/CDVD/ChdFileReader.h
+index d519530..396e713 100644
+--- a/pcsx2/CDVD/ChdFileReader.h
++++ b/pcsx2/CDVD/ChdFileReader.h
+@@ -7,6 +7,17 @@
+ 
+ typedef struct _chd_file chd_file;
+ 
++// SystemStation: a CD dumped as raw frames and packed as a hard disk, with no track in the metadata (Netchuu! Pro Baseball
++// 2002 Ver.B's npy1cd0b): the frames follow each other across the 512-byte units, and the first lacks its beginning
++struct ChdRawFrames
++{
++	u32 frame = 0; // a frame's bytes; 0: no such CHD
++	u32 payload = 0; // where its 2048 bytes of data begin
++	u32 missing = 0; // bytes of the first frame that aren't there
++
++	static ChdRawFrames Detect(chd_file* chd);
++};
++
+ class ChdFileReader final : public ThreadedFileReader
+ {
+ 	DeclareNoncopyableObject(ChdFileReader);
+@@ -31,4 +42,5 @@ private:
+ 	chd_file* ChdFile = nullptr;
+ 	u64 file_size = 0;
+ 	u32 hunk_size = 0;
++	u32 m_missing = 0; // SystemStation: bytes missing before the first hunk, read as zeros
+ };
 diff --git a/pcsx2/CDVD/GzippedFileReader.cpp b/pcsx2/CDVD/GzippedFileReader.cpp
 index c01c4b2..5230bea 100644
 --- a/pcsx2/CDVD/GzippedFileReader.cpp
@@ -702,6 +836,132 @@ index 01499c0..5d85cc9 100644
  	if (isCHD) {
  		Console.WriteLn("%s CHD", __FUNCTION__);
  		CHD.Close();
+diff --git a/pcsx2/DEV9/ACATA_IO_CHD.cpp b/pcsx2/DEV9/ACATA_IO_CHD.cpp
+index 155f3be..fc1ab90 100644
+--- a/pcsx2/DEV9/ACATA_IO_CHD.cpp
++++ b/pcsx2/DEV9/ACATA_IO_CHD.cpp
+@@ -1,6 +1,8 @@
+ #include "ACATA_IO_CHD.h"
++#include "CDVD/ChdFileReader.h"
+ #include "common/StringUtil.h"
+ #include "common/Console.h"
++#include <algorithm>
+ #include <cstring>
+ 
+ ChdImage::ChdImage() = default;
+@@ -48,6 +50,8 @@ bool ChdImage::Open(const std::string& path)
+         m_frameDataOffset = DetectCdDataOffset();
+ 
+     m_hunkBuffer.resize(m_hunkSize);
++    if (m_unitBytes == 512)
++        DetectRawFrames();
+ 
+     DevCon.WriteLnFmt("{}: opened ok (unit {}, data offset {})", __FUNCTION__, m_unitBytes, m_frameDataOffset);
+     return true;
+@@ -68,6 +72,8 @@ void ChdImage::Close()
+     m_hunkSize = 0;
+     m_unitBytes = 0;
+     m_frameDataOffset = 0;
++    m_rawFrame = 0;
++    m_rawMissing = 0;
+     m_totalUnits = 0;
+ 
+     m_type = ACMEDIATYPE::ACUNK;
+@@ -85,6 +91,8 @@ ACMEDIATYPE ChdImage::GetType() const
+ 
+ u32 ChdImage::GetSectorSize() const
+ {
++    if (m_rawFrame)
++        return 2048;
+     // MAME CD CHDs: libchdr CD codecs already extract user data (2048) from raw sectors
+     if (m_unitBytes == 2448 || m_unitBytes == 2352)
+         return 2048;
+@@ -117,6 +125,38 @@ u32 ChdImage::DetectCdDataOffset()
+     return 0;
+ }
+ 
++bool ChdImage::ReadBytes(u64 offset, void* buffer, u32 size)
++{
++    u8* dst = static_cast<u8*>(buffer);
++    while (size > 0)
++    {
++        const u32 at = static_cast<u32>(offset % m_hunkSize);
++        const u32 part = std::min(size, m_hunkSize - at);
++        if (!ReadHunk(static_cast<u32>(offset / m_hunkSize)))
++            return false;
++        std::memcpy(dst, m_hunkBuffer.data() + at, part);
++        dst += part;
++        offset += part;
++        size -= part;
++    }
++    return true;
++}
++
++void ChdImage::DetectRawFrames()
++{
++    const ChdRawFrames raw = ChdRawFrames::Detect(m_chd);
++    if (!raw.frame)
++        return;
++    m_rawFrame = raw.frame;
++    m_rawMissing = raw.missing;
++    m_frameDataOffset = raw.payload;
++    const u64 size = m_totalUnits * m_unitBytes + m_rawMissing;
++    m_totalUnits = size / m_rawFrame + (size % m_rawFrame >= m_frameDataOffset + 2048 ? 1 : 0);
++    m_type = ACMEDIATYPE::ACCD;
++    Console.WriteLnFmt("ACATA: the CHD holds {} raw CD frames of {} bytes, payload at +{}, {} bytes missing before the first", m_totalUnits,
++        m_rawFrame, m_frameDataOffset, m_rawMissing);
++}
++
+ bool ChdImage::ReadHunk(u32 hunk)
+ {
+     if (hunk == m_cachedHunk)
+@@ -142,6 +182,14 @@ bool ChdImage::ReadSector(u64 lba, void* buffer)
+     if (lba >= m_totalUnits)
+         return false;
+ 
++    if (m_rawFrame)
++    {
++        const u64 at = lba * m_rawFrame + m_frameDataOffset;
++        const u32 lost = at < m_rawMissing ? std::min<u32>(static_cast<u32>(m_rawMissing - at), 2048) : 0;
++        std::memset(buffer, 0, lost);
++        return ReadBytes(at + lost - m_rawMissing, static_cast<u8*>(buffer) + lost, 2048 - lost);
++    }
++
+     const u64 byteOffset = lba * m_unitBytes;
+ 
+     const u32 hunk =
+@@ -173,7 +221,7 @@ bool ChdImage::ReadSectors(u64 lba,
+                            void* buffer)
+ {
+     u8* dst = static_cast<u8*>(buffer);
+-    const u32 outBytes = (m_unitBytes == 2448 || m_unitBytes == 2352) ? 2048 : m_unitBytes;
++    const u32 outBytes = m_rawFrame ? 2048 : (m_unitBytes == 2448 || m_unitBytes == 2352) ? 2048 : m_unitBytes;
+ 
+     for (u32 i = 0; i < count; i++)
+     {
+diff --git a/pcsx2/DEV9/ACATA_IO_CHD.h b/pcsx2/DEV9/ACATA_IO_CHD.h
+index 1b0ef2c..fa14992 100644
+--- a/pcsx2/DEV9/ACATA_IO_CHD.h
++++ b/pcsx2/DEV9/ACATA_IO_CHD.h
+@@ -37,6 +37,8 @@ public:
+ 
+ private:
+     bool ReadHunk(u32 hunk);
++    bool ReadBytes(u64 offset, void* buffer, u32 size);
++    void DetectRawFrames();
+     u32 DetectCdDataOffset();
+ 
+     chd_file* m_chd = nullptr;
+@@ -47,6 +49,9 @@ private:
+     u32 m_unitBytes = 0;
+     u32 m_frameDataOffset = 0;  // where the 2048-byte payload sits inside a raw CD frame
+ 
++    u32 m_rawFrame = 0;         // SystemStation: raw CD frames kept in 512-byte units: a frame's size, else 0
++    u32 m_rawMissing = 0;       // and the bytes of the first that the CHD lacks
++
+     u64 m_totalUnits = 0;
+ 
+     std::vector<u8> m_hunkBuffer;
 diff --git a/pcsx2/DEV9/ACJV.cpp b/pcsx2/DEV9/ACJV.cpp
 index bf68f37..7738b1f 100644
 --- a/pcsx2/DEV9/ACJV.cpp

@@ -5013,6 +5013,16 @@ static void game_screen(PadState *pads)
                 controls_recenter_player(i);
             l3_before[i] = l3;
         }
+#if defined(STATION_SYSTEM246)
+        static uint32_t start_before[2];
+        for (int i = 0; i < 2 && i < SwanStationPS5_MAX_PADS; ++i)
+        {
+            const uint32_t start = pads[i].buttons & BIT(BTN_START);
+            if (start && !start_before[i])
+                controls_gun_start(i);
+            start_before[i] = start;
+        }
+#endif
 #if defined(STATION_NAOMI)
         for (int i = 0; i < SwanStationPS5_MAX_PADS; ++i)
             if (controls_maraca_centre(i, (pads[i].buttons & BIT(BTN_L3)) && !(pads[i].buttons & BIT(BTN_R3)), app.dt))

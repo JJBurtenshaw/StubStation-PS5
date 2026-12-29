@@ -422,6 +422,9 @@ static struct
         float centre[4];
         float x, y;    /* the aim, -1..1 across the picture */
         bool offscreen;
+        float settling; /* SystemStation: seconds the middle still follows the controller, as the sensor settles */
+        int shots;      /* SystemStation: logged */
+        float beside;   /* SystemStation: seconds the gun has pointed off the picture */
         bool held;     /* the player's controller is connected (no crosshair for a gun no one holds) */
     } aim[2];          /* each gun's, player 1's and player 2's */
 } C;
@@ -452,6 +455,9 @@ void controls_start(const Game *g, const Settings *s)
 #endif
     C.gun = controls_gun_for(g, s);
     C.guns = C.gun ? (controls_gun2_for(g, s) ? 2 : 1) : 0;
+#if defined(STATION_SYSTEM246)
+    C.aim[0].settling = C.aim[1].settling = 1.0f;
+#endif
     int kind = controls_kind(g);
     C.racing = (kind & KIND_RACING) != 0;
     C.pedal = (kind & (KIND_RACING | KIND_PEDAL)) != 0;
@@ -557,6 +563,18 @@ void controls_recenter_player(int player)
     C.aim[player].x = C.aim[player].y = 0;
 }
 
+#if defined(STATION_SYSTEM246)
+bool controls_gun_start(int player)
+{
+    if (!C.gun || C.touchpad_aim || player < 0 || player >= C.guns || C.aim[player].beside < 0.5f)
+        return false;
+    SwanStationPS5_log("gun %d pointed off the screen (%.2f, %.2f) as Start was pressed: centred", player + 1,
+                       C.aim[player].x, C.aim[player].y);
+    controls_recenter_player(player);
+    return true;
+}
+#endif
+
 void controls_recenter(void)
 {
     for (int i = 0; i < 2; ++i)
@@ -643,6 +661,11 @@ static void update_gun(PadState *p, float dt, int player)
     }
     else if (p->motion)
     {
+        if (A.settling > 0)
+        {
+            A.settling -= dt;
+            A.centred = false;
+        }
         if (!A.centred)
         {
             memcpy(A.centre, p->quat, sizeof(A.centre));
@@ -670,6 +693,20 @@ static void update_gun(PadState *p, float dt, int player)
         A.y = A.y < -1.0f ? -1.0f : A.y > 1.0f ? 1.0f : A.y;
     }
     A.offscreen = fabsf(A.x) > 1.0f || fabsf(A.y) > 1.0f;
+#if defined(STATION_SYSTEM246)
+    A.beside = A.offscreen ? A.beside + dt : 0;
+    {
+        /* the first shots, in the log: where they went */
+        static uint32_t before[2];
+        const uint32_t trigger = p->buttons & BIT(BTN_R2);
+        if (trigger && !before[player] && A.shots < 20)
+        {
+            SwanStationPS5_log("gun %d fires at %.2f, %.2f%s", player + 1, A.x, A.y, A.offscreen ? " (off the screen)" : "");
+            ++A.shots;
+        }
+        before[player] = trigger;
+    }
+#endif
     p->gun_x = clamp16(A.x * 32767.0f);
     const float crop = plat_game_crop();
     p->gun_y = clamp16(((crop + (A.y + 1.0f) * 0.5f * (1.0f - 2.0f * crop)) * 2.0f - 1.0f) * 32767.0f);
@@ -686,6 +723,16 @@ static void update_gun(PadState *p, float dt, int player)
 /* one gun's: player 2's in the next colour along, so the two are told apart */
 static void draw_one_crosshair(const Settings *s, int player, int x, int y, int w, int h)
 {
+#if defined(STATION_SYSTEM246)
+    /* a gun pointing off the picture: a dot at the edge nearest to it, so where it points can be seen */
+    if (C.aim[player].offscreen && C.aim[player].held)
+    {
+        const float r = h * 0.012f, ex = fminf(fmaxf(C.aim[player].x, -1.0f), 1.0f), ey = fminf(fmaxf(C.aim[player].y, -1.0f), 1.0f);
+        const float dx = x + r * 2 + (ex + 1.0f) * 0.5f * (w - r * 4), dy = y + r * 2 + (ey + 1.0f) * 0.5f * (h - r * 4);
+        draw_circle(dx, dy, r + 2.5f, 0xb0000000u);
+        draw_circle(dx, dy, r, 0xffff3b30u);
+    }
+#endif
     if (C.aim[player].offscreen || !C.aim[player].held)
         return;
     static const uint32_t colours[] = {0xfff4f4f4u, 0xffff3b30u, 0xff34d058u, 0xffffd60au, 0xff3ad6ffu, 0xffff4fd8u};

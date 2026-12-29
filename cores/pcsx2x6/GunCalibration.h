@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <climits>
 #include <cstring>
+#include <iterator>
 
 namespace GunCalibration
 {
@@ -78,6 +79,58 @@ namespace GunCalibration
 		{
 			Replace(eeMem->Main, MEMORY);
 			s_again = INT_MAX;
+		}
+	}
+
+	// Vampire Night's: the raw positions of its Sys246gun camera board at the same five targets, here (0, 0), (-230, 140),
+	// (230, 140), (230, -140) and (-230, -140) from the middle of 640x448, the second gun's after the first's. ACJV's CameraVN
+	// has the picture in the middle 71.875% by 62.5% of what the camera sees. With a cabinet's, shots land some 60 lines too
+	// high. The middle is exactly halfway, or the game's arithmetic loses its way in floating point. The game works with a copy in floating point as well, made as a stage starts.
+	static constexpr u16 CAMERAS[2][10] = {
+		{0x8334, 0x6cd4, 0x3f76, 0xa3c2, 0xcb3a, 0x9f9c, 0xd536, 0x2c91, 0x2f10, 0x2d9b},
+		{0x84a2, 0x68ae, 0x3f76, 0xa2b8, 0xc9cd, 0x9f9c, 0xd536, 0x2c91, 0x2fc6, 0x2d9b}};
+	static constexpr u16 PICTURE[10] = {32768, 32768, 15840, 45568, 49696, 45568, 49696, 19968, 15840, 19968};
+
+	inline u32 ReplaceCameras(u8* data, size_t size)
+	{
+		u32 found = 0;
+		for (const auto& camera : CAMERAS)
+		{
+			u32 first;
+			std::memcpy(&first, camera, sizeof(first));
+			for (size_t at = 0; at + sizeof(camera) <= size; at += sizeof(u16)) // the second gun's isn't on a word
+			{
+				u32 word;
+				std::memcpy(&word, data + at, sizeof(word));
+				if (word != first || std::memcmp(data + at, camera, sizeof(camera)) != 0)
+					continue;
+				std::memcpy(data + at, PICTURE, sizeof(PICTURE));
+				found++;
+			}
+		}
+		return found;
+	}
+
+	// The table is replaced as soon as the game's program is in memory, before it is copied to the settings of a board that
+	// has none. Settings read from the board's saved memory are looked for again as the game gets going.
+	inline void UpdateCamera(bool loaded)
+	{
+		static constexpr size_t PROGRAM = 8 * _1mb; // its table and its settings
+		static constexpr int AGAIN[] = {5, 15, 30, 60, 120, 300, 600};
+		static int s_frames = -1; // since the table was replaced; -1: the game's program isn't in memory yet
+		if (loaded)
+			s_frames = 0;
+		if (s_frames < 0)
+		{
+			if (ReplaceCameras(eeMem->Main, PROGRAM))
+				s_frames = 0;
+			return;
+		}
+		if (s_frames <= AGAIN[std::size(AGAIN) - 1])
+		{
+			s_frames++;
+			if (loaded || std::find(std::begin(AGAIN), std::end(AGAIN), s_frames) != std::end(AGAIN))
+				ReplaceCameras(eeMem->Main, PROGRAM);
 		}
 	}
 } // namespace GunCalibration

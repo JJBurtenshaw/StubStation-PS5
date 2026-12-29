@@ -76,5 +76,10 @@ void controls_reconfigure(const Game *g, const Settings *s);
 void controls_recenter(void);
 /* Player `player`'s light gun (0 or 1) aimed again from where the controller points now: L3 */
 void controls_recenter_player(int player);
+#if defined(STATION_SYSTEM246)
+/* Start pressed on player `player`'s controller: a gun that points off the screen is centred (true), as one is that lay
+ * otherwise when the game started. Aiming off the screen to reload is left alone. */
+bool controls_gun_start(int player);
+#endif
 
 #endif

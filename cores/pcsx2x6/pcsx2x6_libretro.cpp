@@ -429,6 +429,8 @@ static void ApplyControls(const PadState (&pads)[2]) // on the CPU thread, befor
 		GunControls(pads, masks);
 		if (ACJV::GetGunMapping().board == GunBoardModel::TwoTierTC3)
 			GunCalibration::Update(s_state_loaded);
+		else if (ACJV::GetGunMapping().board == GunBoardModel::CameraVN)
+			GunCalibration::UpdateCamera(s_state_loaded);
 		s_state_loaded = false;
 	}
 	else if (mode == JVS_MODE::TWINSTICK)
