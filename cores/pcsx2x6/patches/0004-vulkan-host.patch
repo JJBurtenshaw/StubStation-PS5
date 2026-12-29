@@ -1,5 +1,5 @@
 diff --git a/bin/resources/GameIndex.yaml b/bin/resources/GameIndex.yaml
-index ed8232e..495f537 100644
+index ed8232e..df7fb47 100644
 --- a/bin/resources/GameIndex.yaml
 +++ b/bin/resources/GameIndex.yaml
 @@ -14,6 +14,7 @@ NM00001:
@@ -10,7 +10,15 @@ index ed8232e..495f537 100644
  NM00002:
    name: Bloody Roar 3
    region: System246
-@@ -99,6 +100,8 @@ NM00012:
+@@ -93,12 +94,16 @@ NM00011:
+   bootprog: FGTLOAD
+   media: DVD
+   input: button
++  gsHWFixes:
++    roundSprite: 2 # Lines through the films and logos, drawn in strips
+ NM00012:
+   name: Time Crisis 3
+   region: System246
    bootprog: TC3LOAD
    media: DVD
    input: lightgun
@@ -1391,7 +1399,7 @@ index e8add6c..4478d9c 100644
  
  	if (GSConfig.ShadeBoost)
 diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
-index bf318fa..63b62b6 100644
+index bf318fa..f2b732e 100644
 --- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
 +++ b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
 @@ -2898,6 +2898,15 @@ void GSRendererHW::Draw()
@@ -1410,6 +1418,74 @@ index bf318fa..63b62b6 100644
  	// When the format is 24bit (Z or C), DATE ceases to function.
  	// It was believed that in 24bit mode all pixels pass because alpha doesn't exist
  	// however after testing this on a PS2 it turns out nothing passes, it ignores the draw.
+@@ -7894,6 +7903,44 @@ __ri static constexpr u8 EffectiveClamp(u8 clamp, bool has_region)
+ 	return (clamp >= CLAMP_REGION_CLAMP && has_region) ? (clamp ^ 3) : clamp;
+ }
+ 
++// SystemStation: a picture cut into sprites, each with its own part of the texture (Pride GP 2003's films, 16 texels wide, and
++// logos). At the PS2's own resolution the filter never reads past a part's last texel; above it, it blends in whatever lies
++// beyond, a line at each sprite's edge. The part is kept to, where every sprite of the draw shows the same one.
++void GSRendererHW::KeepSpriteInTexels(const GSTextureCache::Source* tex)
++{
++	if (GSConfig.UserHacks_RoundSprite < 2 || !PRIM->FST || m_vt.m_primclass != GS_SPRITE_CLASS || !m_vt.IsLinear() ||
++		tex->m_target || m_channel_shuffle || m_texture_shuffle || GetUpscaleMultiplier() <= 1.0f)
++		return;
++	const GSVertex* const v = m_vertex->buff;
++	const u16* const index = m_index->buff;
++	const auto part = [&](auto at, int size, int* first, int* last) {
++		const int a = at(v[index[0]]), b = at(v[index[1]]);
++		for (u32 i = 2; i + 1 < m_index->tail; i += 2)
++		{
++			if (at(v[index[i]]) != a || at(v[index[i + 1]]) != b)
++				return false;
++		}
++		*first = std::min(a, b) >> 4;
++		*last = ((std::max(a, b) + 15) >> 4) - 1;
++		return *first < *last && *last < size;
++	};
++	int first, last;
++	if (m_cached_ctx.CLAMP.WMS < CLAMP_REGION_CLAMP &&
++		part([](const GSVertex& vertex) { return static_cast<int>(vertex.U); }, 1 << m_cached_ctx.TEX0.TW, &first, &last))
++	{
++		m_cached_ctx.CLAMP.WMS = CLAMP_REGION_CLAMP;
++		m_cached_ctx.CLAMP.MINU = first;
++		m_cached_ctx.CLAMP.MAXU = last;
++	}
++	if (m_cached_ctx.CLAMP.WMT < CLAMP_REGION_CLAMP &&
++		part([](const GSVertex& vertex) { return static_cast<int>(vertex.V); }, 1 << m_cached_ctx.TEX0.TH, &first, &last))
++	{
++		m_cached_ctx.CLAMP.WMT = CLAMP_REGION_CLAMP;
++		m_cached_ctx.CLAMP.MINV = first;
++		m_cached_ctx.CLAMP.MAXV = last;
++	}
++}
++
+ __ri void GSRendererHW::EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds, GSTextureCache::Source* tex,
+ 	const TextureMinMaxResult& tmm, GSDevice::RecycledTexture& src_copy)
+ {
+@@ -9318,7 +9365,10 @@ __ri void GSRendererHW::DrawPrims(GSTextureCache::Target* rt, GSTextureCache::Ta
+ 	GSDevice::RecycledTexture tex_copy;
+ 	if (tex)
+ 	{
++		const GIFRegCLAMP clamp = m_cached_ctx.CLAMP;
++		KeepSpriteInTexels(tex);
+ 		EmulateTextureSampler(rt, ds, tex, tmm, tex_copy);
++		m_cached_ctx.CLAMP = clamp;
+ 	}
+ 	else
+ 	{
+diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.h b/pcsx2/GS/Renderers/HW/GSRendererHW.h
+index 13a677c..221091b 100644
+--- a/pcsx2/GS/Renderers/HW/GSRendererHW.h
++++ b/pcsx2/GS/Renderers/HW/GSRendererHW.h
+@@ -223,6 +223,7 @@ private:
+ 		bool can_scale_rt_alpha, bool& new_rt_alpha_scale);
+ 	void CleanupDraw(bool invalidate_temp_src);
+ 
++	void KeepSpriteInTexels(const GSTextureCache::Source* tex);
+ 	void EmulateTextureSampler(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
+ 		GSTextureCache::Source* tex, const TextureMinMaxResult& tmm, GSDevice::RecycledTexture& src_copy);
+ 	void HandleTextureHazards(const GSTextureCache::Target* rt, const GSTextureCache::Target* ds,
 diff --git a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp b/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp
 index fed43ab..ccf7f5d 100644
 --- a/pcsx2/GS/Renderers/Vulkan/GSDeviceVK.cpp

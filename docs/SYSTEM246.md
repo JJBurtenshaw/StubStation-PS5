@@ -311,3 +311,11 @@ What was seen on a PC, with the software renderer:
 - The PS5's layout was tried on a PC too: a build with its 16 KiB pages and small code areas (`PCSX2X6_PS5_LAYOUT`), linked
   under 2 GB with its memory at 12 GB, plays Tekken 4 the same, with fastmem and without. With the software renderer its
   fights ran at 50 to 70 frames a second on a 4-core PC, about the game's own 60.
+
+## PRIDE GP 2003
+
+NM00011 boots and plays. Its films had a line every 16 pixels, and the Capcom logo a seam: both are drawn in sprites that each
+show a part of a texture, and above 1x the bilinear filter reads past the part's last texel. From 0.3.15 `GameIndex.yaml` sets
+`roundSprite: 2` for it, and with that setting `KeepSpriteInTexels` (`GSRendererHW.cpp`) keeps the filter inside the part where
+every sprite of a draw shows the same one. `roundSprite` alone left a faint line. Seen at 3x on a PC: films, logos, fighter
+select and a fight are clean. The black zigzags under the life bars are the game's own marks; they are there at 1x too.
