@@ -63,8 +63,9 @@ Settings > Library > Hide non-working games and non-games, on at first, leaves i
 
 - **Games on NFS shares** (Settings > System > NFS shares), listed beside the console's own. A MAME ROMs folder and its
   CHDs folder can be added as two shares as they are: the shelf shows only the Triforce sets.
-- **Themes**: Triforce (the default, gold on near-black), GameCube, Mute City, Pitch, Midnight (true black for OLED
-  screens) and Cabinet. Your own can go in `/data/TriforceStation/themes/`.
+- **Themes** (Settings > Library > Theme): Triforce (the default, gold on near-black), GameCube, Mute City, Pitch,
+  Midnight (true black for OLED screens) and Cabinet; over pictures of their own, Golden Orbit, Overdrive and Ballpark;
+  and three for fun, Candy Circuit, Arcade Carpet and Insert Coin. Your own can go in `/data/TriforceStation/themes/`.
 - **Trigger effects**: R2 and L2 firm up like pedals in the racing games, or give one feel in every game
   (Settings > Controls > Trigger effects).
 - **Button help**: as each game starts, its buttons show at the bottom left for a few seconds (Settings > Controls >

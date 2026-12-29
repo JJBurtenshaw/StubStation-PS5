@@ -4,7 +4,7 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.13. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
+**State: 0.1.14. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
 Arcade GP 2 (USA) since 0.1.7**, **Virtua Striker 4 Ver.2006 (Japan, Rev D, MAME's set on NFS shares) since 0.1.10**; Virtua Striker 4, Virtua Striker 2002 and Gekitou Pro Yakyuu (MAME's sets) with 0.1.11; both Mario Karts at full speed at 4x resolution (5 ms and 2.5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
 picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
 memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
@@ -63,6 +63,7 @@ The other games, the sound by ear, and everything that is the PS5's own (below) 
 | `cores/dolphin/dolphin-ps5.patch` | every change to Dolphin |
 | `cores/dolphin/export-patch.sh` | writes the patch from a checkout holding the changes |
 | `src/profiles/triforce.h`, `src/ui/settings_triforce.inc` | the profile and the settings |
+| `tools/make-triforce-themes.py` | the pictures behind six of the themes (`src/ui/theme.c`), `systems/triforce/assets/themes` |
 | `src/core/triforce_games.c`, `.inc` | the game list (`tools/make-triforce-games.py`, from MAME's driver) |
 
 ## The patch to Dolphin

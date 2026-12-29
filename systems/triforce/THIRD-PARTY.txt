@@ -36,7 +36,8 @@ Steering wheel (src/platform/ps5_wheel_game.c, ps5_wheel_usb.c), adapted from:
 SDL 2 - zlib License - https://www.libsdl.org
 Fonts in assets/fonts - SIL Open Font License 1.1 (notices beside them): Montserrat, Fira Sans, DM Sans,
   Roboto, Noto Sans JP, IBM Plex Mono;
-  Tabler Icons - MIT License
+  Tabler Icons - MIT License; and for its own themes Orbitron (changed, as Overdrive Wide), Graduate, Bungee, Fredoka
+  and Jersey (OFL-triforce-fonts.txt)
 TriforceStation's icon, wordmark and background: JJBurtenshaw's own art, fitted by tools/make-station-art.py
 3D case model: "Hypnagogia Boundless Dreams Jewel Case" by sodaraptor, CC BY 4.0
   (https://sketchfab.com/3d-models/hypnagogia-boundless-dreams-jewel-case-20e4780167b6441fb364060c79870378),
