@@ -14,7 +14,8 @@ typedef struct
     const char *title, *board;
     const char *media; /* "CD", "DVD", "HDD": what the game's disc or hard disk image is of */
     const char *controls, *maker;
-    int year; /* 0 unknown */
+    int year;    /* 0 unknown */
+    int players; /* on one cabinet; 0 unknown */
 } System246Game;
 
 /* The game a file is a dongle's dump of, by the NM number its name starts with and its extension (NM00004.ps2,

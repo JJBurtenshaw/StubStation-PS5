@@ -156,6 +156,7 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     version_of(path, out->version, sizeof(out->version));
     str_copy(out->maker, sizeof(out->maker), g->maker);
     out->year = g->year;
+    out->players = g->players;
     str_copy(out->board, sizeof(out->board), g->board);
     str_copy(out->media, sizeof(out->media), g->media);
     str_copy(out->controls, sizeof(out->controls), g->controls);

@@ -6,19 +6,26 @@ tools/make-station-art.py and tools/make-turbostation-art.py:
 
 SPDX-License-Identifier: GPL-3.0-or-later
 """
+import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 
 def make_splash(word_source, back, assets, caption="", font=None, colour=(168, 176, 190), body_font=None,
-                centred=False):
+                centred=False, line=None):
     """Writes the two and returns the PS5's load picture (pic1.dds, 3840x2160): the same, the logo and caption where the
     splash draws them, so the logo shows for the whole load. font: the app's default theme's own; else body_font.
-    centred: the logo and its caption in the middle of the screen, as coverflow.c has them for NaomiStation"""
+    centred: the logo and its caption in the middle of the screen, as coverflow.c has them for NaomiStation
+    line: (from, colour): what is below `from` (0..1 of the logo's height) in this colour, for small print too dark to
+    read over the splash"""
     word = Image.open(word_source).convert("RGBA")
     l, t, r, b = word.getchannel("A").point(lambda v: 255 if v > 8 else 0).getbbox()
     word = word.crop((max(0, l - 24), max(0, t - 24), min(word.width, r + 24), min(word.height, b + 24)))
     if word.width > 1600:
         word = word.resize((1600, round(word.height * 1600 / word.width)), Image.LANCZOS)
+    if line:
+        px = np.asarray(word).copy()
+        px[round(word.height * line[0]):, :, :3] = line[1]
+        word = Image.fromarray(px, "RGBA")
     word.save(assets / "logo.png", optimize=True)
     splash = Image.blend(back.resize((1920, 1080), Image.LANCZOS).filter(ImageFilter.GaussianBlur(18)),
                          Image.new("RGB", (1920, 1080), (6, 8, 12)), 0.6)

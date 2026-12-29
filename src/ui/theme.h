@@ -23,6 +23,13 @@ enum ThemeId
     THEME_SUNSET,   /* a racing dusk: warm red and orange under a lamp */
     THEME_MIDNIGHT, /* true black for OLED screens, white accents */
     THEME_SILVER,   /* light: a pale silver ground, Sega blue accents */
+#if defined(STATION_SYSTEM246)
+    /* SystemStation's, after the scenes of its artwork, each over its own picture (tools/make-system246-themes.py) */
+    THEME_ARENA,   /* a fight's violet and magenta lights */
+    THEME_COAST,   /* a coast road at dusk */
+    THEME_RUINS,   /* stone arches under an ember sky */
+    THEME_HARBOUR, /* cranes and a searchlight at night */
+#endif
     THEME_COUNT
 };
 #define THEME_DEFAULT THEME_MODEL3

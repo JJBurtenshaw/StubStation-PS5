@@ -9,3 +9,4 @@ accent=#e0452b
 systems=Namco System 246 and 256
 splash_font=ChakraPetch-500.ttf
 splash_colour=#b39a94
+wordmark_line=0.74 #a9c4ff
