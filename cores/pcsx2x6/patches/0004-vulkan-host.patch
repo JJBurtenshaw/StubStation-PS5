@@ -1,5 +1,5 @@
 diff --git a/bin/resources/GameIndex.yaml b/bin/resources/GameIndex.yaml
-index ed8232e..df7fb47 100644
+index ed8232e..1410fe7 100644
 --- a/bin/resources/GameIndex.yaml
 +++ b/bin/resources/GameIndex.yaml
 @@ -14,6 +14,7 @@ NM00001:
@@ -27,6 +27,93 @@ index ed8232e..df7fb47 100644
  NM00013:
    name: Mobile Suit Gundam Zeta - A.E.U.G. vs. Titans
    region: System246
+@@ -181,6 +186,7 @@ NM00023:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00024:
+   name: Mobile Suit Gundam SEED - Federation vs. Z.A.F.T.
+@@ -262,6 +268,7 @@ NM00033:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00034:
+   name: Mobile Suit Gundam SEED Destiny - Federation vs. Z.A.F.T. II
+@@ -294,6 +301,7 @@ NM00038:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00039:
+   name: MotoGP
+@@ -314,6 +322,7 @@ NM00041:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00042:
+   name: Sengoku Basara X
+@@ -334,6 +343,7 @@ NM00044:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00045:
+   name: Taiko Drum Master 11 Asian Edition Taiwan
+@@ -342,6 +352,7 @@ NM00045:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1
+ NM00046:
+   name: Taiko Drum Master 11 - Asian Edition
+@@ -350,6 +361,7 @@ NM00046:
+   media: DVD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1
+ NM00047:
+   name: Ace Driver 3 - Final Turn
+@@ -384,6 +396,7 @@ NM00053:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1
+ NM00054:
+   name: Taiko Drum Master 12 - Asian Edition
+@@ -392,6 +405,7 @@ NM00054:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1
+ NM00056:
+   name: Taiko Drum Master 13
+@@ -400,6 +414,7 @@ NM00056:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00057:
+   name: Taiko Drum Master 14
+@@ -408,5 +423,6 @@ NM00057:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+     
 diff --git a/bin/resources/shaders/vulkan/interlace.glsl b/bin/resources/shaders/vulkan/interlace.glsl
 index 4cb13d0..530f4d1 100644
 --- a/bin/resources/shaders/vulkan/interlace.glsl
@@ -1398,6 +1485,96 @@ index e8add6c..4478d9c 100644
  	}
  
  	if (GSConfig.ShadeBoost)
+diff --git a/pcsx2/GS/Renderers/HW/GSHwHack.cpp b/pcsx2/GS/Renderers/HW/GSHwHack.cpp
+index 6de0219..8c1bec7 100644
+--- a/pcsx2/GS/Renderers/HW/GSHwHack.cpp
++++ b/pcsx2/GS/Renderers/HW/GSHwHack.cpp
+@@ -421,6 +421,65 @@ bool GSHwHack::GSC_SandGrainGames(GSRendererHW& r, int& skip)
+ 	return true;
+ }
+ 
++bool GSHwHack::GSC_TaikoGames(GSRendererHW& r, int& skip)
++{
++	// Each picture is brightened at the end through a colour table, a page (64x32) at a time: red, green and blue are read
++	// from the page as PSMT8 through the table into a page at the end of memory, two draws each, and another copies that page
++	// back. 150 pages are about 1000 draws and 300 render passes a frame, too slow when upscaled, and only the first page came out
++	// brightened. So the first page's draws do the whole picture's red, green and blue here, and the rest are skipped.
++	static u32 s_base = 0, s_end = 0, s_temp = 0; // the picture's blocks and the page's; s_end 0: not in a pass
++	static u32 s_done = 0; // the colours done, a bit each, until the first page's copy back
++
++	if (skip != 0 || r.PRIM->PRIM != GS_SPRITE || !RTME || RFPSM != PSMCT32)
++		return true;
++
++	const bool in_pass = (s_end != 0);
++	if (in_pass && RTPSM == PSMCT32 && RTBP0 == s_temp && RFBMSK == 0xFF000000 && RFBP >= s_base && RFBP < s_end)
++	{
++		s_done = 0; // the page's copy back
++		skip = 1;
++		return true;
++	}
++
++	const int channel = (RFBMSK == 0xFFFFFF00) ? 0 : (RFBMSK == 0xFFFF00FF) ? 1 : (RFBMSK == 0xFF00FFFF) ? 2 : -1;
++	if (channel < 0 || RTPSM != PSMT8 || RTBW != 2 || RFBW != 1)
++		return true;
++
++	if (in_pass && RFBP == s_temp && RTBP0 < s_end && (RTBP0 > s_base || (RTBP0 == s_base && (s_done & (1u << channel)))))
++	{
++		skip = 1;
++		return true;
++	}
++
++	s_end = 0;
++	GSTextureCache::Target* rt = g_texture_cache->LookupDrawTarget(GIFRegTEX0::Create(RTBP0, 10, PSMCT32), GSVector2i(1, 1),
++		r.GetTextureScaleFactor(), GSTextureCache::RenderTarget);
++	if (!rt || rt->m_TEX0.TBP0 != RTBP0 || rt->m_TEX0.TBW != 10 || rt->m_valid.width() < 640)
++		return true;
++
++	r.m_mem.m_clut.Read32(RTEX0, r.m_draw_env->TEXA);
++	const std::shared_ptr<GSTextureCache::Palette> palette =
++		g_texture_cache->LookupPaletteObject(r.m_mem.m_clut, GSLocalMemory::m_psm[RTPSM].pal, true);
++	if (!palette)
++		return true;
++
++	GSHWDrawConfig& config = r.BeginHLEHardwareDraw(
++		rt->GetTexture(), nullptr, rt->GetScale(), rt->GetTexture(), rt->GetScale(), rt->GetUnscaledRect());
++	config.pal = palette->GetPaletteGSTexture();
++	config.ps.channel = (channel == 0) ? ChannelFetch_RED : (channel == 1) ? ChannelFetch_GREEN : ChannelFetch_BLUE;
++	config.colormask.wrgba = 1 << channel;
++	config.ps.tfx = TFX_DECAL;
++	config.ps.tcc = true;
++	r.EndHLEHardwareDraw(true);
++
++	s_base = RTBP0;
++	s_end = RTBP0 + ((rt->m_valid.w + 31) / 32) * 10 * GS_BLOCKS_PER_PAGE;
++	s_temp = RFBP;
++	s_done |= 1u << channel;
++	skip = 1;
++	return true;
++}
++
+ bool GSHwHack::GSC_BurnoutGames(GSRendererHW& r, int& skip)
+ {
+ 	// Burnout has a... creative way of achieving its bloom effect, to avoid horizontal page breaks.
+@@ -1465,6 +1524,7 @@ const GSHwHack::Entry<GSRendererHW::GSC_Ptr> GSHwHack::s_get_skip_count_function
+ 	// Channel Effect
+ 	CRC_F(GSC_NamcoGames),
+ 	CRC_F(GSC_SandGrainGames),
++	CRC_F(GSC_TaikoGames),
+ 
+ 	// Depth Issue
+ 	CRC_F(GSC_BurnoutGames),
+diff --git a/pcsx2/GS/Renderers/HW/GSHwHack.h b/pcsx2/GS/Renderers/HW/GSHwHack.h
+index f0716a5..9b57dd3 100644
+--- a/pcsx2/GS/Renderers/HW/GSHwHack.h
++++ b/pcsx2/GS/Renderers/HW/GSHwHack.h
+@@ -14,6 +14,7 @@ public:
+ 	static bool GSC_DTGames(GSRendererHW& r, int& skip);
+ 	static bool GSC_NamcoGames(GSRendererHW& r, int& skip);
+ 	static bool GSC_SandGrainGames(GSRendererHW& r, int& skip);
++	static bool GSC_TaikoGames(GSRendererHW& r, int& skip);
+ 	static bool GSC_BurnoutGames(GSRendererHW& r, int& skip);
+ 	static bool GSC_BlackAndBurnoutSky(GSRendererHW& r, int& skip);
+ 	static bool GSC_MidnightClub3(GSRendererHW& r, int& skip);
 diff --git a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp b/pcsx2/GS/Renderers/HW/GSRendererHW.cpp
 index bf318fa..f2b732e 100644
 --- a/pcsx2/GS/Renderers/HW/GSRendererHW.cpp

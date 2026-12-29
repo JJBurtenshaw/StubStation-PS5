@@ -320,6 +320,14 @@ show a part of a texture, and above 1x the bilinear filter reads past the part's
 every sprite of a draw shows the same one. `roundSprite` alone left a faint line. Seen at 3x on a PC: films, logos, fighter
 select and a fight are clean. The black zigzags under the life bars are the game's own marks; they are there at 1x too.
 
+## Taiko Drum Master 7
+
+NM00023 ran at 37 frames a second on the PS5, then 17. The game brightens each finished picture through a colour table, a 64x32
+page at a time: about 1000 draws and 300 render passes a frame, and only the first page came out brightened. From 0.3.18
+`GSC_TaikoGames` (`GSHwHack.cpp`, set in `GameIndex.yaml`) does it in three draws over the whole picture. On a PC the notice
+screen went from 10 frames a second to about 70, and the colours match the software renderer's. The intro and menus were seen at 3x
+and a song at 1x. The later Taiko games have the setting too, untried: it does nothing unless a game draws the same way.
+
 ## Artwork
 
 Jonathan's three pictures are in `systems/system246/art/` (`systemstation-logo-source.png`, `-background-source.png`,
