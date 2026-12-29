@@ -5,6 +5,25 @@
 Konami's arcade boards of 1989 to 2002 on a jailbroken PS5: a small part of [MAME](https://github.com/mamedev/mame)
 on the Station interface ([SwanStationPS5](https://github.com/darkxex/SwanStationPS5)'s, by AngelXex).
 
+## Every Konami M2 arcade game, on one console
+
+**KonamiStation runs the entire known Konami M2 arcade library: all five games.** The M2 was to be the 3DO's successor.
+Matsushita cancelled the console in 1997, before it reached the shops, and its games lived on only in Konami's arcade
+cabinets.
+
+| Konami M2 game | Year | What it is |
+|---|---|---|
+| **Tobe! Polystars** | 1997 | Shoot-'em-up |
+| **Total Vice** | 1997 | Light gun shooter |
+| **Battle Tryst** | 1998 | 3D fighting game |
+| **Evil Night** (Hell Night in Europe) | 1998 | Light gun horror shooter |
+| **Heat of Eleven '98** | 1998 | Football |
+
+All five have been played on a PS5. Battle Tryst plays without its movies, and Total Vice is its European version only.
+Their disk images are listed [below](#getting-started).
+
+## The rest of the collection
+
 **A test build**: the games of eight boards, and of the 2D boards of 1989 to 1993, with their speed on screen. MAME's PowerPC recompiler runs on the
 console.
 
