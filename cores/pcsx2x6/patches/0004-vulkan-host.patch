@@ -1,5 +1,5 @@
 diff --git a/bin/resources/GameIndex.yaml b/bin/resources/GameIndex.yaml
-index ed8232e..1410fe7 100644
+index ed8232e..c46cf15 100644
 --- a/bin/resources/GameIndex.yaml
 +++ b/bin/resources/GameIndex.yaml
 @@ -14,6 +14,7 @@ NM00001:
@@ -83,7 +83,15 @@ index ed8232e..1410fe7 100644
      alignSprite: 1
  NM00047:
    name: Ace Driver 3 - Final Turn
-@@ -384,6 +396,7 @@ NM00053:
+@@ -370,6 +382,7 @@ NM00051:
+   media: HDD
+   input: drum
+   gsHWFixes:
++    getSkipCount: "GSC_TaikoGames" # The brightness pass in one go, not page by page.
+     alignSprite: 1 # Fixes vertical lines.
+ NM00052:
+   name: Mobile Suit Gundam - Gundam vs. Gundam NEXT
+@@ -384,6 +397,7 @@ NM00053:
    media: HDD
    input: drum
    gsHWFixes:
@@ -91,7 +99,7 @@ index ed8232e..1410fe7 100644
      alignSprite: 1
  NM00054:
    name: Taiko Drum Master 12 - Asian Edition
-@@ -392,6 +405,7 @@ NM00054:
+@@ -392,6 +406,7 @@ NM00054:
    media: HDD
    input: drum
    gsHWFixes:
@@ -99,7 +107,7 @@ index ed8232e..1410fe7 100644
      alignSprite: 1
  NM00056:
    name: Taiko Drum Master 13
-@@ -400,6 +414,7 @@ NM00056:
+@@ -400,6 +415,7 @@ NM00056:
    media: HDD
    input: drum
    gsHWFixes:
@@ -107,7 +115,7 @@ index ed8232e..1410fe7 100644
      alignSprite: 1 # Fixes vertical lines.
  NM00057:
    name: Taiko Drum Master 14
-@@ -408,5 +423,6 @@ NM00057:
+@@ -408,5 +424,6 @@ NM00057:
    media: HDD
    input: drum
    gsHWFixes:
