@@ -2442,18 +2442,18 @@ static BlackFramePhase black_frame_phase;
 #if defined(STATION_XBASED)
 bool xbased_retro_chihiro_booting(void);
 #else
-int pcsx2x6_retro_system246_loading(float *progress); /* 0 nothing, 1 the disc is indexed (0 to 1), 2 the game starts */
+int pcsx2x6_retro_system246_loading(float *progress, float *seconds); /* 0 nothing, 1 the disc is indexed (0 to 1, seconds left), 2 the game starts */
 void pcsx2x6_retro_system246_describe(const void *address, char *place, size_t place_size, char *board, size_t board_size);
 #endif
 
 static void draw_core_loading(void)
 {
     static uint64_t since;
-    float done = 0.0f;
+    float done = 0.0f, left = 0.0f;
 #if defined(STATION_XBASED)
     const int loading = xbased_retro_chihiro_booting() ? 2 : 0;
 #else
-    const int loading = pcsx2x6_retro_system246_loading(&done);
+    const int loading = pcsx2x6_retro_system246_loading(&done, &left);
 #endif
     if (!loading)
     {
@@ -2467,14 +2467,39 @@ static void draw_core_loading(void)
     if (t < 0.6f)
         return; /* (a quick start shows none) */
     const float a = fminf((t - 0.6f) / 0.3f, 1.0f);
-    const float w = 520, h = 96, x = plat_width() * 0.5f - w * 0.5f, y = plat_height() - h - 72;
+    const float w = loading == 1 ? 760 : 520, h = 96, x = plat_width() * 0.5f - w * 0.5f, y = plat_height() - h - 72;
     draw_rrect(x, y, w, h, TH_RADIUS, argb_alpha(TH_CARD_A(0xe8), a));
     char line[64];
     if (loading == 1)
         snprintf(line, sizeof(line), "%s  %d%%", tr("Preparing the disc, once..."), (int)(done * 100.0f));
     else
         snprintf(line, sizeof(line), "%s  %d s", tr("Loading the game..."), (int)t);
-    text_draw(x + 28, y + 22, 26, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_LEFT, line);
+    float tx = x + 28;
+    if (loading == 1)
+    {
+        /* a spinner, that turns however slowly the bar fills: eight dots round a ring, the brightest going round */
+        const float cx = x + 40, cy = y + 37;
+        for (int i = 0; i < 8; ++i)
+        {
+            const float at = 6.2831853f * (float)i / 8;
+            const int age = ((int)(now / 100000u % 8u) - i + 8) % 8;
+            draw_rrect(cx + 11 * sinf(at) - 2.5f, cy - 11 * cosf(at) - 2.5f, 5, 5, 2.5f,
+                       argb_alpha(TH_TEXT, a * (1.0f - age * 0.115f)));
+        }
+        tx += 38;
+        if (t > 4.0f) /* (by then the core knows how fast this disc is read) */
+        {
+            char time[64];
+            if (left > 90.0f)
+                snprintf(time, sizeof(time), tr("about %d min left"), (int)(left / 60.0f + 0.5f));
+            else if (left > 5.0f)
+                snprintf(time, sizeof(time), tr("about %d s left"), (int)ceilf(left / 5.0f) * 5);
+            else
+                str_copy(time, sizeof(time), tr("a few seconds left"));
+            text_draw(x + w - 28, y + 24, 24, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, a), ALIGN_RIGHT, time);
+        }
+    }
+    text_draw(tx, y + 22, 26, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_LEFT, line);
     const float bx = x + 28, by = y + h - 30, bw = w - 56, seg = bw * 0.28f;
     draw_rrect(bx, by, bw, 8, 4, argb_alpha(0x40ffffffu, a));
     if (loading == 1)

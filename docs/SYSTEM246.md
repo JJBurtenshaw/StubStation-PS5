@@ -328,6 +328,17 @@ page at a time: about 1000 draws and 300 render passes a frame, and only the fir
 screen went from 10 frames a second to about 70, and the colours match the software renderer's. The intro and menus were seen at 3x
 and a song at 1x. The later Taiko games have the setting too, untried: it does nothing unless a game draws the same way.
 
+## The Buttons page, and the time a zipped disc takes
+
+From 0.3.19 the game menu has NaomiStation's **Buttons** page (`STATION_GAME_BUTTONS`): the running game's own controls, by
+PCSX2X6's names for them (`retro_system246_control`), each moved to another button and kept for the game in `buttons.ini`.
+The wheel, the levers, Start and the coin stay where they are. A control on several buttons (a pedal, a drum's face) has a
+row for each.
+
+The bar of a zipped disc being indexed counted the file's bytes. The empty end of a hard disk is few of those and most of the
+work: on a PC Fate's 80 GB read 78% of its file in 10 s and the rest in 55 s. `IndexProgress.h` looks at 256 places of the
+file first to know which are empty, times both kinds as it reads, and gives the share of the time and the seconds left.
+
 ## Artwork
 
 Jonathan's three pictures are in `systems/system246/art/` (`systemstation-logo-source.png`, `-background-source.png`,

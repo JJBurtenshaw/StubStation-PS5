@@ -128,7 +128,7 @@ int host_disc_count(void);
  * the main board (its boot, errors and test menu); 0 when the game has one board */
 int host_multiboard_screen(void);
 void host_multiboard_screen_set(int screen);
-#if defined(STATION_NAOMI)
+#if defined(STATION_NAOMI) || defined(STATION_SYSTEM246)
 /* The game's cabinet controls on the pad's buttons, for the game menu's Buttons page: each one's button before any
  * mapping (BTN_*, the light gun's as input_state_cb gives them) and its name, Flycast's for the game. How many. */
 typedef struct
@@ -137,6 +137,8 @@ typedef struct
     char name[64];
 } HostControl;
 int host_game_controls(HostControl *out, int max);
+#endif
+#if defined(STATION_NAOMI)
 /* A GD-ROM game's machine still starting (its BIOS, the game's first loading), run fast and silent meanwhile */
 bool host_booting(void);
 #endif

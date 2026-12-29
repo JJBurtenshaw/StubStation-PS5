@@ -19,6 +19,7 @@
 #include "FrameCosts.h"
 #include "GSDeviceMemory.h"
 #include "GunCalibration.h"
+#include "IndexProgress.h"
 
 #include "PipelineList.h"
 #include "GameDatabase.h"
@@ -119,7 +120,9 @@ static std::atomic<bool> s_picture_seen{false}; // one that isn't black
 static bool s_vulkan = false; // the Vulkan renderer's pictures (VulkanHost.cpp), not s_picture
 
 // for the host's loading card (retro_system246_loading)
-static std::atomic<s64> s_index_done{0}, s_index_total{0};
+static std::atomic<bool> s_indexing{false};
+static std::atomic<float> s_index_fraction{0.0f}, s_index_seconds{0.0f};
+static std::string s_index_file; // the zipped image being indexed
 static std::atomic<bool> s_unloading{false};
 
 static std::mutex s_audio_mutex;
@@ -802,9 +805,15 @@ static bool WriteGame(const std::string& dongle, std::string* acgame, std::strin
 		if (!FileSystem::FileExists(index.c_str()))
 		{
 			Say(RETRO_LOG_INFO, "reading the zipped image to index it, once: %s", media.c_str());
-			s_index_total = FileSystem::GetPathFileSize(media.c_str());
-			GzipIndexProgress = [](s64 done) {
-				s_index_done = done;
+			s_index_file = media;
+			GzipIndexProgress = [](s64 done, s64 unzipped) {
+				static IndexProgress progress;
+				if (!s_indexing)
+					progress.Open(s_index_file, FileSystem::GetPathFileSize(s_index_file.c_str())); // (here, for it reads the file, and not on the host's thread)
+				progress.Read(done, unzipped);
+				s_index_fraction = static_cast<float>(progress.Fraction());
+				s_index_seconds = static_cast<float>(progress.SecondsLeft());
+				s_indexing = true;
 				return !s_unloading;
 			};
 		}
@@ -1287,20 +1296,112 @@ RETRO_API void retro_unload_game(void)
 RETRO_API void retro_deinit(void) {}
 
 // SystemStation's own: what the host's loading card shows. 0: nothing, the game has shown a picture; 1: the zipped disc
-// is read to index it, *progress from 0 to 1; 2: the game starts. (A game that stays black is let be after a minute.)
-extern "C" RETRO_API int retro_system246_loading(float* progress)
+// is read to index it, *progress from 0 to 1 and about *seconds left; 2: the game starts. (A game that stays black is let be after a minute.)
+extern "C" RETRO_API int retro_system246_loading(float* progress, float* seconds)
 {
-	const s64 done = s_index_done, total = s_index_total;
-	*progress = 0.0f;
+	*progress = *seconds = 0.0f;
 	std::scoped_lock lock(s_mutex, s_picture_mutex);
-	if (s_core_state == CoreState::Starting && done > 0 && done < total)
+	if (s_core_state == CoreState::Starting && s_indexing && s_index_fraction < 0.9999f)
 	{
-		*progress = static_cast<float>(static_cast<double>(done) / static_cast<double>(total));
+		*progress = s_index_fraction;
+		*seconds = s_index_seconds;
 		return 1;
 	}
 	if (s_core_state == CoreState::Starting)
 		return 2;
 	return (s_core_state == CoreState::Running && !s_picture_seen && s_frames_done < 3600) ? 2 : 0;
+}
+
+// The pad's button a switch is on, or -1: the levers and wheels, Start and the coin aren't for the Buttons page to move
+static int PadButton(GenericInputBinding what)
+{
+	switch (what)
+	{
+		case GenericInputBinding::Cross: return RETRO_DEVICE_ID_JOYPAD_B;
+		case GenericInputBinding::Circle: return RETRO_DEVICE_ID_JOYPAD_A;
+		case GenericInputBinding::Square: return RETRO_DEVICE_ID_JOYPAD_Y;
+		case GenericInputBinding::Triangle: return RETRO_DEVICE_ID_JOYPAD_X;
+		case GenericInputBinding::L1: return RETRO_DEVICE_ID_JOYPAD_L;
+		case GenericInputBinding::R1: return RETRO_DEVICE_ID_JOYPAD_R;
+		case GenericInputBinding::L2: return RETRO_DEVICE_ID_JOYPAD_L2;
+		case GenericInputBinding::R2: return RETRO_DEVICE_ID_JOYPAD_R2;
+		default: return -1;
+	}
+}
+
+// SystemStation's own: the running game's controls, for the host's Buttons page: the names of the one at `index`, and the
+// button (RETRO_DEVICE_ID_JOYPAD_*) ApplyControls reads it from; -1 past the last. *number: 0, or which of the buttons
+// that do the same it is, from 1.
+extern "C" RETRO_API int retro_system246_control(int index, const char** name, int* number)
+{
+	struct Control
+	{
+		const char* name;
+		int button, number;
+	};
+	std::vector<Control> controls;
+	const auto add = [&controls](std::span<const InputBindingInfo> bindings) {
+		for (const InputBindingInfo& bind : bindings)
+		{
+			const int button = PadButton(bind.generic_mapping);
+			const char* const label = bind.display_name;
+			if (button >= 0)
+				controls.push_back({(label[0] == 'P' && label[1] == '1') ? label + 3 : label, button, 0});
+		}
+	};
+	{
+		std::scoped_lock lock(s_mutex);
+		if (s_core_state != CoreState::Running && s_core_state != CoreState::Starting)
+			return -1;
+	}
+	switch (ACJV::GetMode())
+	{
+		case JVS_MODE::LIGHTGUN:
+			controls.push_back({"Trigger", RETRO_DEVICE_ID_JOYPAD_R2, 0});
+			if (ACJV::GetGunMapping().pedal)
+			{
+				controls.push_back({"Pedal", RETRO_DEVICE_ID_JOYPAD_L2, 1});
+				controls.push_back({"Pedal", RETRO_DEVICE_ID_JOYPAD_B, 2});
+				controls.push_back({"Shoot off the screen", RETRO_DEVICE_ID_JOYPAD_Y, 0});
+			}
+			else
+			{
+				controls.push_back({"Shoot off the screen", RETRO_DEVICE_ID_JOYPAD_Y, 1});
+				controls.push_back({"Shoot off the screen", RETRO_DEVICE_ID_JOYPAD_L2, 2});
+			}
+			break;
+		case JVS_MODE::TOUCH:
+			controls = {{"Touch the screen", RETRO_DEVICE_ID_JOYPAD_R2, 1}, {"Touch the screen", RETRO_DEVICE_ID_JOYPAD_B, 2}};
+			break;
+		case JVS_MODE::DRUM: // DrumControls
+			controls = {{"Drum: left face", RETRO_DEVICE_ID_JOYPAD_RIGHT, 1}, {"Drum: left face", RETRO_DEVICE_ID_JOYPAD_DOWN, 2},
+				{"Drum: right face", RETRO_DEVICE_ID_JOYPAD_Y, 1}, {"Drum: right face", RETRO_DEVICE_ID_JOYPAD_B, 2},
+				{"Drum: left rim", RETRO_DEVICE_ID_JOYPAD_L, 1}, {"Drum: left rim", RETRO_DEVICE_ID_JOYPAD_L2, 2},
+				{"Drum: left rim", RETRO_DEVICE_ID_JOYPAD_LEFT, 3}, {"Drum: left rim", RETRO_DEVICE_ID_JOYPAD_UP, 4},
+				{"Drum: right rim", RETRO_DEVICE_ID_JOYPAD_R, 1}, {"Drum: right rim", RETRO_DEVICE_ID_JOYPAD_R2, 2},
+				{"Drum: right rim", RETRO_DEVICE_ID_JOYPAD_A, 3}, {"Drum: right rim", RETRO_DEVICE_ID_JOYPAD_X, 4}};
+			break;
+		case JVS_MODE::TWINSTICK:
+			add(ACJV::GetTwinstickBindings());
+			break;
+		case JVS_MODE::DRIVE:
+			add(ACJV::GetWheelBindings());
+			add(ACJV::GetRacingButtons());
+			break;
+		case JVS_MODE::FIGHTING:
+			add(ACJV::GetFightingButtons());
+			break;
+		default:
+			add(ACJV::GetStandardButtons());
+			break;
+	}
+	if (controls.empty()) // a game with no names of its own: the board's numbered buttons
+		add(ACJV::GetButtonBindings());
+	if (index < 0 || static_cast<size_t>(index) >= controls.size())
+		return -1;
+	*name = controls[index].name;
+	*number = controls[index].number;
+	return controls[index].button;
 }
 
 // SystemStation's own: the folders the shelf's games come from, a line each, where MAME's CHDs are looked for. Before a game starts.

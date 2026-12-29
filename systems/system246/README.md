@@ -64,6 +64,12 @@ A `.chd` starts fastest: a `.gz` disc is read through once, the first time its g
 (under a minute for a DVD, with a bar that shows how far it is).
 `chdman createdvd -i game.iso -o game.chd` (MAME's chdman) makes a DVD's CHD; `createcd` a CD's.
 
+### Buttons
+
+**Buttons** in the game menu lists the game's own controls (Left Punch, Shift Up, Trigger, a drum's sides). Left and Right move
+one to another button of the controller, and the control that was there takes its old button. It applies to both players and
+is kept for that game; **Reset to defaults** undoes it.
+
 ## Building from source
 
 On Linux or WSL (Ubuntu 24.04):

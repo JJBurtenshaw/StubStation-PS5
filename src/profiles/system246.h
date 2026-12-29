@@ -16,13 +16,14 @@
 #define STATION_ARCADE_PADS 1                          /* a coin on a touchpad press; Test and Service on the D-pad */
 #define STATION_NON_GAMES 1                            /* Settings > Library > Hide games that need a link */
 #define STATION_TEST_MENU 1                            /* Enable Test Menu in the game menu: D-pad up Test, down Service */
+#define STATION_GAME_BUTTONS 1                         /* Buttons in the game menu: the game's own controls, moved for it */
 #define STATION_GAME_HELP 1                            /* the buttons' help as a game starts (Settings > Controls) */
 #define STATION_ARCADE_SYSTEMS "Namco System 246 and 256" /* under the logo as it starts */
 #define SwanStationPS5_NAME "SystemStation"            /* identifiers: network requests' User-Agent, Vulkan's app name */
 #define SwanStationPS5_TITLE "SystemStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA97246"            /* also in systems/system246/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/SystemStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.3.18" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.3.19" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "System 246"               /* the system, in the interface's texts */
 #if defined(STATION_PCSX2X6)

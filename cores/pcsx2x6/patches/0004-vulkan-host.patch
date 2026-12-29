@@ -404,18 +404,20 @@ index d519530..396e713 100644
 +	u32 m_missing = 0; // SystemStation: bytes missing before the first hunk, read as zeros
  };
 diff --git a/pcsx2/CDVD/GzippedFileReader.cpp b/pcsx2/CDVD/GzippedFileReader.cpp
-index c01c4b2..5230bea 100644
+index c01c4b2..1d33f69 100644
 --- a/pcsx2/CDVD/GzippedFileReader.cpp
 +++ b/pcsx2/CDVD/GzippedFileReader.cpp
-@@ -15,6 +15,8 @@
+@@ -15,7 +15,9 @@
  
  #include "fmt/format.h"
  
+-bool (*GzipIndexProgress)(s64 done) = nullptr;
 +#include <algorithm>
 +
- bool (*GzipIndexProgress)(s64 done) = nullptr;
++bool (*GzipIndexProgress)(s64 done, s64 unzipped) = nullptr;
  
  #define GZIP_ID "PCSX2.index.gzip.v1|"
+ #define GZIP_ID_LEN (sizeof(GZIP_ID) - 1) /* sizeof includes the \0 terminator */
 @@ -224,9 +226,18 @@ ThreadedFileReader::Chunk GzippedFileReader::ChunkForOffset(u64 offset)
  	}
  	else
@@ -551,10 +553,21 @@ index 51f8317..dc60e1c 100644
  	Buffer* GetBlockPtr(const Chunk& block);
  	/// Decompress from offset to size into
 diff --git a/pcsx2/CDVD/zlib_indexed.h b/pcsx2/CDVD/zlib_indexed.h
-index 6cdd218..22a512a 100644
+index 6cdd218..de54bcc 100644
 --- a/pcsx2/CDVD/zlib_indexed.h
 +++ b/pcsx2/CDVD/zlib_indexed.h
-@@ -225,6 +225,7 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+@@ -217,14 +217,16 @@ static inline struct access* addpoint(struct access* index, int bits,
+    returns the number of access points on success (>= 1), Z_MEM_ERROR for out
+    of memory, Z_DATA_ERROR for an error in the input file, or Z_ERRNO for a
+    file read error.  On success, *built points to the resulting index. */
+-/* SystemStation: told how much of the file is read as its index is made, from the thread that makes it; false stops it */
+-extern bool (*GzipIndexProgress)(s64 done);
++/* SystemStation: told how much of the file is read as its index is made, and how much came of it, from the thread that
++   makes it; false stops it */
++extern bool (*GzipIndexProgress)(s64 done, s64 unzipped);
+ 
+ static inline int build_index(FILE* in, s64 span, struct access** built)
+ {
  	int ret;
  	s64 totin, totout, totPrinted; /* our own total counters to avoid 4GB limit */
  	s64 last;                      /* totout value of last access point */
@@ -562,7 +575,7 @@ index 6cdd218..22a512a 100644
  	struct access* index;               /* access points being generated */
  	z_stream strm;
  	unsigned char input[CHUNK];
-@@ -243,7 +244,7 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+@@ -243,7 +245,7 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
  	/* inflate the input, maintain a sliding window, and build an index -- this
         also validates the integrity of the compressed data using the check
         information at the end of the gzip or zlib stream */
@@ -571,7 +584,7 @@ index 6cdd218..22a512a 100644
  	index = NULL; /* will be allocated by first addpoint() */
  	strm.avail_out = 0;
  	do
-@@ -294,9 +295,14 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+@@ -294,9 +296,14 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
                 entry point after the zlib or gzip header, and assures that the
                 index always has at least one access point; we avoid creating an
                 access point after the last block by checking bit 6 of data_type
@@ -587,14 +600,18 @@ index 6cdd218..22a512a 100644
  			{
  				index = addpoint(index, strm.data_type & 7, totin,
  								 totout, strm.avail_out, window);
-@@ -306,6 +312,7 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
+@@ -306,9 +313,10 @@ static inline int build_index(FILE* in, s64 span, struct access** built)
  					goto build_index_error;
  				}
  				last = totout;
 +				lastin = totin;
  			}
  		} while (strm.avail_in != 0);
- 		if (GzipIndexProgress && !GzipIndexProgress(totin))
+-		if (GzipIndexProgress && !GzipIndexProgress(totin))
++		if (GzipIndexProgress && !GzipIndexProgress(totin, totout))
+ 		{
+ 			ret = Z_ERRNO;
+ 			goto build_index_error;
 diff --git a/pcsx2/Config.h b/pcsx2/Config.h
 index 0780a77..7510039 100644
 --- a/pcsx2/Config.h

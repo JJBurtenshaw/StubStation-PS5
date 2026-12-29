@@ -5408,6 +5408,42 @@ void app_restart_into_state(const char *state_path);
 #if defined(STATION_PCSX2X6)
 /* PCSX2X6 writes and reads its states itself: compressed files (cores/pcsx2x6/pcsx2x6_libretro.cpp) */
 bool pcsx2x6_retro_system246_state(const char *path, bool save);
+int pcsx2x6_retro_system246_control(int index, const char **name, int *number);
+
+int host_game_controls(HostControl *out, int max)
+{
+    static const struct
+    {
+        int id, button;
+    } PAD[] = {{RETRO_DEVICE_ID_JOYPAD_B, BTN_CROSS},     {RETRO_DEVICE_ID_JOYPAD_A, BTN_CIRCLE},
+               {RETRO_DEVICE_ID_JOYPAD_Y, BTN_SQUARE},    {RETRO_DEVICE_ID_JOYPAD_X, BTN_TRIANGLE},
+               {RETRO_DEVICE_ID_JOYPAD_R, BTN_R1},        {RETRO_DEVICE_ID_JOYPAD_L, BTN_L1},
+               {RETRO_DEVICE_ID_JOYPAD_R2, BTN_R2},       {RETRO_DEVICE_ID_JOYPAD_L2, BTN_L2},
+               {RETRO_DEVICE_ID_JOYPAD_UP, BTN_UP},       {RETRO_DEVICE_ID_JOYPAD_DOWN, BTN_DOWN},
+               {RETRO_DEVICE_ID_JOYPAD_LEFT, BTN_LEFT},   {RETRO_DEVICE_ID_JOYPAD_RIGHT, BTN_RIGHT}};
+    int n = 0;
+    for (int i = 0; loaded && n < max; ++i)
+    {
+        const char *name = "";
+        int number = 0;
+        const int id = pcsx2x6_retro_system246_control(i, &name, &number);
+        if (id < 0)
+            break;
+        for (size_t b = 0; b < sizeof(PAD) / sizeof(PAD[0]); ++b)
+            if (PAD[b].id == id)
+            {
+                out[n].button = PAD[b].button;
+                if (number)
+                    snprintf(out[n].name, sizeof(out[n].name), "%s (%d)", tr(name), number);
+                else
+                    str_copy(out[n].name, sizeof(out[n].name), tr(name));
+                ++n;
+                break;
+            }
+    }
+    return n;
+}
+
 #endif
 
 bool host_save_state(const char *path)
