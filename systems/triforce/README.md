@@ -74,7 +74,7 @@ opponents played by the game.
 - **Five languages**: English, French, Brazilian Portuguese, Latin American Spanish and Japanese, the console's own at
   first.
 - **Trigger effects**: R2 and L2 firm up like pedals in the racing games, or give one feel in every game
-  (Settings > Controls > Trigger effects).
+  (Settings > Controls > Trigger effects), on every split screen player's controller.
 - **Button help**: as each game starts, its buttons show at the bottom left for a few seconds (Settings > Controls >
   Help when a game starts).
 - **Profiles**: each person keeps their own saves, save states, settings and favourites.
