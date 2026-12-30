@@ -1,5 +1,5 @@
 diff --git a/bin/resources/GameIndex.yaml b/bin/resources/GameIndex.yaml
-index ed8232e..c46cf15 100644
+index ed8232e..52e7d3b 100644
 --- a/bin/resources/GameIndex.yaml
 +++ b/bin/resources/GameIndex.yaml
 @@ -14,6 +14,7 @@ NM00001:
@@ -10,12 +10,22 @@ index ed8232e..c46cf15 100644
  NM00002:
    name: Bloody Roar 3
    region: System246
-@@ -93,12 +94,16 @@ NM00011:
+@@ -78,6 +79,8 @@ NM00009:
+   bootprog: NPBLOAD
+   media: CD
+   input: button
++  gsHWFixes:
++    roundSprite: 2 # Gaps between the parts its menus are drawn in
+ NM00010:
+   name: Battle Gear 3
+   region: System246
+@@ -93,12 +96,17 @@ NM00011:
    bootprog: FGTLOAD
    media: DVD
    input: button
 +  gsHWFixes:
 +    roundSprite: 2 # Lines through the films and logos, drawn in strips
++    texturePreloading: 1 # Each film picture is uploaded many times over, whole: a gigabyte in half a second
  NM00012:
    name: Time Crisis 3
    region: System246
@@ -27,7 +37,7 @@ index ed8232e..c46cf15 100644
  NM00013:
    name: Mobile Suit Gundam Zeta - A.E.U.G. vs. Titans
    region: System246
-@@ -181,6 +186,7 @@ NM00023:
+@@ -181,6 +189,7 @@ NM00023:
    media: DVD
    input: drum
    gsHWFixes:
@@ -35,7 +45,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1 # Fixes vertical lines.
  NM00024:
    name: Mobile Suit Gundam SEED - Federation vs. Z.A.F.T.
-@@ -262,6 +268,7 @@ NM00033:
+@@ -262,6 +271,7 @@ NM00033:
    media: DVD
    input: drum
    gsHWFixes:
@@ -43,7 +53,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1 # Fixes vertical lines.
  NM00034:
    name: Mobile Suit Gundam SEED Destiny - Federation vs. Z.A.F.T. II
-@@ -294,6 +301,7 @@ NM00038:
+@@ -294,6 +304,7 @@ NM00038:
    media: DVD
    input: drum
    gsHWFixes:
@@ -51,7 +61,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1 # Fixes vertical lines.
  NM00039:
    name: MotoGP
-@@ -314,6 +322,7 @@ NM00041:
+@@ -314,6 +325,7 @@ NM00041:
    media: DVD
    input: drum
    gsHWFixes:
@@ -59,7 +69,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1 # Fixes vertical lines.
  NM00042:
    name: Sengoku Basara X
-@@ -334,6 +343,7 @@ NM00044:
+@@ -334,6 +346,7 @@ NM00044:
    media: DVD
    input: drum
    gsHWFixes:
@@ -67,7 +77,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1 # Fixes vertical lines.
  NM00045:
    name: Taiko Drum Master 11 Asian Edition Taiwan
-@@ -342,6 +352,7 @@ NM00045:
+@@ -342,6 +355,7 @@ NM00045:
    media: DVD
    input: drum
    gsHWFixes:
@@ -75,7 +85,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1
  NM00046:
    name: Taiko Drum Master 11 - Asian Edition
-@@ -350,6 +361,7 @@ NM00046:
+@@ -350,6 +364,7 @@ NM00046:
    media: DVD
    input: drum
    gsHWFixes:
@@ -83,7 +93,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1
  NM00047:
    name: Ace Driver 3 - Final Turn
-@@ -370,6 +382,7 @@ NM00051:
+@@ -370,6 +385,7 @@ NM00051:
    media: HDD
    input: drum
    gsHWFixes:
@@ -91,7 +101,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1 # Fixes vertical lines.
  NM00052:
    name: Mobile Suit Gundam - Gundam vs. Gundam NEXT
-@@ -384,6 +397,7 @@ NM00053:
+@@ -384,6 +400,7 @@ NM00053:
    media: HDD
    input: drum
    gsHWFixes:
@@ -99,7 +109,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1
  NM00054:
    name: Taiko Drum Master 12 - Asian Edition
-@@ -392,6 +406,7 @@ NM00054:
+@@ -392,6 +409,7 @@ NM00054:
    media: HDD
    input: drum
    gsHWFixes:
@@ -107,7 +117,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1
  NM00056:
    name: Taiko Drum Master 13
-@@ -400,6 +415,7 @@ NM00056:
+@@ -400,6 +418,7 @@ NM00056:
    media: HDD
    input: drum
    gsHWFixes:
@@ -115,7 +125,7 @@ index ed8232e..c46cf15 100644
      alignSprite: 1 # Fixes vertical lines.
  NM00057:
    name: Taiko Drum Master 14
-@@ -408,5 +424,6 @@ NM00057:
+@@ -408,5 +427,6 @@ NM00057:
    media: HDD
    input: drum
    gsHWFixes:

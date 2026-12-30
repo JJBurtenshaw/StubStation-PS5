@@ -320,6 +320,14 @@ show a part of a texture, and above 1x the bilinear filter reads past the part's
 every sprite of a draw shows the same one. `roundSprite` alone left a faint line. Seen at 3x on a PC: films, logos, fighter
 select and a fight are clean. The black zigzags under the life bars are the game's own marks; they are there at 1x too.
 
+Its first film dropped to 47 frames a second for half a second (a PS5). Each of its pictures was uploaded as a whole 1024x1024
+texture many times over and kept by contents, until PCSX2X6's hash cache passed 1 GB and was given up. From 0.3.23
+`texturePreloading: 1` has only the used parts uploaded from the start. On a PC the overflow is gone and the film's pictures match
+the software renderer's.
+
+Netchuu! Pro Baseball 2002's menus had white gaps between the parts of their pictures, for the same reason as the lines, and the
+same `roundSprite: 2` from 0.3.23. The grey stripes on its match ticket are the game's own.
+
 ## Taiko Drum Master 7
 
 NM00023 ran at 37 frames a second on the PS5, then 17. The game brightens each finished picture through a colour table, a 64x32
