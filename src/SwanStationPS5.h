@@ -121,6 +121,16 @@ typedef struct
     uint32_t wheel_paddles; /* NaomiStation: a steering wheel's paddles, BIT(BTN_L1) and BIT(BTN_R1), not in `buttons` */
 } PadState;
 
+/* Settings.split_screen, as it is saved (Supermodel's LinkedPlayers has the same values): 2 to 4 is that many players */
+enum SplitScreen
+{
+    SPLIT_AUTO = 0, /* as many as controllers connected when the game starts */
+    SPLIT_OFF = 1
+};
+#if !defined(STATION_SPLIT_DEFAULT)
+#define STATION_SPLIT_DEFAULT SPLIT_OFF /* a profile can start on Auto instead */
+#endif
+
 enum UpscaleFilter
 {
     UPSCALE_SHARP = 0, /* nearest-neighbour prescale: crisp pixels */
@@ -171,7 +181,6 @@ typedef struct
     bool setup_next_start; /* the setup before the shelf at the next start (then off) */
     bool menu_reminder; /* the "Hold L3 + R3 to open the game menu" notice when a game starts */
     int xbased_res;   /* ChihiroStation: xbased's render scale, per game: 0 Auto (by screen), 1 640x480, 2 2x, 3 3x, 4 4x */
-    bool split_screen;      /* TriforceStation: two linked cabinets on a split screen, in the games that can */
     bool wheel;             /* STATION_WHEEL (ChihiroStation, NaomiStation): a steering wheel plays the driving games */
     int wheel_range;        /* its lock to lock: 0..4 = 180, 270, 360, 540, 900 degrees */
     int wheel_force;        /* its force feedback, 0 (off) to 100 % */
@@ -316,6 +325,9 @@ typedef struct
     bool touchpad_aim;    /* NaomiStation's touchscreen games: a finger on the touchpad points and touches (off: the
                            * controller's motion aims, as a light gun's, R2 touches) */
     int gun_shift;        /* NaomiStation's Atomiswave gun games: shots moved left (-) or right (+), in the game's pixels */
+    int f355_view;        /* NaomiStation: how F355 Challenge's three screens are shown: MULTIBOARD_* (src/core/host.h), not the main board */
+    int f355_seats;       /* NaomiStation: split screen for two (F355 Challenge Twin, Virtual-On, SlashOut...): 0 with a second controller, 1 off, 2 on */
+    int split_screen;     /* the apps with STATION_SPLIT_SCREEN: SPLIT_AUTO, SPLIT_OFF, or 2 to 4 players */
     int run_ahead;        /* 0 off, 1 to 10 frames less input lag */
     bool fast_effects;    /* screen effects on the GPU, without the software copy */
     bool fsr;             /* FSR 1 scales the picture before the shader */

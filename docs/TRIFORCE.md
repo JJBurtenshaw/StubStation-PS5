@@ -141,7 +141,8 @@ in a frame of the app as fit: until F-Zero AX gives its wheel back to the player
 
 ## Split screen: two linked cabinets
 
-Mario Kart Arcade GP 2 (USA) for two players on one console (Settings > Controls > Split screen, off by default): each
+Mario Kart Arcade GP 2 (USA) for two players on one console (Settings > Controls > Split screen, the shared setting of `docs/STATION.md`; on Auto at first: two when two controllers
+are on as the game starts): each
 half of the screen is a whole cabinet, and the game's own link carries the race between them.
 
 Dolphin can only run one machine in a process, its state being global. `tools/build-dolphin.sh` therefore puts its object

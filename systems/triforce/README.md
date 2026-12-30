@@ -146,8 +146,9 @@ year.
 | D-pad up / down, with **Enable Test Menu** on | The board's Test / Service button |
 | L3 + R3, held | The game menu (Settings > Controls changes it) |
 
-The football and baseball games take two players, each with a controller. **Mario Kart Arcade GP 2** (USA) does too with
-Settings > Controls > **Split screen** on: two linked cabinets side by side, a coin and Start from each player.
+The football and baseball games take two players, each with a controller. **Mario Kart Arcade GP 2** (USA) does too:
+two linked cabinets side by side when two controllers are on as it starts (Settings > Controls > **Split screen**), with a
+coin and Start from each player.
 
 ### Racing wheel
 

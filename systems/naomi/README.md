@@ -216,6 +216,7 @@ Each game's buttons are named on the game menu's Buttons page, and can be moved 
 | R1, L1, R2, L2 | buttons 5 to 8 |
 | Left stick | a trackball or dial (Dynamic Golf, Shootout Pool, Kick '4' Cash), as far as it is pushed |
 | Left stick up / down, right stick up / down | Crackin' DJ's left and right turntables |
+| L1 / R1 | gear down / up in the driving games (L1 reverse, R1 drive in Crazy Taxi) |
 | L2 / R2 | Crackin' DJ's fader: L2 slides it left, R2 right, as far as each is pressed |
 | D-pad up, with **Enable Test Menu** on | the board's Test button |
 | D-pad down, with **Enable Test Menu** on | the board's Service button |
@@ -239,6 +240,18 @@ tilting the controller, player 2's with the second controller:
 Settings > Controls > Light gun turns the aiming off, or on for any game; the crosshair's rows are under it. Touchpad for
 touchscreen games: touch the touchpad where you want to touch the screen instead.
 When shots land beside the crosshair in an Atomiswave gun game, Move shots left or right corrects it, for each game.
+
+**Gun Survivor 2 Biohazard Code: Veronica** has one mounted gun, slid to walk and turned to look, on the two sticks:
+
+| DualSense | Mounted gun |
+|---|---|
+| Left stick | walk forwards and back, sidestep |
+| Right stick left / right | turn |
+| R2 | trigger |
+| L2, Cross | the gun's button: change weapon, pick up an item |
+| Options, Cross | start |
+
+The arcade game for two players was two linked cabinets; here it is for one. The new layout hasn't been tried on a console yet.
 
 **Adaptive triggers** (Settings > Controls): on, R2 clicks like a gun's trigger in the light gun games, and L2 and R2
 firm up like a brake and a gas pedal in the driving games. Off, they always move freely.
@@ -292,8 +305,8 @@ Controls > Player order says which controller is which player.
 **Buttons** in the game menu lists the game's own controls by the names on its cabinet (Light Punch, Gear Up, Trigger).
 Left and Right move one to another button of the controller, and the control that was there takes its old button. It
 applies to every player, is kept for that game and is used instead of Settings > Controls > Button mapping there;
-**Reset to defaults** goes back to it. In a driving game a pedal moved to L2 or R2 stays analog, and the gears on the
-D-pad can be moved too.
+**Reset to defaults** goes back to it. In a driving game a pedal moved to L2 or R2 stays analog, and the gears
+(L1 and R1 at first) can be moved too.
 
 **Enable Test Menu** in the game menu (off for every game at first, kept for each game) turns the D-pad into the
 cabinet's test and service buttons: a press of up is test, a press of down is service. Off, nothing presses
@@ -311,9 +324,22 @@ them: L3 and R3 never reach a game.
 ## Known limitations
 
 - **Beta.** Flycast runs without its JIT memory tricks (fastmem) for now, so some heavier games may be slow.
-- Games that need linked cabinets, satellite seats, a card reader or an online network can't be played, and are hidden
-  by default: Ferrari F355 Challenge, World Club Champion Football, Star Horse, Dragon Treasure, Driving Simulator and
-  others.
+- Games that need linked cabinets, satellite seats, an online network, cards to scan or a cabinet's own hardware can't
+  be played, or not as they were meant to be, and are hidden by default: World Club Champion Football,
+  Star Horse, Derby Owners Club, Dragon Treasure, Driving Simulator, Mushiking, Dinosaur King, Love and Berry
+  and others.
+- **Ferrari F355 Challenge** (Deluxe) and **F355 Challenge 2** run on their four linked boards and three screens. **F355
+  Challenge Twin** is for one player on one screen, or for two in split screen. They have no save states, and take about a
+  minute to start, as in the arcade. **Screens** in the game menu picks how the three are shown. f355.zip needs f355dlx.zip beside it, the others
+  f355bios.zip.
+- **Split screen** for two players, each with their own controller: F355 Challenge Twin, **Virtual-On Oratorio Tangram**,
+  **Spikers Battle** and **OutTrigger** against each other (in Virtual-On one presses Start, then the other joins),
+  **SlashOut** together, **Spawn** against each other or as a team. A second
+  controller on as the game starts, or Settings > Graphics > Split screen, picks it. No save states in split screen.
+- **Virtual-On Oratorio Tangram** is played with both sticks, its two levers: L2 and R2 are their triggers, L1 and R1 their
+  turbo buttons.
+- **OutTrigger** is played with both sticks: the left one walks, the right one is its trackball, which aims. R2 fires, R1
+  changes weapon and L2 jumps, as Cross, Circle and Square do.
 - The medal pushers (UNO the Medal, Puyo Puyo! The Medal Edition...) start, but their medals aren't simulated.
 - The controller doesn't rumble: Flycast sends none for these boards.
 

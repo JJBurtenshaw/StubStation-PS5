@@ -25,11 +25,6 @@ static const Row TRIFORCE_RES[] = {
      K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(xbased_res), TRIFORCE_RES_NAMES, 5, 0, NULL},
 };
 
-static const Row TRIFORCE_SPLIT[] = {
-    {"Players", "Split screen", "Two players race each other in Mario Kart Arcade GP 2 (USA), one controller each: two linked cabinets, side by side. Each player puts in a coin and presses Start. Save states are off meanwhile. Takes effect when the game starts.",
-     K_TOGGLE, APPLY_NEXT_GAME, SP_NONE, false, BOOL_FIELD(split_screen), OFF_ON, 2, 0, NULL},
-};
-
 static const char *const TRIFORCE_WHEEL_TURNS[] = {"180 degrees", "270 degrees", "360 degrees", "540 degrees", "900 degrees"};
 
 static const Row TRIFORCE_WHEEL[] = {
@@ -128,5 +123,4 @@ static const StationAdd STATION_ADDS[] = {
     ADD(CONTROLS, false, STATION_GAME_MENU),
     ADD(CONTROLS, false, TRIFORCE_HELP),
     ADD(CONTROLS, false, TRIFORCE_WHEEL),
-    ADD(CONTROLS, false, TRIFORCE_SPLIT),
 };
