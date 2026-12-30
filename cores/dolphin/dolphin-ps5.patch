@@ -952,7 +952,7 @@ index 6317a2a0ee..19ca8817fc 100644
  #define BACKEND_OPENSLES "OpenSLES"
  #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
 diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
-index 0b3475ac31..60e0deef7f 100644
+index 0b3475ac31..05652d0cf4 100644
 --- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 +++ b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 @@ -14,6 +14,7 @@
@@ -1020,7 +1020,22 @@ index 0b3475ac31..60e0deef7f 100644
    {
      // Timeout.
      DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: Timeout.");
-@@ -1350,15 +1356,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
+@@ -955,6 +961,14 @@ static u32 NetDIMMBind(GuestSocket guest_socket, const GuestSocketAddress& guest
+       .sin_addr = std::bit_cast<in_addr>(adjusted_ipv4port.ip_address),
+   };
+ 
++#ifndef _WIN32
++  // TriforceStation: a game started again soon after it was left finds its port still taken by the connections of its
++  // last run (TIME_WAIT), and its cabinets then don't link. This doesn't let two listen on one port.
++  const int reuse = 1;
++  setsockopt(host_socket, SOL_SOCKET, SO_REUSEADDR, reinterpret_cast<const char*>(&reuse),
++             sizeof(reuse));
++#endif
++
+   const int bind_result = bind(host_socket, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
+   const int err = WSAGetLastError();
+ 
+@@ -1350,15 +1364,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
      s_game_modified_ip_address = parse_result->first.ip_address;
  }
  
@@ -1038,7 +1053,7 @@ index 0b3475ac31..60e0deef7f 100644
    }
    else
    {
-@@ -1367,13 +1372,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
+@@ -1367,13 +1380,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
    }
  }
  
@@ -1054,7 +1069,7 @@ index 0b3475ac31..60e0deef7f 100644
      file->ReadBytes(span.data(), length);
    }
    else
-@@ -1556,7 +1561,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1556,7 +1569,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
          u8 config[0x80] = {};
          if (s_netcfg.IsOpen())
          {
