@@ -19,7 +19,8 @@
 - **[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus)**, loaded at every boot: it puts SystemStation on the
   home screen from `/data/homebrew/PPSA97246/`.
 - **An FTP client**, such as etaHEN's FTP server on port 2121 with FileZilla.
-- **An arcade board's BIOS** (COH-H), dumped from a System 246 or 256. A home PS2's won't do.
+- **An arcade board's BIOS** (COH-H), dumped from a System 246 or 256. A home PS2's won't do. Battle Gear 3 and Battle Gear 3
+  Tuned need a System 246's: with both in the folder, the app picks the right one for each game.
 - **Your games**: each one's security dongle, dumped whole, and its CD, DVD or hard disk as a `.chd`, `.iso` or `.img`,
   or either of the last two gzipped.
 

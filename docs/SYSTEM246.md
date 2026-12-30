@@ -339,6 +339,12 @@ The bar of a zipped disc being indexed counted the file's bytes. The empty end o
 work: on a PC Fate's 80 GB read 78% of its file in 10 s and the rest in 55 s. `IndexProgress.h` looks at 256 places of the
 file first to know which are empty, times both kinds as it reads, and gives the share of the time and the seconds left.
 
+## Battle Gear 3 and Battle Gear 3 Tuned
+
+Tuned stopped at "RACK ERROR!!" on a PS5 with a System 256 BIOS. PCSX2X6's compatibility list says both games reject one. From
+0.3.20 the core starts NM00010 and NM00015 with a System 246 BIOS from the same folder, and says so when there is none; the
+other games go on as before.
+
 ## Artwork
 
 Jonathan's three pictures are in `systems/system246/art/` (`systemstation-logo-source.png`, `-background-source.png`,

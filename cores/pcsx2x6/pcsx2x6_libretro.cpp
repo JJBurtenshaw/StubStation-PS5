@@ -703,9 +703,11 @@ static std::string FindMameDisc(const std::string& dongle)
 
 // The arcade BIOS to start with: a System 246's or 256's by its own name, the larger dumps first, then by file name. The
 // early boards' (COH-H31000, which names no system) only when there is no other: games crash on it as they start.
-static std::string FindBios()
+// not_256: for a game that stops on a System 256's ("RACK ERROR!!"): *only_256 is set when the folder has nothing else.
+static std::string FindBios(bool not_256, bool* only_256)
 {
 	std::string early;
+	*only_256 = false;
 	for (const std::string& folder : {Path::Combine(s_system_dir, "pcsx2x6"), s_system_dir})
 	{
 		FileSystem::FindResultsArray results;
@@ -723,12 +725,22 @@ static std::string FindBios()
 			Say(RETRO_LOG_INFO, "BIOS %s: %s", file.FileName.c_str(), description.c_str());
 			if (!zone.starts_with("COH-H") && description.find("COH-H") == std::string::npos)
 				continue;
+			if (not_256 && description.find("System 256") != std::string::npos)
+			{
+				*only_256 = true;
+				continue;
+			}
 			if (description.find("System") != std::string::npos)
+			{
+				*only_256 = false;
 				return file.FileName;
+			}
 			if (early.empty())
 				early = file.FileName;
 		}
 	}
+	if (!early.empty())
+		*only_256 = false;
 	return early;
 }
 
@@ -1100,8 +1112,13 @@ RETRO_API bool retro_load_game(const retro_game_info* game)
 	}
 
 	std::string error, acgame;
-	const std::string bios = FindBios();
-	if (bios.empty())
+	// Battle Gear 3 and Battle Gear 3 Tuned
+	const std::string_view file = Path::GetFileName(game->path);
+	bool only_256;
+	const std::string bios = FindBios(file.starts_with("NM00010") || file.starts_with("NM00015"), &only_256);
+	if (only_256)
+		error = "This game doesn't run with a System 256 BIOS. Put a System 246 board's BIOS in " + s_system_dir + " too: the app picks the right one for each game.";
+	else if (bios.empty())
 		error = "No arcade BIOS (COH-H) in " + s_system_dir + ".";
 	VMManager::SetDefaultSettings(s_settings, true, true, true, true, true);
 	if (!error.empty() || !WriteGame(game->path, &acgame, &error) || !Configure(bios, &error))
