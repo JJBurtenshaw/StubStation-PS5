@@ -176,12 +176,16 @@ The cabinets find each other as on a PC: the media board's sockets, with Dolphin
 game reads it, and ends the search for other cabinets when both are there rather than all four. It knows the revision of
 2007/02/07 only.
 
+The sockets take their port even while a run just left still holds it (`SO_REUSEADDR` in `NetDIMMBind`): before 0.1.19 a
+game started again within a minute didn't link.
+
 Each cabinet has its own backup memory and cards: `saves/dolphin-player1`, `saves/dolphin-player2`, apart from the one
 player's `saves/dolphin`. Save states are off while linked. Auto resolution is a step lower. The log's account every 5
 seconds has a line for each player with how long a field took its emulated CPU's thread.
 
 On a PC (4 processor cores, the Vulkan driver a software one): both cabinets find each other, take a coin each, choose
-class, characters and a course together, and race on one track. Not tried on a console yet.
+class, characters and a course together, race on one track until the time is up, and go through the results to
+"Continue?". Not tried on a console yet.
 
 ## A game that stands still
 
