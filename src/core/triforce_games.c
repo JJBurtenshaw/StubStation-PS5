@@ -121,7 +121,9 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     {
         out->non_game = true;
         str_copy(out->about, sizeof(out->about),
-                 "This MAME set is a dump of the board's flash memory, which Dolphin can't start. The game plays from a disc image (.iso, .gcm, .rvz) named after it.");
+                 strstr(g->title, "Mario Kart")
+                     ? "MAME's dump of this game's cartridge is missing data, so it can't start. The game plays from a disc image (.iso, .gcm, .rvz) named after it."
+                     : "This MAME set is a dump of a flash memory cartridge, which this app can't read yet.");
     }
     else if (strstr(g->title, "Avalon"))
     {

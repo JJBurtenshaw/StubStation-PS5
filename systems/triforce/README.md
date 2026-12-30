@@ -86,7 +86,7 @@ Settings > Library > Hide non-working games and non-games, on at first, leaves i
 | Games | Disc image (`.iso`, `.gcm`, `.rvz`, `.ciso`, `.gcz`, `.wia`), decrypted | MAME's set: the zip and its disc's `.chd` |
 |---|---|---|
 | F-Zero AX, the Virtua Strikers, Gekitou Pro Yakyuu | yes | yes |
-| Mario Kart Arcade GP and GP 2 | yes | no: MAME's sets are flash dumps, which Dolphin doesn't start |
+| Mario Kart Arcade GP and GP 2 | yes | no: MAME's dumps of these cartridges are [missing data](https://github.com/mamedev/mame/blob/master/src/mame/sega/triforce.cpp) |
 
 No BIOS is needed. `segaboot.gcm` in `/data/TriforceStation/bios/` adds the test menu.
 
@@ -195,7 +195,7 @@ SYSTEM=triforce bash tools/station/build-one.sh   # dist/PPSA98664/ and dist/Tri
 ## Not done yet
 
 - The Key of Avalon, which needs its network of cabinets.
-- F-Zero AX Monster Ride, which is only dumped from the board's flash memory.
+- F-Zero AX Monster Ride's MAME set: it is a dump of a flash memory cartridge, which the app can't read yet.
 - The cabinets' force feedback, on the wheel and on the DualSense.
 - Player cards in Virtua Striker 4 Ver.2006, which refuses the blank card Dolphin gives it.
 

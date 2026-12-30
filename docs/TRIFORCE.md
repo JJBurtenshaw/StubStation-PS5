@@ -105,8 +105,13 @@ same steps on a PC.
   the CHD's place; the `.cue` is a game of its own too, with the MAME zip beside it, a folder above or in a games folder.
   When the disc, the zip or the right key is missing, the message says which. A set that can't be loaded doesn't keep the
   next game from starting.
-- MAME's **Mario Kart Arcade GP**, **GP 2** and **F-Zero AX Monster Ride** sets are dumps of the board's flash memory,
-  which Dolphin doesn't start: those games need a disc image.
+- MAME's **Mario Kart Arcade GP** and **GP 2** sets can't work: they are dumps of the flash memory cartridges those games
+  came on, and MAME marks them as bad dumps. The end of the chips (0x3de0000 on) is blank where there should be data, and
+  one of the first game's chips is blank altogether. Those games need a disc image.
+- MAME's **F-Zero AX Monster Ride** set is a cartridge dump too, but isn't marked bad. It would need a reader: the chips
+  interleaved in pairs, 16 bytes of checksum after every 512 taken out, the blocks put in the order of `ic9`'s index, then
+  the DES with the PIC's key as for a GD-ROM. Dolphin knows the game itself (`FZeroAXMonster`). Not written: there has
+  been no set to check it against.
 
 On an NFS share (Settings > System > NFS shares) they are read as in a folder of the console. Dolphin reads the whole
 disc into memory as the game starts, so the app doesn't as well: its two settings for that are left out.
