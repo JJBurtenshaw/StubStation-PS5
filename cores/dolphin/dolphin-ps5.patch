@@ -615,10 +615,10 @@ index 188164beff..d3ba4366b1 100644
    void* m_reserved_region = nullptr;
 diff --git a/Source/Core/Common/MemArenaPS5.cpp b/Source/Core/Common/MemArenaPS5.cpp
 new file mode 100644
-index 0000000000..1a579f6a80
+index 0000000000..ede7d33e7c
 --- /dev/null
 +++ b/Source/Core/Common/MemArenaPS5.cpp
-@@ -0,0 +1,206 @@
+@@ -0,0 +1,245 @@
 +// Copyright 2026 TriforceStation
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
@@ -699,18 +699,57 @@ index 0000000000..1a579f6a80
 +  ps5_shm_unmap(view, size, 0);
 +}
 +
++// Whether the memory can be mapped all over a reserved range: tried with one unit of it at each GiB
++static bool TakesMappings(const ps5_shm& shm, u8* base, size_t size)
++{
++  constexpr size_t UNIT = 0x10000;
++  constexpr size_t STEP = 0x4000'0000;
++  for (size_t at = 0; at + UNIT <= size; at += STEP)
++  {
++    void* view = nullptr;
++    const int rc = ps5_shm_map(&shm, 0, UNIT, base + at, PS5_SHM_READ | PS5_SHM_WRITE, PS5_SHM_FIXED, &view);
++    if (rc != 0 || view != base + at)
++    {
++      NOTICE_LOG_FMT(MEMMAP, "the range at {} takes no memory at {}: {:#x}", fmt::ptr(base),
++                     fmt::ptr(base + at), static_cast<u32>(rc));
++      if (rc == 0)
++        ps5_shm_unmap(view, UNIT, 0);
++      return false;
++    }
++    ps5_shm_unmap(view, UNIT, PS5_SHM_KEEP_RESERVED);
++  }
++  return true;
++}
++
 +u8* MemArena::ReserveMemoryRegion(size_t memory_size)
 +{
-+  void* base = nullptr;
-+  const int rc = ps5_vrange_reserve(memory_size, nullptr, 0x10000, &base);
-+  if (rc != 0 || !base)
-+  {
-+    PanicAlertFmt("Failed to reserve enough memory space: {:#x}", static_cast<u32>(rc));
++  // A console reserves a range from 0x880000000 or so up, but maps nothing in it: a second Dolphin in the app (a linked
++  // machine) got one at 0x900000000 and ran without fastmem, many times slower. The app's heap is at 0x2000000000, 16 GiB
++  // of it, so there are good addresses past that.
++  constexpr uintptr_t HINTS[] = {0, 0x28'0000'0000, 0x30'0000'0000, 0x40'0000'0000, 0x60'0000'0000};
++  if (m_shm_size == 0)
 +    return nullptr;
++  const ps5_shm shm{m_shm_direct_start, m_shm_size};
++  for (const uintptr_t hint : HINTS)
++  {
++    void* base = nullptr;
++    const int rc = ps5_vrange_reserve(memory_size, reinterpret_cast<void*>(hint), 0x10000, &base);
++    if (rc != 0 || !base)
++    {
++      NOTICE_LOG_FMT(MEMMAP, "no range of {:#x} bytes at {:#x}: {:#x}", memory_size, hint, static_cast<u32>(rc));
++      continue;
++    }
++    if (TakesMappings(shm, static_cast<u8*>(base), memory_size))
++    {
++      NOTICE_LOG_FMT(MEMMAP, "fastmem's range: {:#x} bytes at {}", memory_size, fmt::ptr(base));
++      m_reserved_region = base;
++      m_reserved_region_size = memory_size;
++      return static_cast<u8*>(base);
++    }
++    ps5_vrange_release(base, memory_size);
 +  }
-+  m_reserved_region = base;
-+  m_reserved_region_size = memory_size;
-+  return static_cast<u8*>(base);
++  PanicAlertFmt("Failed to reserve enough memory space");
++  return nullptr;
 +}
 +
 +void MemArena::ReleaseMemoryRegion()
@@ -952,7 +991,7 @@ index 6317a2a0ee..19ca8817fc 100644
  #define BACKEND_OPENSLES "OpenSLES"
  #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
 diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
-index 0b3475ac31..05652d0cf4 100644
+index 0b3475ac31..fdde762c3f 100644
 --- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 +++ b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 @@ -14,6 +14,7 @@
@@ -980,7 +1019,17 @@ index 0b3475ac31..05652d0cf4 100644
  
  static std::unique_ptr<DiscIO::BlobReader> s_dimm_disc;
  
-@@ -461,11 +462,11 @@ void Init()
+@@ -279,7 +280,8 @@ static SOCKET GetHostSocket(GuestSocket x)
+   if (index < std::size(s_sockets))
+     return s_sockets[index];
+ 
+-  WARN_LOG_FMT(AMMEDIABOARD, "GC-AM: Bad GuestSocket value: {}", index);
++  if (x != INVALID_GUEST_SOCKET)
++    WARN_LOG_FMT(AMMEDIABOARD, "GC-AM: Bad GuestSocket value: {}", index);
+   return INVALID_SOCKET;
+ }
+ 
+@@ -461,11 +463,11 @@ void Init()
  
    const std::string base_path = File::GetUserPath(D_TRIUSER_IDX);
  
@@ -997,7 +1046,7 @@ index 0b3475ac31..05652d0cf4 100644
  
    if (!s_netcfg.IsOpen())
      PanicAlertFmt("Failed to open/create: {}", base_path + "trinetcfg.bin");
-@@ -504,7 +505,10 @@ void Init()
+@@ -504,7 +506,10 @@ void Init()
  void InitDIMM(const DiscIO::Volume& volume)
  {
    // Load game into RAM, like on the actual Triforce.
@@ -1009,7 +1058,7 @@ index 0b3475ac31..05652d0cf4 100644
  }
  
  static int PlatformPoll(std::span<WSAPOLLFD> pfds, std::chrono::milliseconds timeout)
-@@ -858,7 +862,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
+@@ -858,7 +863,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
  
    DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: {}({})", host_socket, int(guest_socket));
  
@@ -1020,7 +1069,7 @@ index 0b3475ac31..05652d0cf4 100644
    {
      // Timeout.
      DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: Timeout.");
-@@ -955,6 +961,14 @@ static u32 NetDIMMBind(GuestSocket guest_socket, const GuestSocketAddress& guest
+@@ -955,6 +962,14 @@ static u32 NetDIMMBind(GuestSocket guest_socket, const GuestSocketAddress& guest
        .sin_addr = std::bit_cast<in_addr>(adjusted_ipv4port.ip_address),
    };
  
@@ -1035,7 +1084,7 @@ index 0b3475ac31..05652d0cf4 100644
    const int bind_result = bind(host_socket, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
    const int err = WSAGetLastError();
  
-@@ -1350,15 +1364,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
+@@ -1350,15 +1365,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
      s_game_modified_ip_address = parse_result->first.ip_address;
  }
  
@@ -1053,7 +1102,7 @@ index 0b3475ac31..05652d0cf4 100644
    }
    else
    {
-@@ -1367,13 +1380,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
+@@ -1367,13 +1381,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
    }
  }
  
@@ -1069,7 +1118,7 @@ index 0b3475ac31..05652d0cf4 100644
      file->ReadBytes(span.data(), length);
    }
    else
-@@ -1556,7 +1569,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1556,7 +1570,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
          u8 config[0x80] = {};
          if (s_netcfg.IsOpen())
          {
@@ -1078,6 +1127,18 @@ index 0b3475ac31..05652d0cf4 100644
            s_netcfg.ReadBytes(config, sizeof(config));
          }
  
+@@ -1755,6 +1769,11 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+           INFO_LOG_FMT(AMMEDIABOARD_NET, "GC-AM: SetTimeOuts( {}({}), {}, {}, {} ):{}", host_socket,
+                        int(guest_socket), timeout_a, timeout_b, timeout_c, ret);
+         }
++        else if (guest_socket == INVALID_GUEST_SOCKET)
++        {
++          // TriforceStation: The Key of Avalon's server sets them each field on what its accept gave it, nobody most times
++          DEBUG_LOG_FMT(AMMEDIABOARD_NET, "GC-AM: SetTimeOuts on no socket");
++        }
+         else
+         {
+           ERROR_LOG_FMT(AMMEDIABOARD_NET,
 diff --git a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp b/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
 index c285d69189..8a1267c1ef 100644
 --- a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp

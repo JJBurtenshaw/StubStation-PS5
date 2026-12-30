@@ -1658,15 +1658,26 @@ static void after_fields(bool finished)
   watch_stall(finished);
 }
 
-/* A field of every linked machine at the same time */
+/* A field of every linked machine at the same time. The Key of Avalon's server is let go on with its next one and not
+ * waited for: a server behind its time is late with its answers, as over a network, and the player's cabinet stays at
+ * full speed. */
+static bool g_server_finished; /* the server's last field */
 static bool run_field()
 {
+  const bool server = !g_server_path.empty();
   begin_field();
   for (const triforce_machine* const other : others())
+  {
+    if (server)
+      g_server_finished = other->field_end(0);
     other->field_begin();
+  }
   bool finished = end_field(50);
-  for (const triforce_machine* const other : others())
-    finished &= other->field_end(50);
+  if (!server)
+  {
+    for (const triforce_machine* const other : others())
+      finished &= other->field_end(50);
+  }
   return finished;
 }
 
@@ -1704,7 +1715,7 @@ void retro_run(void)
   show_frame();
   after_fields(finished);
   for (const triforce_machine* const other : others())
-    other->account(finished);
+    other->account(g_server_path.empty() ? finished : g_server_finished);
   if (finished)
   {
     play_sound();

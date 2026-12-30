@@ -4545,8 +4545,11 @@ void app_stop_game(void)
         ra_game_unloaded();
     controls_stop();
     host_unload();
+#if !defined(STATION_DOLPHIN) /* (the app starts again below, so its sound isn't opened again first: 0.1.21 crashed as the
+                              * game's sound queue was freed, next to a block of memory written to after it was freed) */
     plat_audio_open(UI_RATE);
     plat_audio_clear();
+#endif
     cheats_clear(&app.cheats);
     app.game = NULL;
 #if defined(STATION_TEST_MENU)
@@ -4575,6 +4578,10 @@ void app_stop_game(void)
 #endif
     else
         disc_after_stop();
+#if defined(STATION_DOLPHIN)
+    if (!app.quit_requested)
+        plat_audio_open(UI_RATE); /* (still here: the console refused to start it again) */
+#endif
 }
 
 /* The library game a forwarder's --rom names: that file, else the game in the folder holding it (or in that folder).

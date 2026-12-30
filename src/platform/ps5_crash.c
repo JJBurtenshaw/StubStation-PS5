@@ -136,7 +136,9 @@ static void on_crash(int sig, siginfo_t *info, void *context)
         if (fault && fault != rip)
             report_bytes("code", fault >= 32 ? fault - 32 : fault, 64);
         /* the code where it happened, for a disassembler: generated code (a JIT's) is not in the symbol map */
-        uintptr_t lo = (uintptr_t)&main - 0x4000000, hi = (uintptr_t)&main + 0x4000000;
+        const uintptr_t main_at = (uintptr_t)&main, around = 0x4000000;
+        /* (an app loaded at 0x400000: the subtraction alone went below 0, and no address was ever told) */
+        uintptr_t lo = main_at > around ? main_at - around : 0x10000, hi = main_at + around;
         dump_code((sig == SIGILL && fault) ? fault : rip);
         /* return addresses near the top of the stack (works without frame pointers) */
         int found = 0;

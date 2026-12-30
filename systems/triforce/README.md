@@ -37,7 +37,7 @@ the USA's is the one shown when there is one. [`docs/TRIFORCE.md`](docs/TRIFORCE
 tried.
 
 The Key of Avalon needs two sets, the player's cabinet (such as `avalnc25`) and its server (`avalns25`), each with its CHD.
-Start the cabinet's: the server runs by itself behind it. The game is in Japanese, and its one-player mode has three
+Start either: you play the cabinet, and the server runs by itself behind it. The game is in Japanese, and its one-player mode has three
 opponents played by the game.
 
 ## Highlights

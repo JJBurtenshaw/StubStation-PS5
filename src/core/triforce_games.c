@@ -103,17 +103,11 @@ static bool server_set(const TriforceGame *g, char *out, size_t size)
     return by_set(out, strlen(out)) != NULL;
 }
 
-/* The server's zip for a game that needs one to run beside it: false when it needs none. `set` is its name, `out` its
- * path, empty when it isn't beside the game nor in a games folder (any revision of the version does: the parent's). */
-bool triforce_server(const char *path, char *set, size_t set_size, char *out, size_t size)
+/* The zip of `set`, or of another revision of the title in the same role ("client", "server"), beside the game at `path`
+ * or in a games folder: false, and `out` empty, when there is none */
+static bool find_partner(const char *path, const TriforceGame *set, const char *role, char *out, size_t size)
 {
     const char *game_folder(int index); /* src/main.c */
-    bool image;
-    const TriforceGame *g = find(path, &image);
-    out[0] = '\0';
-    if (!g || image || !server_set(g, set, set_size))
-        return false;
-    const TriforceGame *const server = by_set(set, strlen(set));
     char beside[SwanStationPS5_PATH_MAX];
     str_copy(beside, sizeof(beside), path);
     char *slash = strrchr(beside, '/');
@@ -122,8 +116,8 @@ bool triforce_server(const char *path, char *set, size_t set_size, char *out, si
     for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]) + 1; ++i)
     {
         /* its own revision first, then the others of the title */
-        const TriforceGame *const s = i ? &GAMES[i - 1] : server;
-        if (strcmp(s->title, server->title) || strncmp(s->version, "server", 6))
+        const TriforceGame *const s = i ? &GAMES[i - 1] : set;
+        if (strcmp(s->title, set->title) || strncmp(s->version, role, 6))
             continue;
         const char *folder = slash ? beside : NULL;
         for (int f = 0; folder; folder = game_folder(f++))
@@ -134,7 +128,38 @@ bool triforce_server(const char *path, char *set, size_t set_size, char *out, si
         }
     }
     out[0] = '\0';
+    return false;
+}
+
+/* The server's zip for a game that needs one to run beside it: false when it needs none. `set` is its name, `out` its
+ * path, empty when it isn't there. */
+bool triforce_server(const char *path, char *set, size_t set_size, char *out, size_t size)
+{
+    bool image;
+    const TriforceGame *g = find(path, &image);
+    out[0] = '\0';
+    if (!g || image || !server_set(g, set, set_size))
+        return false;
+    find_partner(path, by_set(set, strlen(set)), "server", out, size);
     return true;
+}
+
+/* The player's cabinet for a server's set, the one to play when the server was started: false for any other game, and
+ * when the cabinet's set isn't there (the server then runs alone, its demo on the screen) */
+bool triforce_client(const char *path, char *out, size_t size)
+{
+    bool image;
+    const TriforceGame *g = find(path, &image);
+    char name[16];
+    if (!g || image || strncmp(g->version, "server", 6) || strlen(g->name) >= sizeof(name))
+        return false;
+    str_copy(name, sizeof(name), g->name);
+    char *s = strchr(name, 's'); /* avalns25: avalnc25 */
+    if (!s)
+        return false;
+    *s = 'c';
+    const TriforceGame *const client = by_set(name, strlen(name));
+    return client && find_partner(path, client, "client", out, size);
 }
 
 bool arcade_game_info(const char *path, ArcadeGame *out)
@@ -158,7 +183,7 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     /* the shelf's copy of a game: a disc image before MAME's sets (some don't start), the USA's before the others */
     const char *slash = strrchr(path, '/');
     const bool usa = image && library_name_region(slash ? slash + 1 : path) == 1;
-    out->rank = usa ? -2 : image ? -1 : g != first ? 1 : 0;
+    out->rank = usa ? -2 : image ? -1 : !strncmp(g->version, "server", 6) ? 2 : g != first ? 1 : 0;
     str_copy(out->board, sizeof(out->board), "Triforce");
     str_copy(out->media, sizeof(out->media), image ? "" : g->media);
     str_copy(out->controls, sizeof(out->controls), g->controls);

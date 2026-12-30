@@ -198,6 +198,21 @@ A player's cabinet (a set `avalnc...`, `avalonc...`) does nothing without the se
 of Dolphin runs it hidden: at 1x, unseen, unheard, its pads at rest, its board's saves in `saves/dolphin-server`. The
 server shows only its demo while one player plays the game's own opponents. Each reads its whole disc into memory, 772 MB.
 
+Starting the server's set starts the player's cabinet of its version too (`triforce_client`); without one, the server runs
+alone, its demo on the screen.
+
+On a console (0.1.21, The Wizard Master) the player's cabinet took 1.4 ms a field and the server 3.5 to 26, and the app
+waited for both, down to 35 fps. The console had refused the server's fastmem mappings, `0x980000000`: a range can be
+reserved from about `0x880000000` up, but nothing maps in it. Alone, with fastmem, the same server took 1 to 2.4 ms. Since
+0.1.22 a range is tried before it is taken, and the next is asked for past the app's heap (`MemArenaPS5.cpp`); and the
+player's cabinet no longer waits for the server (`run_field`). On a PC with the server's fastmem off, the server took 26 ms
+a field and the player's cabinet stayed at 60 fps. Not yet seen on a console.
+
+0.1.21 crashed once as a game was left, after the menu's Screenshot had kept a picture for the shelf: SDL's audio queue was
+being freed, and the freed block before it had had -1 written at its byte 8. What wrote it isn't known: the core alone on a
+PC, every freed block checked, writes to none. The app starts again after each game, so it no longer opens its own sound
+first (`app_stop_game`), and a crash report has its stack again (`ps5_crash.c`).
+
 The touchscreen (`HW/Triforce/Touchscreen.cpp`) gets the pointer the core moves with the left stick and the D-pad
 (`touch`). Start isn't passed on: on this board it is a "Debug On" switch.
 

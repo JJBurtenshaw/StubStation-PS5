@@ -4781,6 +4781,14 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
     host_unload();
     host_paths = paths;
 #if defined(STATION_DOLPHIN)
+    /* The Key of Avalon's server was started: the player's cabinet is the one to play, with the server behind it */
+    bool triforce_client(const char *path, char *out, size_t size); /* triforce_games.c */
+    char client[SwanStationPS5_PATH_MAX];
+    if (triforce_client(game_path, client, sizeof(client)))
+    {
+        SwanStationPS5_log("host: a server's set was started: its player's cabinet instead, %s", client);
+        game_path = client;
+    }
     {
         /* Internal resolution, as ChihiroStation's: Auto (0) by the TV's mode, 4x on 4K, 3x on 1440p, 2x below; else
          * Native..4x (1..4) */
