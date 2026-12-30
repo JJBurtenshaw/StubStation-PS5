@@ -139,6 +139,29 @@ F-Zero AX turns its wheel's motor for 45 seconds at each start ("Motor Initializ
 in a frame of the app as fit: until F-Zero AX gives its wheel back to the player (command 7,
 `HW/Triforce/FZeroAX.cpp`), and until Mario Kart draws more than its checks do. The log says how long they took.
 
+## Split screen: two linked cabinets
+
+Mario Kart Arcade GP 2 (USA) for two players on one console (Settings > Controls > Split screen, off by default): each
+half of the screen is a whole cabinet, and the game's own link carries the race between them.
+
+Dolphin can only run one machine in a process, its state being global. `tools/build-dolphin.sh` therefore puts its object
+into the archive twice, as `dolphin_retro_*` and `dolphin2_retro_*`, each with every variable of its own. The app talks to
+the first copy, which runs the second (`cores/dolphin/linked_machine.h`): both run their field at the same time, the
+second draws on the first's Vulkan device, the first joins the two pictures side by side and mixes the sound, and hands
+the second the faults of its memory (a process has one signal handler).
+
+The cabinets find each other as on a PC: the media board's sockets, with Dolphin's default addresses for four seats
+(`TriforceIPRedirections`). `LinkMarioKartGP2` in `HW/Triforce/MarioKartGP.cpp` gives each its number (PCB ID) where the
+game reads it, and ends the search for other cabinets when both are there rather than all four. It knows the revision of
+2007/02/07 only.
+
+Each cabinet has its own backup memory and cards: `saves/dolphin-player1`, `saves/dolphin-player2`, apart from the one
+player's `saves/dolphin`. Save states are off while linked. Auto resolution is a step lower. The log's account every 5
+seconds has a line for each player with how long a field took its emulated CPU's thread.
+
+On a PC (4 processor cores, the Vulkan driver a software one): both cabinets find each other, take a coin each, choose
+class, characters and a course together, and race on one track. Not tried on a console yet.
+
 ## A game that stands still
 
 `dolphin_libretro.cpp` watches the fields. The log gets an account every 5 seconds (fields, frames, draw calls, the
