@@ -923,6 +923,28 @@ void plat_pad_triggers(int port, PlatTrigger l2, PlatTrigger r2)
         }
         return;
     }
+    /* Every signed-in user's controller is listed, also while it is off. An effect sent then is lost, and a controller
+     * comes back without the one it had: look twice a second, and send the effect again once it is on. */
+    static Uint32 looked[SwanStationPS5_MAX_PADS];
+    static int looked_h[SwanStationPS5_MAX_PADS] = {-2, -2, -2, -2};
+    static bool is_off[SwanStationPS5_MAX_PADS];
+    const Uint32 now = SDL_GetTicks();
+    if (looked_h[i] != h || now - looked[i] >= 500)
+    {
+        looked[i] = now;
+        looked_h[i] = h;
+        Ps5PadBuffer b;
+        memset(&b, 0, sizeof(b));
+        const bool gone = scePadReadState(h, &b) == 0 && !b.d.connected;
+        if (gone != is_off[i])
+            SwanStationPS5_log("pad: controller %d (player %d) is %s", i + 1, port + 1, gone ? "off" : "on");
+        is_off[i] = gone;
+    }
+    if (is_off[i])
+    {
+        last_h[i] = -2; /* nothing sent to it: the effect goes out when it comes on */
+        return;
+    }
     if (last_h[i] == h && !memcmp(&last[i][0], &l2, sizeof(l2)) && !memcmp(&last[i][1], &r2, sizeof(r2)))
         return;
     last_h[i] = h;
@@ -940,8 +962,8 @@ void plat_pad_triggers(int port, PlatTrigger l2, PlatTrigger r2)
         memcpy(param.command[k].data, t[k]->data, sizeof(t[k]->data));
         int err = scePadSetTriggerEffect(h, &param);
         if (t[k]->mode)
-            SwanStationPS5_log("pad: trigger %s mode %u -> 0x%08x (handle %d)", k ? "R2" : "L2", (unsigned)t[k]->mode,
-                      (unsigned)err, h);
+            SwanStationPS5_log("pad: player %d trigger %s mode %u -> 0x%08x (handle %d)", port + 1, k ? "R2" : "L2",
+                      (unsigned)t[k]->mode, (unsigned)err, h);
         if (err)
         {
             /* a refused effect leaves the trigger as it was: put it back to normal */
