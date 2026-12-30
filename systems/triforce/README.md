@@ -31,8 +31,9 @@ licensed under the [GPL-3.0](LICENSE).
 | **Football** | Virtua Striker 2002, Virtua Striker 4, Virtua Striker 4 Ver.2006 |
 | **Baseball** | Gekitou Pro Yakyuu |
 
-All but F-Zero AX Monster Ride, which hasn't been tried on one yet, play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
-the USA's is the one shown when there is one. [`docs/TRIFORCE.md`](docs/TRIFORCE.md) says which versions have been tried.
+All eight play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
+the USA's is the one shown when there is one. [`docs/TRIFORCE.md`](docs/TRIFORCE.md) says which versions have been
+tried.
 
 The Key of Avalon doesn't play: it is a card game for a network of linked cabinets, and one alone waits for the others.
 Settings > Library > Hide non-working games and non-games, on at first, leaves it off the shelf.

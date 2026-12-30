@@ -45,7 +45,7 @@ values allowed. It refuses Dolphin's blank IC card ("Invalid card"), so it runs 
 of the game here: a console's log has it at a still screen like the later game's (193 draw calls, 195 there) from 10
 seconds in until Start. Virtua Striker 2002 and Gekitou Pro Yakyuu have digital levers, so nothing is done for them.
 
-**F-Zero AX Monster Ride**, on the same PC (0.1.16), from MAME's zip: a clean first start, which adjusts the wheel and
+**F-Zero AX Monster Ride**, on a console (0.1.16) and on the same PC, from MAME's zip: a clean first start, which adjusts the wheel and
 pedals, then a coin, the course, the machine and a whole race, until its time ran out, and back to the title. With the
 graphics on a thread of their own, its races logged "Unknown Opcode", so it runs on one thread, as Dolphin has it for
 the console's F-Zero (`CPUThread`). Its cabin is on a CyCraft, a ride it reaches over the cabinet's network: it waits
