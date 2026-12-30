@@ -35,7 +35,7 @@ Cartridge and GD-ROM games both run. Each game's other sets (its regions and rev
 
 - **Vulkan on the PS5**: Flycast's Vulkan renderer draws on the GPU through RADV (Mihawk-99's PS5 port of Mesa's AMD
   driver), each game paced by its own clock.
-- **Internal resolution** (Settings > Graphics, and for each game): from the boards' own 640 x 480 up to 1920 x 1440.
+- **Internal resolution** (Settings > Graphics, and for each game): from the boards' own 640 x 480 up to 2880 x 2160 (4K).
   Automatic picks 2x for the 2D games, to keep their sprites clean, and 1440 x 1080 for the 3D ones.
 - **A shelf instead of a ROM list**: one entry per game with its versions in a version menu, title screens, details,
   settings and translations, with pills for its system, what it came on and how many play at once. A tab for each system.
@@ -321,8 +321,9 @@ them: L3 and R3 never reach a game.
 
 ## Settings worth knowing
 
-- **Settings > Graphics > Internal resolution**: 1440 x 1080 is the sharpest that fits the screen, but some 2D games
-  can show thin lines between their sprites with it. Native or 2x keeps them clean.
+- **Settings > Graphics > Internal resolution**: 4K (2880 x 2160) fills a 4K screen exactly and is the heaviest. With
+  4K or 1440 x 1080, which are not whole multiples of 640 x 480, 2D games, logos and menus can show thin lines. Native,
+  2x, 3x and 4x keep them clean.
 - **Settings > Controls > Help when a game starts**: the buttons at the bottom left as a game starts, for a few seconds
   or not at all.
 - **Settings > Library > Hide non-working games and non-games**: on by default. A hidden game's Details says why.

@@ -18,7 +18,7 @@ static const Row NAOMI_PADS[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, INT_FIELD(stick_dpad), STATION_STICK, 2, 0, STATION_STICK_ORDER},
 };
 
-static const char *const NAOMI_RES_NAMES[] = {"Automatic", "Native (640x480)", "2x (1280x960)", "1440x1080", "3x (1920x1440)"};
+static const char *const NAOMI_RES_NAMES[] = {"Automatic", "Native (640x480)", "2x (1280x960)", "1440x1080", "3x (1920x1440)", "4x (2560x1920)", "4K (2880x2160)"};
 
 /* (MULTIBOARD_*, src/core/host.h) */
 static const char *const NAOMI_F355_VIEWS[] = {"Cabinet", "Cabinet, closer", "In a row, with gaps", "In a row", "Middle screen only"};
@@ -26,8 +26,8 @@ static const char *const NAOMI_F355_VIEWS[] = {"Cabinet", "Cabinet, closer", "In
 static const char *const NAOMI_F355_SEATS[] = {"Automatic", "One player", "Two players"};
 
 static const Row NAOMI_RES[] = {
-    {NULL, "Internal resolution", "How sharply Flycast draws the game. 1440x1080 is the sharpest that fits the screen, but it is not a whole multiple of the original 640x480, so some 2D games (Street Fighter Zero 3 Upper, for one) can show thin lines between their sprites and tiles. Native or 2x keeps them clean. Automatic picks 2x for the 2D games and 1440x1080 for the 3D ones.",
-     K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(flycast_res), NAOMI_RES_NAMES, 5, 0, NULL},
+    {NULL, "Internal resolution", "How sharply Flycast draws the game. 4K fills a 4K screen exactly and draws the smoothest 3D edges, but it is the heaviest: go lower if a game slows down. 1440x1080 and 4K are not whole multiples of the original 640x480, so 2D games, logos and menus can show thin lines with them. Native, 2x, 3x and 4x keep them clean; with 3x and 4x, Smooth final scaling (Display) evens out the pixels. Automatic picks 2x for the 2D games and 1440x1080 for the 3D ones.",
+     K_CHOICE, APPLY_NEXT_GAME, SP_NONE, false, INT_FIELD(flycast_res), NAOMI_RES_NAMES, 7, 0, NULL},
     {NULL, "F355 Challenge screens", "F355 Challenge Deluxe and F355 Challenge 2 run on three screens. Cabinet: as they stand in the arcade, the side ones turned towards the driver, with a gap between. Cabinet, closer: a larger middle screen, and the side ones run past the TV's edges. The game menu's Screens changes it too.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(f355_view), NAOMI_F355_VIEWS, 5, 0, NULL},
     {NULL, "Split screen", "For two players, each with their own screen side by side on the TV and their own controller: F355 Challenge Twin, Virtual-On, Spikers Battle and OutTrigger against each other, SlashOut together, Spawn either way. Automatic: two players when a second controller is on as the game starts.",
