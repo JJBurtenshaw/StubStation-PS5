@@ -3977,8 +3977,8 @@ void app_embedded_set(const char *path)
 }
 #endif
 
-#if defined(STATION_NAOMI)
-/* a frame of the loading screen while Flycast loads the game on its thread (host_set_load_frame): the frame being drawn
+#if defined(STATION_NAOMI) || defined(STATION_TRIFORCE)
+/* a frame of the loading screen while the core loads the game (host_set_load_frame): the frame being drawn
  * as the game started is shown, and another one begun, as the main loop expects after host_load */
 static bool frame_open; /* the main loop's frame is begun and not yet shown */
 
@@ -4070,7 +4070,7 @@ void app_start_game(int index, bool resume)
 #else
     const char *load_path = g->path;
 #endif
-#if defined(STATION_NAOMI)
+#if defined(STATION_NAOMI) || defined(STATION_TRIFORCE)
     host_set_load_frame(load_frame);
 #endif
     if (!host_load(load_path, g->serial, &app.paths, &app.settings, error, sizeof(error)))
@@ -6450,7 +6450,7 @@ resume:;
             plat_sleep_us(1000);
             continue;
         }
-#if defined(STATION_NAOMI)
+#if defined(STATION_NAOMI) || defined(STATION_TRIFORCE)
         frame_open = true;
 #endif
         part_end(2, &part_t);
@@ -6836,7 +6836,7 @@ resume:;
             embedded_fade_in = fmaxf(embedded_fade_in - app.dt / 0.4f, 0.0f);
         }
 #endif
-#if defined(STATION_NAOMI)
+#if defined(STATION_NAOMI) || defined(STATION_TRIFORCE)
         frame_open = false;
 #endif
         plat_end_frame();

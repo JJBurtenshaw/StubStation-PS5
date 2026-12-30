@@ -4,7 +4,7 @@
 Namco and Nintendo made from the GameCube, on the arcade shelf ChihiroStation and NaomiStation share. `APP_CORE=stub`
 builds it with the test core.
 
-**State: 0.1.15. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
+**State: 0.1.16. On a console, F-Zero AX (Rev E) plays since 0.1.4, Mario Kart Arcade GP (USA) since 0.1.5 and Mario Kart
 Arcade GP 2 (USA) since 0.1.7**, **Virtua Striker 4 Ver.2006 (Japan, Rev D, MAME's set on NFS shares) since 0.1.10**; Virtua Striker 4, Virtua Striker 2002 and Gekitou Pro Yakyuu (MAME's sets) with 0.1.11; both Mario Karts at full speed at 4x resolution (5 ms and 2.5 ms of a frame's 16.7), with short dips as new scenes load. 0.1.1 to 0.1.3 crawled there after its second
 picture, about one field a second: a black screen, no sound. As it loads, the game writes 3 MB of the media board's
 memory 32 bytes at a time, and Dolphin put each of the 103,551 writes on the disk by itself, which the PS5 is slow at
@@ -44,6 +44,13 @@ values allowed. It refuses Dolphin's blank IC card ("Invalid card"), so it runs 
 **Virtua Striker 4** has its levers adjusted the same way at its first start since 0.1.12. That is not tried yet, for want
 of the game here: a console's log has it at a still screen like the later game's (193 draw calls, 195 there) from 10
 seconds in until Start. Virtua Striker 2002 and Gekitou Pro Yakyuu have digital levers, so nothing is done for them.
+
+**F-Zero AX Monster Ride**, on the same PC (0.1.16), from MAME's zip: a clean first start, which adjusts the wheel and
+pedals, then a coin, the course, the machine and a whole race, until its time ran out, and back to the title. With the
+graphics on a thread of their own, its races logged "Unknown Opcode", so it runs on one thread, as Dolphin has it for
+the console's F-Zero (`CPUThread`). Its cabin is on a CyCraft, a ride it reaches over the cabinet's network: it waits
+for it as it starts ("Searching cycraft") and for the seat belt before each race. A patch of the game
+(`Data/Sys/GameSettings/GHAE6E.ini`) answers in its place, always ready, with the belt fastened.
 
 The Key of Avalon's sets are off the shelf unless Settings > Library > Hide non-working games and non-games is set to
 show them.
@@ -108,10 +115,10 @@ same steps on a PC.
 - MAME's **Mario Kart Arcade GP** and **GP 2** sets can't work: they are dumps of the flash memory cartridges those games
   came on, and MAME marks them as bad dumps. The end of the chips (0x3de0000 on) is blank where there should be data, and
   one of the first game's chips is blank altogether. Those games need a disc image.
-- MAME's **F-Zero AX Monster Ride** set is a cartridge dump too, but isn't marked bad. It would need a reader: the chips
-  interleaved in pairs, 16 bytes of checksum after every 512 taken out, the blocks put in the order of `ic9`'s index, then
-  the DES with the PIC's key as for a GD-ROM. Dolphin knows the game itself (`FZeroAXMonster`). Not written: there has
-  been no set to check it against.
+- MAME's **F-Zero AX Monster Ride** set, `fzeroaxm.zip`, alone: a cartridge's dump, and a whole one. The core puts it
+  together in memory as the game starts (`TriforceCartridgeReader` in `DiscIO/TriforceGDBlob.cpp`): the chips
+  interleaved in pairs, 16 bytes of checksums after every 512 taken out, the blocks put in the order of `ic9`'s index,
+  then the DES with the PIC's key as for a GD-ROM. The loading screen's bar shows how far it is.
 
 On an NFS share (Settings > System > NFS shares) they are read as in a folder of the console. Dolphin reads the whole
 disc into memory as the game starts, so the app doesn't as well: its two settings for that are left out.
@@ -119,9 +126,9 @@ disc into memory as the game starts, so the app doesn't as well: its two setting
 `segaboot.gcm` (the board's firmware) in the BIOS folder adds the test menu (Enable Test Menu in the game menu, then
 D-pad up); the games start without it.
 
-**F-Zero AX** says "Motor Initializing." for about 45 seconds at each start. The first time, it then waits for its wheel
-and pedals to be adjusted (the app says how): the left stick all the way up, down, left and right, L2 and R2 all the
-way, then Options. It keeps this in its backup memory (`saves/dolphin/Triforce`).
+**F-Zero AX** and its **Monster Ride** say "Motor Initializing." at each start, which is run at full speed. The first
+time, they then wait for their wheel and pedals to be adjusted: the app does it since 0.1.16 (`levers_moved` in the
+core). It keeps this in its backup memory (`saves/dolphin/Triforce`).
 
 `GameSettings` in the app's `dolphin-sys` holds what Dolphin sets for each Triforce game (F-Zero AX needs FPRF).
 

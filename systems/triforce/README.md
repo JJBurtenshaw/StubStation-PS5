@@ -27,11 +27,11 @@ licensed under the [GPL-3.0](LICENSE).
 
 | Cabinet | Games |
 |---|---|
-| **Racing** | F-Zero AX, Mario Kart Arcade GP, Mario Kart Arcade GP 2 |
+| **Racing** | F-Zero AX, F-Zero AX Monster Ride, Mario Kart Arcade GP, Mario Kart Arcade GP 2 |
 | **Football** | Virtua Striker 2002, Virtua Striker 4, Virtua Striker 4 Ver.2006 |
 | **Baseball** | Gekitou Pro Yakyuu |
 
-All seven play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
+All but F-Zero AX Monster Ride, which hasn't been tried on one yet, play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
 the USA's is the one shown when there is one. [`docs/TRIFORCE.md`](docs/TRIFORCE.md) says which versions have been tried.
 
 The Key of Avalon doesn't play: it is a card game for a network of linked cabinets, and one alone waits for the others.
@@ -86,6 +86,7 @@ Settings > Library > Hide non-working games and non-games, on at first, leaves i
 | Games | Disc image (`.iso`, `.gcm`, `.rvz`, `.ciso`, `.gcz`, `.wia`), decrypted | MAME's set: the zip and its disc's `.chd` |
 |---|---|---|
 | F-Zero AX, the Virtua Strikers, Gekitou Pro Yakyuu | yes | yes |
+| F-Zero AX Monster Ride | yes | yes: the zip alone, as it came on a cartridge |
 | Mario Kart Arcade GP and GP 2 | yes | no: MAME's dumps of these cartridges are [missing data](https://github.com/mamedev/mame/blob/master/src/mame/sega/triforce.cpp) |
 
 No BIOS is needed. `segaboot.gcm` in `/data/TriforceStation/bios/` adds the test menu.
@@ -148,7 +149,7 @@ year.
 
 | Game | Buttons at first |
 |---|---|
-| F-Zero AX | Cross boosts, L1 and R1 are the paddles, the D-pad picks one of the four views |
+| F-Zero AX and its Monster Ride | Cross boosts, L1 and R1 are the paddles, the D-pad picks one of the four views |
 | Mario Kart Arcade GP and GP 2 | Cross uses an item, Circle cancels |
 | Virtua Striker 2002 | Cross short pass, Circle long pass, Square shoots |
 | Virtua Striker 4 and Ver.2006 | the same, with R1 to dash and the D-pad's left, up and right for the tactics |
@@ -195,7 +196,6 @@ SYSTEM=triforce bash tools/station/build-one.sh   # dist/PPSA98664/ and dist/Tri
 ## Not done yet
 
 - The Key of Avalon, which needs its network of cabinets.
-- F-Zero AX Monster Ride's MAME set: it is a dump of a flash memory cartridge, which the app can't read yet.
 - The cabinets' force feedback, on the wheel and on the DualSense.
 - Player cards in Virtua Striker 4 Ver.2006, which refuses the blank card Dolphin gives it.
 

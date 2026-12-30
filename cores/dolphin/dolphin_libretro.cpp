@@ -390,23 +390,26 @@ void buttons_load()
 
 std::mutex g_pads_mutex;
 std::array<GCPadStatus, PLAYERS> g_pads;
-std::atomic<int> g_levers = -1; // a Virtua Striker 4's first start: its fields so far; -1: not that, or over
+std::atomic<int> g_levers = -1; // a first start to be adjusted: its fields so far; -1: not that, or over
+int g_levers_from; // the field its adjustment is done from
 
-/* Its first start waits at a screen for both players' levers to be moved all the way and then Start, and one player has
- * no second lever: this does it, some 17 seconds in. (Virtua Striker 4 is at that screen from 10 seconds in or less, by
- * a console's log, until Start. Virtua Striker 2002 and Gekitou Pro Yakyuu have digital levers: nothing to adjust.) */
-constexpr int LEVERS_FROM = 1040;
+/* The first start of a Virtua Striker 4 waits at a screen for both players' levers to be moved all the way and then
+ * Start, and one player has no second lever: this does it, some 17 seconds in. (Virtua Striker 4 is at that screen from
+ * 10 seconds in or less, by a console's log, until Start. Virtua Striker 2002 and Gekitou Pro Yakyuu have digital levers:
+ * nothing to adjust.) F-Zero AX and its Monster Ride wait the same way for their wheel and pedals, once the wheel's motor
+ * is checked, some 2,450 fields in. */
+constexpr int LEVERS_FROM_STRIKER = 1040;
+constexpr int LEVERS_FROM_F_ZERO = 2600;
 constexpr int LEVERS_STEP = 80; /* of fields: half of them held, half let go */
-constexpr int LEVERS_START = LEVERS_FROM + 5 * LEVERS_STEP;
-constexpr int LEVERS_OVER = LEVERS_START + LEVERS_STEP;
+constexpr int LEVERS_STEPS = 6; /* the four ways, the pedals, Start */
 
 GCPadStatus levers_moved(int field)
 {
   GCPadStatus pad{};
   pad.stickX = pad.stickY = pad.substickX = pad.substickY = 0x80;
-  if (field % LEVERS_STEP >= LEVERS_STEP / 2)
+  if ((field - g_levers_from) % LEVERS_STEP >= LEVERS_STEP / 2)
     return pad;
-  switch ((field - LEVERS_FROM) / LEVERS_STEP)
+  switch ((field - g_levers_from) / LEVERS_STEP)
   {
   case 0:
     pad.stickY = 0; /* down */
@@ -420,6 +423,10 @@ GCPadStatus levers_moved(int field)
   case 3:
     pad.stickX = 0xff;
     break;
+  case 4:
+    if (g_drives)
+      pad.triggerLeft = pad.triggerRight = 0xff;
+    break;
   case 5:
     pad.button = PAD_BUTTON_START;
     break;
@@ -432,7 +439,7 @@ GCPadStatus pad_status(int port)
 {
   if (port < 0 || port >= PLAYERS)
     return {};
-  if (const int field = g_levers; field >= LEVERS_FROM)
+  if (const int field = g_levers; field >= g_levers_from)
     return levers_moved(field);
   const std::lock_guard lock(g_pads_mutex);
   return g_pads[port];
@@ -856,12 +863,7 @@ void watch_stall(bool finished)
   look_at(g_gpu_look);
 }
 
-/* ---------------------------------------------------------------- F-Zero AX's first start */
-
-/* Without a backup memory yet, F-Zero AX has its wheel and pedals adjusted once its motor check is over, about 45
- * seconds in, and waits there until they have been moved all the way: say how on this pad */
-constexpr int ADJUSTMENT_FIELDS = 2600;
-int g_adjustment = -1; // the fields until then; -1: nothing to say
+/* ---------------------------------------------------------------- a game's first start */
 
 /* (kept beside the backup memory, once the levers are adjusted) */
 std::string levers_file(const std::string& game_id)
@@ -876,22 +878,22 @@ void adjustment_expect(const std::string& game_id)
   const bool striker_2006 = title == "LJ" || title == "LK" || title == "LL";
   const bool striker_4 =
       title == "HJ" || title == "HN" || title == "HZ" || title == "JA" || title == "JJ";
-  if (striker_2006 || striker_4)
+  const bool f_zero = title == "GG" || title == "HA";
+  if (striker_2006 || striker_4 || f_zero)
   {
-    /* "waiting" is kept until it's done: a game left before that is adjusted at its next start. (A Virtua Striker 4
-     * with a backup memory and no such file was adjusted by its player, before the app did it.) */
+    /* "waiting" is kept until it's done: a game left before that is adjusted at its next start. (A Virtua Striker 4 or
+     * an F-Zero AX with a backup memory and no such file was adjusted by its player, before the app did it.) */
     std::string state;
     if (!File::ReadFileToString(levers_file(game_id), state))
       state = striker_2006 || !File::Exists(backup) ? "waiting" : "adjusted";
     if (state == "waiting")
     {
+      g_levers_from = f_zero ? LEVERS_FROM_F_ZERO : LEVERS_FROM_STRIKER;
       g_levers = 0;
       File::CreateFullPath(levers_file(game_id));
       File::WriteStringToFile(levers_file(game_id), state);
     }
   }
-  if (title == "GG" && !File::Exists(backup))
-    g_adjustment = ADJUSTMENT_FIELDS;
 }
 
 void adjustment_field()
@@ -899,18 +901,15 @@ void adjustment_field()
   if (g_levers >= 0)
   {
     const int field = ++g_levers;
-    if (field == LEVERS_FROM - 60)
-      show_message("First start: the levers are being adjusted for you. It takes a few seconds.", 480);
-    if (field >= LEVERS_OVER)
+    if (field == g_levers_from - 60)
+      show_message(g_drives ? "First start: the wheel and pedals are being adjusted for you. It takes a few seconds." :
+                              "First start: the levers are being adjusted for you. It takes a few seconds.",
+                   480);
+    if (field >= g_levers_from + LEVERS_STEPS * LEVERS_STEP)
     {
       g_levers = -1;
       File::WriteStringToFile(levers_file(SConfig::GetInstance().GetGameID()), "adjusted");
     }
-  }
-  if (g_adjustment >= 0 && --g_adjustment < 0)
-  {
-    show_message("First start: move the left stick all the way up, down, left and right, press L2 and R2 all the "
-                 "way, then press Options.", 1800);
   }
 }
 
@@ -1406,6 +1405,13 @@ unsigned retro_get_region(void)
 void retro_triforce_render_scale(int scale)
 {
   g_scale = static_cast<u32>(std::clamp(scale, 1, 4));
+}
+
+/* Called now and then while a cartridge is unpacked, with how far it is (0 to 1), to draw a frame; set before the game
+ * loads */
+void retro_triforce_loading(void (*frame)(float progress))
+{
+  DiscIO::TriforceCartridgeReader::SetProgress(frame);
 }
 
 /* Where the app's assets hold Dolphin's data, before the game loads: /app0 is gone once the app is out of its sandbox

@@ -59,7 +59,7 @@ def main():
         controls, buttons, players = next(((c, b, p) for start, c, b, p in CONTROLS if title.startswith(start)),
                                           ("", 0, 0))
         rows[g["name"]] = [g["name"], g["parent"], title, version, g["maker"], g["year"],
-                           "GD-ROM" if g["gd"] else "Flash", 1 if NON_GAME.search(title) else 0, controls, buttons,
+                           "GD-ROM" if g["gd"] else "Cartridge", 1 if NON_GAME.search(title) else 0, controls, buttons,
                            players]
     print("/* TriforceStation's game list, made by tools/make-triforce-games.py from MAME's triforce.cpp: set, parent set,\n"
           " * title, version, maker, year, media, not a game (1: a firmware or update disc), its cabinet's controls,\n"

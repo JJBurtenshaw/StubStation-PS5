@@ -4328,6 +4328,13 @@ void host_multiboard_screen_set(int screen)
 }
 #endif
 
+static void (*load_frame)(float progress);
+
+void host_set_load_frame(void (*frame)(float progress))
+{
+    load_frame = frame;
+}
+
 bool host_load(const char *game_path, const char *serial, const Paths *paths, const Settings *settings,
                char *error, size_t error_size)
 {
@@ -4342,6 +4349,8 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         char sys_dir[SwanStationPS5_PATH_MAX];
         plat_asset_path(sys_dir, sizeof(sys_dir), "dolphin-sys");
         dolphin_retro_triforce_sys_dir(sys_dir);
+        void dolphin_retro_triforce_loading(void (*frame)(float progress));
+        dolphin_retro_triforce_loading(load_frame);
         const int pick = settings ? settings->xbased_res : 0, sh = plat_screen_height();
         dolphin_retro_triforce_render_scale(pick >= 1 && pick <= 4 ? pick : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2);
     }
@@ -4769,13 +4778,6 @@ bool host_frame_ahead(void)
 #else
     return false;
 #endif
-}
-
-static void (*load_frame)(float progress);
-
-void host_set_load_frame(void (*frame)(float progress))
-{
-    load_frame = frame;
 }
 
 #if defined(STATION_NAOMI)

@@ -61,6 +61,32 @@ index f07f69765f..23c3d189dd 100644
    dolphin_add_bundled_library(cpp-ipc Externals/cpp-ipc)
    add_definitions(-DHAVE_CPPIPC)
  endif()
+diff --git a/Data/Sys/GameSettings/GHAE6E.ini b/Data/Sys/GameSettings/GHAE6E.ini
+index 4f6821b253..8b310aa016 100644
+--- a/Data/Sys/GameSettings/GHAE6E.ini
++++ b/Data/Sys/GameSettings/GHAE6E.ini
+@@ -2,4 +2,21 @@
+ 
+ [Core]
+ FPRF = True
++# As for the console's F-Zero (GFZ.ini): with the graphics on a thread of their own, its races lose their place in the
++# game's drawing commands ("Unknown Opcode").
++CPUThread = False
+ 
++[OnFrame]
++# The game waits for the CyCraft, the ride that its cabin is on, over the cabinet's network: as it starts, and for the
++# seat belt before each race. This answers in its place: connected, ready, the belt fastened, the cabin at rest.
++$CyCraft always ready
++# Connecting to it succeeds.
++0x8016E8F0:dword:0x38600000
++0x8016E8F4:dword:0x4E800020
++# Its status is always the same: 4 ready, 0x80 the belt, 2 at rest.
++0x8016E408:dword:0x38000086
++0x8016E40C:dword:0x900DB2D8
++0x8016E410:dword:0x38600000
++0x8016E414:dword:0x4E800020
++[OnFrame_Enabled]
++$CyCraft always ready
 diff --git a/Externals/libchdr/CMakeLists.txt b/Externals/libchdr/CMakeLists.txt
 new file mode 100644
 index 0000000000..91646281ed
@@ -926,7 +952,7 @@ index 6317a2a0ee..19ca8817fc 100644
  #define BACKEND_OPENSLES "OpenSLES"
  #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
 diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
-index 0b3475ac31..7cba42aad2 100644
+index 0b3475ac31..60e0deef7f 100644
 --- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 +++ b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 @@ -14,6 +14,7 @@
@@ -971,7 +997,19 @@ index 0b3475ac31..7cba42aad2 100644
  
    if (!s_netcfg.IsOpen())
      PanicAlertFmt("Failed to open/create: {}", base_path + "trinetcfg.bin");
-@@ -858,7 +859,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
+@@ -504,7 +505,10 @@ void Init()
+ void InitDIMM(const DiscIO::Volume& volume)
+ {
+   // Load game into RAM, like on the actual Triforce.
+-  s_dimm_disc = DiscIO::CreateCachedBlobReader(volume.GetBlobReader().CopyReader());
++  // (A cartridge's reader has it all in memory already.)
++  s_dimm_disc = volume.GetBlobType() == DiscIO::BlobType::TRIFORCE_CARTRIDGE ?
++                    volume.GetBlobReader().CopyReader() :
++                    DiscIO::CreateCachedBlobReader(volume.GetBlobReader().CopyReader());
+ }
+ 
+ static int PlatformPoll(std::span<WSAPOLLFD> pfds, std::chrono::milliseconds timeout)
+@@ -858,7 +862,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
  
    DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: {}({})", host_socket, int(guest_socket));
  
@@ -982,7 +1020,7 @@ index 0b3475ac31..7cba42aad2 100644
    {
      // Timeout.
      DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: Timeout.");
-@@ -1350,15 +1353,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
+@@ -1350,15 +1356,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
      s_game_modified_ip_address = parse_result->first.ip_address;
  }
  
@@ -1000,7 +1038,7 @@ index 0b3475ac31..7cba42aad2 100644
    }
    else
    {
-@@ -1367,13 +1369,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
+@@ -1367,13 +1372,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
    }
  }
  
@@ -1016,7 +1054,7 @@ index 0b3475ac31..7cba42aad2 100644
      file->ReadBytes(span.data(), length);
    }
    else
-@@ -1556,7 +1558,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1556,7 +1561,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
          u8 config[0x80] = {};
          if (s_netcfg.IsOpen())
          {
@@ -1716,7 +1754,7 @@ index e1bf3384a1..b571e513c8 100644
  void SaveFirstSaved(Core::System& system);
  void UndoSaveState(Core::System& system);
 diff --git a/Source/Core/DiscIO/Blob.cpp b/Source/Core/DiscIO/Blob.cpp
-index aad8b60b5e..d9531312e5 100644
+index aad8b60b5e..854e14da4a 100644
 --- a/Source/Core/DiscIO/Blob.cpp
 +++ b/Source/Core/DiscIO/Blob.cpp
 @@ -20,6 +20,7 @@
@@ -1727,20 +1765,29 @@ index aad8b60b5e..d9531312e5 100644
  #include "DiscIO/WIABlob.h"
  #include "DiscIO/WbfsBlob.h"
  
-@@ -53,6 +54,8 @@ std::string GetName(BlobType blob_type, bool translate)
+@@ -53,6 +54,10 @@ std::string GetName(BlobType blob_type, bool translate)
      return translate_str("Mod");
    case BlobType::NFS:
      return "NFS";
 +  case BlobType::TRIFORCE_GD:
 +    return "Triforce GD-ROM";
++  case BlobType::TRIFORCE_CARTRIDGE:
++    return "Triforce cartridge";
    case BlobType::SPLIT_PLAIN:
      return translate_str("Multi-part ISO");
    default:
-@@ -227,6 +230,11 @@ std::unique_ptr<BlobReader> CreateBlobReader(const std::string& filename)
+@@ -227,6 +232,18 @@ std::unique_ptr<BlobReader> CreateBlobReader(const std::string& filename)
  
    switch (magic)
    {
 +  case ZIP_MAGIC:
++  {
++    bool is_cartridge = false;
++    auto cartridge = TriforceCartridgeReader::Create(filename, &is_cartridge);
++    if (is_cartridge)
++      return cartridge;
++    return TriforceGDReader::Create(filename);
++  }
 +  case CHD_MAGIC:
 +  case CUE_MAGIC:
 +  case REM_CUE_MAGIC:
@@ -1749,14 +1796,15 @@ index aad8b60b5e..d9531312e5 100644
      return CISOFileReader::Create(std::move(file));
    case GCZ_MAGIC:
 diff --git a/Source/Core/DiscIO/Blob.h b/Source/Core/DiscIO/Blob.h
-index 3551c31d44..81b7bd35f2 100644
+index 3551c31d44..cb99559aff 100644
 --- a/Source/Core/DiscIO/Blob.h
 +++ b/Source/Core/DiscIO/Blob.h
-@@ -42,6 +42,7 @@ enum class BlobType
+@@ -42,6 +42,8 @@ enum class BlobType
    MOD_DESCRIPTOR,
    NFS,
    SPLIT_PLAIN,
 +  TRIFORCE_GD,
++  TRIFORCE_CARTRIDGE,
  };
  
  // If you convert an ISO file to another format and then call GetDataSize on it, what is the result?
@@ -1783,16 +1831,18 @@ index bfec96dd9d..0dfacc05e8 100644
    pugixml
 diff --git a/Source/Core/DiscIO/TriforceGDBlob.cpp b/Source/Core/DiscIO/TriforceGDBlob.cpp
 new file mode 100644
-index 0000000000..aa1850895e
+index 0000000000..6fd396ba64
 --- /dev/null
 +++ b/Source/Core/DiscIO/TriforceGDBlob.cpp
-@@ -0,0 +1,891 @@
+@@ -0,0 +1,1143 @@
 +// Copyright 2026 Dolphin Emulator Project
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include "DiscIO/TriforceGDBlob.h"
 +
 +#include <algorithm>
++#include <bit>
++#include <chrono>
 +#include <cstdio>
 +#include <cstring>
 +#include <filesystem>
@@ -1800,6 +1850,7 @@ index 0000000000..aa1850895e
 +#include <optional>
 +#include <span>
 +#include <string_view>
++#include <thread>
 +#include <utility>
 +#include <vector>
 +
@@ -2522,6 +2573,7 @@ index 0000000000..aa1850895e
 +  SplitPath(path, nullptr, nullptr, &extension);
 +  Common::ToLower(&extension);
 +  const bool is_zip = extension == ".zip";
++  s_problem.clear();
 +  const std::vector<std::string> zips = is_zip ? std::vector<std::string>{path} : FindZips(path);
 +  const std::vector<std::string> images =
 +      is_zip ? FindImages(path) : std::vector<std::string>{path};
@@ -2529,7 +2581,6 @@ index 0000000000..aa1850895e
 +  const auto file_name = [](const std::string& of) {
 +    return PathToString(StringToPath(of).filename());
 +  };
-+  s_problem.clear();
 +  if (images.empty())
 +  {
 +    s_problem = fmt::format("{0} has only the key: the game's disc is missing. Put its CHD (or .cue and .bin files) in a folder named {1}, next "
@@ -2677,13 +2728,262 @@ index 0000000000..aa1850895e
 +  }
 +  return true;
 +}
++
++namespace
++{
++// The chips, Samsung's K9K1G08U0A: pages of 512 bytes, each with 16 of checksums after it. They go in pairs, one with the
++// even bytes and one with the odd ones.
++constexpr u32 PAGE_SIZE = 512;
++constexpr u32 DUMPED_PAGE_SIZE = PAGE_SIZE + 16;
++constexpr u32 PAGES_PER_BLOCK = 32;
++constexpr u32 CHIP_PAGES = 0x40000;
++constexpr u32 CHIP_BLOCKS = CHIP_PAGES / PAGES_PER_BLOCK;
++constexpr u64 CHIP_SIZE = u64{CHIP_PAGES} * DUMPED_PAGE_SIZE;
++constexpr u64 SMALL_CHIP_SIZE = CHIP_SIZE / 2;  // K9F1208U0B
++constexpr u64 BLOCK_SIZE = u64{2} * PAGES_PER_BLOCK * PAGE_SIZE;
++
++// The other flash chip: for each block of the game, its place in the chips; 0xffff after the last one
++constexpr std::size_t INDEX_CHIP_SIZE = 0x80000;
++constexpr u32 INDEX_ENTRIES = 0x78000 / sizeof(u16);
++constexpr u16 NO_BLOCK = 0xffff;
++
++// "ic1.bin" and "ic3s.bin" are 1 and 3; 0 if it isn't a chip.
++u32 ChipNumber(std::string_view name)
++{
++  if (const std::size_t slash = name.find_last_of("/\\"); slash != std::string_view::npos)
++    name.remove_prefix(slash + 1);
++  if (name.size() < 3 || (name[0] | 0x20) != 'i' || (name[1] | 0x20) != 'c')
++    return 0;
++  return name[2] >= '1' && name[2] <= '9' ? name[2] - '0' : 0;
++}
++
++// Calls visit(zip_reader, name, size) for each file in the zip until it returns false.
++template <typename Visit>
++bool ForEachFile(const std::string& zip_path, Visit visit)
++{
++  void* zip_reader = mz_zip_reader_create();
++  if (!zip_reader)
++    return false;
++  Common::ScopeGuard guard{[&] { mz_zip_reader_delete(&zip_reader); }};
++  if (mz_zip_reader_open_file(zip_reader, zip_path.c_str()) != MZ_OK)
++    return false;
++  for (int result = mz_zip_reader_goto_first_entry(zip_reader); result == MZ_OK;
++       result = mz_zip_reader_goto_next_entry(zip_reader))
++  {
++    mz_zip_file* info = nullptr;
++    if (mz_zip_reader_entry_get_info(zip_reader, &info) != MZ_OK ||
++        !visit(zip_reader, std::string_view(info->filename), static_cast<u64>(info->uncompressed_size)))
++    {
++      return false;
++    }
++  }
++  return true;
++}
++
++void (*s_progress)(float);
++
++void TellProgress(float progress)
++{
++  static std::chrono::steady_clock::time_point last;
++  const auto now = std::chrono::steady_clock::now();
++  if (!s_progress || now - last < std::chrono::milliseconds(100))
++    return;
++  s_progress(progress);
++  last = std::chrono::steady_clock::now();
++}
++
++// A chip's pages to their places in the game. blocks: for each block of the pair of chips, the game's block it is
++bool ReadChip(void* zip_reader, std::span<const u16> blocks, u32 odd, u8* out, float* progress,
++              float progress_step)
++{
++  if (mz_zip_reader_entry_open(zip_reader) != MZ_OK)
++    return false;
++  Common::ScopeGuard guard{[&] { mz_zip_reader_entry_close(zip_reader); }};
++
++  std::vector<u8> pages(std::size_t{PAGES_PER_BLOCK} * DUMPED_PAGE_SIZE);
++  for (const u16 block : blocks)
++  {
++    for (std::size_t have = 0; have < pages.size();)
++    {
++      const s32 read = mz_zip_reader_entry_read(zip_reader, pages.data() + have,
++                                                static_cast<s32>(pages.size() - have));
++      if (read <= 0)
++        return false;
++      have += read;
++    }
++    TellProgress(*progress += progress_step);
++    if (block == NO_BLOCK)
++      continue;
++    u8* to = out + block * BLOCK_SIZE + odd;
++    for (u32 page = 0; page < PAGES_PER_BLOCK; ++page)
++    {
++      const u8* const from = pages.data() + std::size_t{page} * DUMPED_PAGE_SIZE;
++      for (u32 i = 0; i < PAGE_SIZE; ++i, to += 2)
++        *to = from[i];
++    }
++  }
++  return true;
++}
++}  // namespace
++
++std::unique_ptr<TriforceCartridgeReader>
++TriforceCartridgeReader::Create(const std::string& zip_path, bool* is_cartridge)
++{
++  const auto start_time = std::chrono::steady_clock::now();
++  const std::string file_name = PathToString(StringToPath(zip_path).filename());
++
++  // What is in it, with the small files read
++  std::vector<u8> index;
++  std::vector<std::vector<u8>> pics;
++  u32 chips = 0;  // a bit for each
++  bool has_small_chips = false;
++  const bool listed = ForEachFile(zip_path, [&](void* zip, std::string_view name, u64 size) {
++    const u32 chip = ChipNumber(name);
++    if (chip != 0 && size == SMALL_CHIP_SIZE)
++      has_small_chips = true;
++    if (chip != 0 && size == CHIP_SIZE)
++      chips |= 1u << (chip - 1);
++    if (chip == 9 && size == INDEX_CHIP_SIZE)
++    {
++      index.resize(size);
++      return Common::ReadFileFromZip(zip, &index);
++    }
++    if (size == PIC_SIZE)
++    {
++      std::vector<u8> pic(size);
++      if (!Common::ReadFileFromZip(zip, &pic))
++        return false;
++      pics.push_back(std::move(pic));
++    }
++    return true;
++  });
++
++  *is_cartridge = has_small_chips || chips != 0 || !index.empty();
++  if (!*is_cartridge)
++    return nullptr;
++  s_problem = fmt::format("{} can't be read: it's incomplete or damaged.", file_name);
++  if (has_small_chips)
++  {
++    // The Mario Karts: MAME marks every dump there is as bad, the chips' ends missing.
++    s_problem = fmt::format("{}: MAME's dump of this game's cartridge is missing data, so it can't start. The game plays "
++                            "from a disc image (.iso, .gcm, .rvz).",
++                            file_name);
++    return nullptr;
++  }
++  if (!listed || index.empty() || pics.empty())
++    return nullptr;
++
++  // For each block of the chips, the game's block it is
++  std::vector<u16> blocks(std::size_t{4} * CHIP_BLOCKS, NO_BLOCK);
++  u32 count = 0;
++  for (; count < INDEX_ENTRIES; ++count)
++  {
++    const u16 block = static_cast<u16>(index[count * 2] | index[count * 2 + 1] << 8);
++    if (block == NO_BLOCK)
++      break;
++    const u32 pair = 3u << (block / CHIP_BLOCKS * 2);
++    if (block >= blocks.size() || (chips & pair) != pair)
++      return nullptr;
++    blocks[block] = static_cast<u16>(count);
++  }
++  if (count == 0)
++    return nullptr;
++
++  const u64 size = count * BLOCK_SIZE;
++  auto memory = std::make_shared<Memory>();
++  memory->data = static_cast<u8*>(memory->region.Create(size));
++  if (!memory->data)
++  {
++    s_problem = fmt::format("There isn't enough memory for {}.", file_name);
++    return nullptr;
++  }
++  memory->region.EnsureMemoryPagesWritable(0, size);
++
++  float progress = 0;
++  const float progress_step = 1.0f / (std::popcount(chips & 0xff) * CHIP_BLOCKS);
++  const bool read = ForEachFile(zip_path, [&](void* zip, std::string_view name, u64 file_size) {
++    const u32 chip = ChipNumber(name);
++    if (chip == 0 || chip > 8 || file_size != CHIP_SIZE)
++      return true;
++    return ReadChip(zip, std::span(blocks).subspan(std::size_t{(chip - 1) / 2} * CHIP_BLOCKS, CHIP_BLOCKS),
++                    (chip - 1) % 2, memory->data, &progress, progress_step);
++  });
++  if (!read)
++    return nullptr;
++  const auto read_time = std::chrono::steady_clock::now();
++
++  for (const std::vector<u8>& pic : pics)
++  {
++    const std::optional<PICData> pic_data = ParsePIC(pic);
++    if (!pic_data)
++      continue;
++    std::array<u32, 32> subkeys;
++    DES::GenerateSubkeys(Common::swap64(pic_data->key), subkeys.data());
++    const auto decrypt = [&](u8* data, u64 bytes) {
++      for (u64 i = 0; i < bytes; i += sizeof(u64))
++      {
++        u64 value;
++        std::memcpy(&value, data + i, sizeof(value));
++        value = DES::Decrypt(value, subkeys.data());
++        std::memcpy(data + i, &value, sizeof(value));
++      }
++    };
++
++    // The right key gives a GameCube disc's header.
++    std::array<u8, 32> header;
++    std::memcpy(header.data(), memory->data, header.size());
++    decrypt(header.data(), header.size());
++    if (Common::swap32(&header[GAMECUBE_DISC_MAGIC_OFFSET]) != GAMECUBE_DISC_MAGIC)
++      continue;
++
++    constexpr u32 THREADS = 6;
++    std::vector<std::thread> threads;
++    for (u32 i = 0; i < THREADS; ++i)
++    {
++      const u64 first = count * u64{i} / THREADS;
++      const u64 last = count * u64{i + 1} / THREADS;
++      threads.emplace_back(decrypt, memory->data + first * BLOCK_SIZE, (last - first) * BLOCK_SIZE);
++    }
++    for (std::thread& thread : threads)
++      thread.join();
++
++    const auto ms = [](auto time) {
++      return std::chrono::duration_cast<std::chrono::milliseconds>(time).count();
++    };
++    NOTICE_LOG_FMT(DISCIO, "{}: a cartridge of {} MiB, unpacked in {} ms, decrypted in {} ms", file_name,
++                   size >> 20, ms(read_time - start_time),
++                   ms(std::chrono::steady_clock::now() - read_time));
++    s_problem.clear();
++    return std::unique_ptr<TriforceCartridgeReader>(new TriforceCartridgeReader(std::move(memory), size));
++  }
++  s_problem = fmt::format("{} doesn't have its game's key.", file_name);
++  return nullptr;
++}
++
++void TriforceCartridgeReader::SetProgress(void (*progress)(float))
++{
++  s_progress = progress;
++}
++
++std::unique_ptr<BlobReader> TriforceCartridgeReader::CopyReader() const
++{
++  return std::unique_ptr<TriforceCartridgeReader>(new TriforceCartridgeReader(m_memory, m_size));
++}
++
++bool TriforceCartridgeReader::Read(u64 offset, u64 size, u8* out_ptr)
++{
++  if (offset > m_size || size > m_size - offset)
++    return false;
++  std::memcpy(out_ptr, m_memory->data + offset, size);
++  return true;
++}
 +}  // namespace DiscIO
 diff --git a/Source/Core/DiscIO/TriforceGDBlob.h b/Source/Core/DiscIO/TriforceGDBlob.h
 new file mode 100644
-index 0000000000..095497006f
+index 0000000000..7817682c10
 --- /dev/null
 +++ b/Source/Core/DiscIO/TriforceGDBlob.h
-@@ -0,0 +1,83 @@
+@@ -0,0 +1,126 @@
 +// Copyright 2026 Dolphin Emulator Project
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
@@ -2698,6 +2998,7 @@ index 0000000000..095497006f
 +#include <vector>
 +
 +#include "Common/CommonTypes.h"
++#include "Common/MemArena.h"
 +#include "DiscIO/Blob.h"
 +
 +namespace DiscIO
@@ -2765,6 +3066,48 @@ index 0000000000..095497006f
 +  u64 m_data_size;
 +  Subkeys m_subkeys;
 +  ByteOrder m_byte_order;
++};
++
++// A Triforce game that came on a cartridge, as MAME keeps it: a zip with the dumps of its NAND chips, of the flash chip
++// that says which of their blocks is where, and of the security PIC. It's put together and decrypted in memory, whole.
++class TriforceCartridgeReader final : public BlobReader
++{
++public:
++  // Null if the zip isn't a cartridge's (*is_cartridge false) or it can't be read (TriforceGDReader::TakeProblem says)
++  static std::unique_ptr<TriforceCartridgeReader> Create(const std::string& zip_path,
++                                                         bool* is_cartridge);
++
++  // Called on Create()'s thread several times a second, with how far it is (0 to 1); null for nothing
++  static void SetProgress(void (*progress)(float));
++
++  BlobType GetBlobType() const override { return BlobType::TRIFORCE_CARTRIDGE; }
++  std::unique_ptr<BlobReader> CopyReader() const override;
++
++  u64 GetRawSize() const override { return m_size; }
++  u64 GetDataSize() const override { return m_size; }
++  DataSizeType GetDataSizeType() const override { return DataSizeType::Accurate; }
++
++  u64 GetBlockSize() const override { return 0; }
++  bool HasFastRandomAccessInBlock() const override { return true; }
++  std::string GetCompressionMethod() const override { return {}; }
++  std::optional<int> GetCompressionLevel() const override { return std::nullopt; }
++
++  bool Read(u64 offset, u64 size, u8* out_ptr) override;
++
++private:
++  struct Memory
++  {
++    Common::LazyMemoryRegion region;
++    u8* data = nullptr;
++  };
++
++  TriforceCartridgeReader(std::shared_ptr<const Memory> memory, u64 size)
++      : m_memory(std::move(memory)), m_size(size)
++  {
++  }
++
++  std::shared_ptr<const Memory> m_memory;
++  u64 m_size;
 +};
 +}  // namespace DiscIO
 diff --git a/Source/Core/InputCommon/CMakeLists.txt b/Source/Core/InputCommon/CMakeLists.txt

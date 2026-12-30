@@ -17,7 +17,7 @@ typedef struct
 {
     const char *name, *parent, *title, *version, *maker;
     int year;
-    const char *media; /* "GD-ROM", or "Flash": the game is in the board's flash memory, not on a disc */
+    const char *media; /* "GD-ROM" or "Cartridge" (NAND flash) */
     int non_game;      /* a firmware or update disc */
     const char *controls;
     int buttons, players;
@@ -117,13 +117,11 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     out->buttons = g->buttons;
     out->players = g->players;
     out->non_game = g->non_game != 0;
-    if (!image && !strcmp(g->media, "Flash"))
+    if (!image && !strcmp(g->media, "Cartridge") && strstr(g->title, "Mario Kart"))
     {
         out->non_game = true;
         str_copy(out->about, sizeof(out->about),
-                 strstr(g->title, "Mario Kart")
-                     ? "MAME's dump of this game's cartridge is missing data, so it can't start. The game plays from a disc image (.iso, .gcm, .rvz) named after it."
-                     : "This MAME set is a dump of a flash memory cartridge, which this app can't read yet.");
+                 "MAME's dump of this game's cartridge is missing data, so it can't start. The game plays from a disc image (.iso, .gcm, .rvz) named after it.");
     }
     else if (strstr(g->title, "Avalon"))
     {
