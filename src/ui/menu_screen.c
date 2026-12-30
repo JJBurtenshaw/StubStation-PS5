@@ -446,7 +446,7 @@ static void buttons_page(uint32_t pressed)
             text_draw(x + 74, y + 17, 28, FONT_REGULAR, TH_TEXT, ALIGN_LEFT, tr("Reset to defaults"));
             continue;
         }
-        text_draw_fit(x + 24, y + 17, 28, FONT_REGULAR, TH_TEXT, ALIGN_LEFT, w * 0.55f, embedded_button_name(i));
+        text_draw_fit(x + 24, y + 17, 28, FONT_REGULAR, TH_TEXT, ALIGN_LEFT, w * 0.55f, tr(embedded_button_name(i)));
         const int c = embedded_button_get(i);
         if (embedded_button_choices(i) == 2) /* Invert left/right, up/down: a switch, as every on/off setting */
         {
@@ -886,7 +886,7 @@ void menu_screen(uint32_t pressed)
         shelf_folder_tag(g, folder, sizeof(folder));
 #endif
 #if defined(STATION_ARCADE_SHELF)
-        const char *tags[2] = {g->board, folder[0] ? folder : g->media}; /* its board, as on the shelf; NaomiStation: its media */
+        const char *tags[2] = {g->board, folder[0] ? folder : g->media[0] ? tr(g->media) : ""}; /* its board, as on the shelf; NaomiStation: its media */
 #else
         const char *tags[2] = {g->serial[0] ? g->serial : STATION_NO_SERIAL_TAG, folder};
 #endif

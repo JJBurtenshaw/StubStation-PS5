@@ -651,10 +651,10 @@ static bool sound_low_reset; /* a game started: Low sound delay back to one fram
 
 App app = {.unlock_setting = true, .dt = 1.0f / 60.0f};
 
-static char toast[160];
+static char toast[480];
 static uint64_t toast_until;
 /* messages that arrive while one shows wait their turn */
-static char toast_queue[4][160];
+static char toast_queue[4][sizeof(toast)];
 static uint64_t toast_queue_us[4];
 static uint64_t toast_total_us = 2500000; /* how long the one on screen stays */
 static int toast_queued;
@@ -733,7 +733,7 @@ static float toast_runs(const char *s, float x, float y, float a, bool draw)
             if (at && (!next || at < next))
                 next = at, which = t;
         }
-        char run[160];
+        char run[sizeof(toast)];
         size_t n = next ? (size_t)(next - s) : strlen(s);
         n = n < sizeof(run) - 1 ? n : sizeof(run) - 1;
         memcpy(run, s, n);
@@ -864,6 +864,14 @@ static void message_box_draw(void)
             best = strlen(m) < sizeof(line) - 1 ? strlen(m) : sizeof(line) - 1;
         memcpy(line, m, best);
         line[best] = '\0';
+        /* no space to break at (Japanese, a long file name): between two characters */
+        while (best > 1 && text_width(size, FONT_REGULAR, line) > side - 2 * pad)
+        {
+            do
+                --best;
+            while (best > 1 && ((unsigned char)m[best] & 0xC0) == 0x80);
+            line[best] = '\0';
+        }
         text_draw(x + side * 0.5f, yy, size, FONT_REGULAR, argb_alpha(TH_TEXT, box_t), ALIGN_CENTER, line);
         yy += size * 1.45f;
         m += best;
@@ -4077,7 +4085,12 @@ void app_start_game(int index, bool resume)
     {
         controls_stop();
         app.settings = app.global;
-        if (strstr(error, "libcrypt protection") || strstr(error, "System Card") || strstr(error, "/bios") ||
+#if defined(STATION_TRIFORCE)
+        const bool stays = true; /* which file is missing, and where to put it: longer than a notice */
+#else
+        const bool stays = false;
+#endif
+        if (stays || strstr(error, "libcrypt protection") || strstr(error, "System Card") || strstr(error, "/bios") ||
             strstr(error, tr("The System Card couldn't be prepared")))
             app_message_box(error); /* it stays until X: it says what to do */
         else

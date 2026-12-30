@@ -1952,7 +1952,7 @@ static void draw_details(const Game *g, float t)
     /* a line about the game, under the rows (wrapped, as many lines as fit above the pictures) */
     if (g->about[0])
     {
-        const char *s = g->about;
+        const char *s = tr(g->about);
         float ly = y + 92 + row_count * 44 + 6;
         const float size = 21, lw = w - 80;
         ly += 8; /* (apart from the rows) */
@@ -1969,7 +1969,10 @@ static void draw_details(const Game *g, float t)
                 size_t sp = fit - 1;
                 while (sp > 0 && s[sp] != ' ')
                     --sp;
-                fit = sp ? sp : fit - 1;
+                if (!sp || i18n_get() == LANG_JA) /* written without spaces: a line ends at any character */
+                    for (sp = fit - 1; sp > 1 && ((unsigned char)s[sp] & 0xC0) == 0x80;)
+                        --sp;
+                fit = sp ? sp : 1;
             }
             text_draw(x + 40, ly, size, FONT_REGULAR, argb_alpha(TH_TEXT_SOFT, t), ALIGN_LEFT, line);
             ly += size * 1.4f;
@@ -2320,7 +2323,7 @@ static void draw_info(const Game *g, float alpha)
     /* an arcade game: its board, not a region (its sets are its regions: the version menu), and no serial; its
      * cabinet's controls in place of where it's loaded from (Details says that) */
     tags[0] = g->board;
-    tags[1] = g->media; /* NaomiStation: Cartridge or GD-ROM; "" for Supermodel's (the board says it) */
+    tags[1] = g->media[0] ? tr(g->media) : ""; /* NaomiStation: Cartridge or GD-ROM; "" for Supermodel's (the board says it) */
     tags[2] = discs;    /* its versions */
     tags[3] = players;    /* after its versions */
     tags[4] = played_tag; /* no "last played" pill (Today, Yesterday...): the play time in its place */
@@ -4600,7 +4603,7 @@ void shelf_screen(uint32_t pressed)
                      slash ? slash + 1 : set->path);
             const float file_w = text_width(20, FONT_REGULAR, file);
             text_draw_fit(x + 56, ry + 13, 26, FONT_BOLD, argb_alpha(TH_TEXT, t), ALIGN_LEFT, w - 140 - file_w,
-                          set->version[0] ? set->version : tr("Original"));
+                          set->version[0] ? tr(set->version) : tr("Original"));
             text_draw(x + w - 56, ry + 16, 20, FONT_REGULAR, argb_alpha(TH_TEXT_DIM, t), ALIGN_RIGHT, file);
 #else
             text_draw(x + 56, ry + 13, 26, FONT_BOLD, argb_alpha(TH_TEXT, t), ALIGN_LEFT, tr(V.label[i]));

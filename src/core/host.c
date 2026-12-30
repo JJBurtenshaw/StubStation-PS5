@@ -917,7 +917,7 @@ static struct retro_disk_control_ext_callback disk;
 static bool disk_available;
 static bool loaded;
 #if defined(STATION_TRIFORCE)
-static char triforce_core_message[256]; /* what the core said while a game was loading: host_load shows it */
+static char triforce_core_message[640]; /* what the core said while a game was loading: host_load shows it */
 #endif
 static volatile bool core_stopped; /* the core stopped the game on an error it can't go on from (host_core_stopped) */
 #if defined(STATION_EMU_THREAD)
@@ -2679,6 +2679,23 @@ static const char *const OSD_MESSAGES[] = {
 #if defined(SwanStationPS5_CORE_YMIR) /* the Ymir adapter's (cores/ymir/ymir_libretro.cpp) */
     "%s needs its ROM cartridge: put its dump (%s, 2 MB) in %s",
 #endif
+#if defined(STATION_TRIFORCE) /* cores/dolphin's (show_message), and why its reader refuses a set (dolphin-ps5.patch, s_problem) */
+    "First start: the wheel and pedals are being adjusted for you. It takes a few seconds.",
+    "First start: the levers are being adjusted for you. It takes a few seconds.",
+    "The test menu needs the board's firmware: segaboot.gcm in the BIOS folder.",
+    "The game stands still. Close it and start it again: it will then run in a simpler way.",
+    "The game stopped: Dolphin couldn't go on with it (the log says why).",
+    "This isn't a Triforce game Dolphin can read: a disc image, or a MAME set with its CHD.",
+    "This isn't a Triforce game.",
+    "%s has only the key: the game's disc is missing. Put its CHD (or .cue and .bin files) in a folder named %s, next to %s or in any of your games folders.",
+    "%s: the game's MAME zip, which has its key, is missing.",
+    "%s can't be read: it's incomplete, or not a GD-ROM.",
+    "%s can't be read: it's incomplete or damaged.",
+    "%s doesn't have the key of %s: they're of different games or versions.",
+    "%s doesn't have its game's key.",
+    "%s: MAME's dump of this game's cartridge is missing data, so it can't start. The game plays from a disc image (.iso, .gcm, .rvz).",
+    "There isn't enough memory for %s.",
+#endif
 };
 #define OSD_MESSAGE_COUNT (sizeof(OSD_MESSAGES) / sizeof(OSD_MESSAGES[0]))
 
@@ -2982,10 +2999,12 @@ static bool RETRO_CALLCONV environment(unsigned cmd, void *data)
         if (msg && msg[0]) /* the core has few, each for the player (cores/dolphin, show_message): why a game won't start,
                             * F-Zero AX's wheel adjustment */
         {
+            char shown[sizeof(triforce_core_message)];
+            osd_translate(msg, shown, sizeof(shown), 0);
             if (!loaded)
-                str_copy(triforce_core_message, sizeof(triforce_core_message), msg); /* host_load shows it */
+                str_copy(triforce_core_message, sizeof(triforce_core_message), shown); /* host_load shows it */
             else
-                app_toast_for(msg, strlen(msg) > 90 ? 15.0f : 6.0f);
+                app_toast_for(shown, strlen(msg) > 90 ? 15.0f : 6.0f);
             return true;
         }
 #endif

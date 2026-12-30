@@ -121,13 +121,13 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     {
         out->non_game = true;
         str_copy(out->about, sizeof(out->about),
-                 "MAME's dump of this game's cartridge is missing data, so it can't start. The game plays from a disc image (.iso, .gcm, .rvz) named after it.");
+                 "MAME's dump of this cartridge is incomplete: use a disc image (.iso, .gcm, .rvz) instead.");
     }
     else if (strstr(g->title, "Avalon"))
     {
         out->non_game = true;
         str_copy(out->about, sizeof(out->about),
-                 "A card game for linked cabinets: one alone waits for the others. Settings > Library > Hide non-working games and non-games hides it.");
+                 "A card game for linked cabinets: one alone waits for the others.");
     }
     return true;
 }
