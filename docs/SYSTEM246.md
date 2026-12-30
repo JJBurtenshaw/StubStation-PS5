@@ -349,7 +349,7 @@ Tuned then ran, with its gas and brake swapped: PCSX2X6 gives every driving game
 get the brake first (they share an I/O board; only Tuned was seen). A swap of L2 and R2 kept from the Buttons page is undone
 once.
 
-### Ace Driver 3
+## Ace Driver 3
 
 It stopped at "STRPCB error, STEERING ERROR E20" (a PS5, and a PC): PCSX2X6 has no steering board for it. Its own code says
 what it wants. It switches the board on and off with bit 7 of the first general output of the JVS board, which it only uses if
