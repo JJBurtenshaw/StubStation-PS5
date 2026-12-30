@@ -20,7 +20,7 @@ licensed under the [GPL-3.0](LICENSE).
 > **No games are included.** You need your own dumps of games you own.
 
 <p align="center">
-  <img src="systems/triforce/docs/screenshots/gameplay.jpg" width="70%" alt="F-Zero AX's title screen on a PS5">
+  <img src="systems/triforce/docs/screenshots/gameplay.jpg" width="49%" alt="F-Zero AX's title screen on a PS5">
 </p>
 
 ## The games
@@ -46,8 +46,8 @@ Settings > Library > Hide non-working games and non-games, on at first, leaves i
   Auto, the default, picks 4x on a 4K screen, 3x on 1440p and 2x on 1080p, and each game can keep its own.
 - **Shorter waits**: F-Zero AX's motor check and Mario Kart Arcade GP's search for other cabinets run faster than on the
   cabinet, and the Mario Karts start without the cabinet's camera.
-- **First starts done for you**: both Virtua Striker 4s have their sticks calibrated by the app, some 17 seconds in.
-  Leave the controller alone until it is over.
+- **First starts done for you**: the app calibrates the sticks of both Virtua Striker 4s, and adjusts the wheel and
+  pedals of F-Zero AX and its Monster Ride. Leave the controller alone until it is over.
 - **Disc images and MAME's sets**: both are read as they are, a set's disc from any of your games folders or shares.
   When a file is missing, the app says which.
 - **Coins as on a cabinet**: the touchpad puts a coin in and Options starts.
@@ -82,13 +82,11 @@ Settings > Library > Hide non-working games and non-games, on at first, leaves i
 - **[ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus)**, loaded at every boot: it puts TriforceStation on
   the home screen from `/data/homebrew/PPSA98664/`.
 - **An FTP client**, such as etaHEN's FTP server on port 2121 with FileZilla.
-- **Your own dumps**, of either kind:
-
-| Games | Disc image (`.iso`, `.gcm`, `.rvz`, `.ciso`, `.gcz`, `.wia`), decrypted | MAME's set: the zip and its disc's `.chd` |
-|---|---|---|
-| F-Zero AX, the Virtua Strikers, Gekitou Pro Yakyuu | yes | yes |
-| F-Zero AX Monster Ride | yes | yes: the zip alone, as it came on a cartridge |
-| Mario Kart Arcade GP and GP 2 | yes | no: MAME's dumps of these cartridges are [missing data](https://github.com/mamedev/mame/blob/master/src/mame/sega/triforce.cpp) |
+- **Your own dumps**, of either kind: decrypted disc images (`.iso`, `.gcm`, `.rvz`, `.ciso`, `.gcz`, `.wia`), or MAME's
+  Triforce sets, each game's zip with its disc's `.chd`. F-Zero AX Monster Ride came on a cartridge, so its zip is
+  enough.
+- **Disc images for the Mario Karts**: MAME's dumps of their cartridges are [missing
+  data](https://github.com/mamedev/mame/blob/master/src/mame/sega/triforce.cpp).
 
 No BIOS is needed. `segaboot.gcm` in `/data/TriforceStation/bios/` adds the test menu.
 
@@ -114,9 +112,6 @@ No BIOS is needed. `segaboot.gcm` in `/data/TriforceStation/bios/` adds the test
 6. **Restart TriforceStation.** The shelf opens with your games. Start one, press the touchpad to insert a coin, and
    press Options to start.
 
-**F-Zero AX's first start** waits for its wheel and pedals to be adjusted: push the left stick all the way up, down, left
-and right, press L2 and R2 all the way, then press Options.
-
 ### Folders
 
 ```text
@@ -126,7 +121,8 @@ and right, press L2 and R2 all the way, then press Options.
 ├── bios/                     segaboot.gcm, if you have it
 ├── saves/                    each game's settings and records (in dolphin/Triforce)
 ├── states/                   save states
-├── covers/                   title screens of your own
+├── screenshots/              pictures saved from the game menu
+├── covers/, art/             title screens and Details pictures of your own
 ├── themes/                   your own themes
 ├── buttons/                  each game's buttons
 └── logs/                     the logs (send them with bug reports)
@@ -144,20 +140,11 @@ year.
 | Options | Start |
 | Left stick | Wheel, or joystick |
 | R2 / L2 | Accelerator / brake |
-| Cross, Circle, Square, L1, R1 | The game's buttons, as below |
+| Cross, Circle, Square, L1, R1, D-pad | The game's buttons, named on the game menu's Buttons page |
 | D-pad up / down, with **Enable Test Menu** on | The board's Test / Service button |
 | L3 + R3, held | The game menu (Settings > Controls changes it) |
 
-| Game | Buttons at first |
-|---|---|
-| F-Zero AX and its Monster Ride | Cross boosts, L1 and R1 are the paddles, the D-pad picks one of the four views |
-| Mario Kart Arcade GP and GP 2 | Cross uses an item, Circle cancels |
-| Virtua Striker 2002 | Cross short pass, Circle long pass, Square shoots |
-| Virtua Striker 4 and Ver.2006 | the same, with R1 to dash and the D-pad's left, up and right for the tactics |
-| Gekitou Pro Yakyuu | Cross is button A, Circle button B, Square Gekitou |
-
-The game menu's Buttons page moves any of them, for each game. The football and baseball games take two players, each
-with a controller.
+The football and baseball games take two players, each with a controller.
 
 ### Racing wheel
 
@@ -205,6 +192,7 @@ SYSTEM=triforce bash tools/station/build-one.sh   # dist/PPSA98664/ and dist/Tri
 - [Dolphin](https://github.com/dolphin-emu/dolphin) by the Dolphin Emulator Project, GPL-2.0-or-later.
 - The Station interface: [SwanStationPS5](https://github.com/darkxex/SwanStationPS5) by AngelXex, reworked by
   JJBurtenshaw as [StubStation-PS5](https://github.com/JJBurtenshaw/StubStation-PS5).
+- RADV (Mesa's Vulkan driver for AMD GPUs), ported to the PS5 by Mihawk-99.
 - The steering wheel: how the PS5 reads a G29 from [WheelSupport](https://github.com/Shadow1363/WheelSupport) by
   Shadow1363 (GPL-3.0-or-later) and [VIVR](https://github.com/thenayr/vivr) by thenayr (GPL-3.0).
 - The game list and the way MAME's discs are decrypted come from [MAME](https://github.com/mamedev/mame) (BSD-3-Clause),
