@@ -22,7 +22,6 @@
 #define STATION_GAME_HELP 1                             /* the buttons' help as a game starts (Settings > Controls) */
 #define STATION_SPLIT_SCREEN 2                          /* Settings > Controls > Split screen: Dolphin is in the app twice
                                                          * (tools/build-dolphin.sh), so two linked cabinets at most */
-#define STATION_SPLIT_DEFAULT SPLIT_AUTO
 #define STATION_SPLIT_HELP "Two players race each other in Mario Kart Arcade GP 2 (USA), side by side, one controller each: two linked cabinets. Each player puts in a coin and presses Start; save states are off meanwhile. Auto: when two controllers are on as the game starts. Other games start as usual."
 #define STATION_NON_GAMES 1                             /* Settings > Library > Hide non-working games and non-games */
 #define STATION_ARCADE_SYSTEMS "Triforce"               /* under the logo as it starts */
