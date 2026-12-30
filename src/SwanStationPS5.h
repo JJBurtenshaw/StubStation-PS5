@@ -127,9 +127,6 @@ enum SplitScreen
     SPLIT_AUTO = 0, /* as many as controllers connected when the game starts */
     SPLIT_OFF = 1
 };
-#if !defined(STATION_SPLIT_DEFAULT)
-#define STATION_SPLIT_DEFAULT SPLIT_OFF /* a profile can start on Auto instead */
-#endif
 
 enum UpscaleFilter
 {

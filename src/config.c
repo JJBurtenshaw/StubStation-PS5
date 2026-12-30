@@ -12,6 +12,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Settings > Controls > Split screen before it is set: Off, unless the app's profile says otherwise (docs/STATION.md) */
+#if !defined(STATION_SPLIT_DEFAULT)
+#define STATION_SPLIT_DEFAULT SPLIT_OFF
+#endif
+
 void config_defaults(Settings *s)
 {
     memset(s, 0, sizeof(*s));

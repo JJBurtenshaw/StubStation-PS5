@@ -220,7 +220,8 @@ APP_CORE_LICENSES ?= build/xbased-ps5/src/LICENSE:LICENSE-xbased.txt build/xbase
 	build/xbased-ps5/src/licenses/SPIRV-Reflect.license.txt:xbased-SPIRV-Reflect.license.txt \
 	build/xbased-ps5/src/licenses/nv2a_vsh_cpu.license.txt:xbased-nv2a_vsh_cpu.license.txt \
 	build/xbased-ps5/src/licenses/amd-fsr1.license.txt:xbased-amd-fsr1.license.txt \
-	cores/xbased/patches/0001-ps5-host.patch:xbased-ps5-host.patch systems/chihiro/SOURCE.txt:SOURCE.txt
+	cores/xbased/patches/0001-ps5-host.patch:xbased-ps5-host.patch \
+	cores/xbased/patches/0002-linked-cabinets.patch:xbased-linked-cabinets.patch systems/chihiro/SOURCE.txt:SOURCE.txt
 else ifeq ($(APP_CORE),dolphin)
 # TriforceStation: Dolphin's archive (tools/build-dolphin.sh: Dolphin's Triforce emulation, its Vulkan renderer and its
 # libraries inside, the libretro core cores/dolphin/dolphin_libretro.cpp); no libchdr of the app's; the other systems'
