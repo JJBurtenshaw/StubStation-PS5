@@ -1663,6 +1663,76 @@ index 163bfbb61b..81b10aa552 100644
  // FFB wheel used by MarioKartGP and MarioKartGP2.
  class MarioKartGPSteeringWheel final : public SerialDevice
  {
+diff --git a/Source/Core/Core/HW/Triforce/Touchscreen.cpp b/Source/Core/Core/HW/Triforce/Touchscreen.cpp
+index 6f59415854..f44a9510e8 100644
+--- a/Source/Core/Core/HW/Triforce/Touchscreen.cpp
++++ b/Source/Core/Core/HW/Triforce/Touchscreen.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include "Core/HW/Triforce/Touchscreen.h"
+ 
++#include <algorithm>
++#include <atomic>
+ #include <numeric>
+ 
+ #include "Common/BitUtils.h"
+@@ -27,11 +29,28 @@ struct SmartSetDataPacket
+ };
+ #pragma pack(pop)
+ static_assert(sizeof(SmartSetDataPacket) == 10);
++
++struct alignas(8) HostTouch
++{
++  u16 x;
++  u16 y;
++  u8 pressure;
++  bool set;
++};
++std::atomic<HostTouch> s_host_touch{};
+ }  // namespace
+ 
+ namespace Triforce
+ {
+ 
++void SetHostTouch(float x, float y, bool down)
++{
++  // The other way of the game's own sums (see Update)
++  const auto raw = [](float value) { return static_cast<u16>(std::clamp(value, 0.f, 4095.f)); };
++  s_host_touch = HostTouch{raw((x - 4.f) / 0.15625f), raw((484.f - y) / 0.1171875f),
++                           static_cast<u8>(down ? 0xff : 0), true};
++}
++
+ void Touchscreen::Update()
+ {
+   if (const auto input = GetRxByteSpan(); !input.empty())
+@@ -64,6 +83,13 @@ void Touchscreen::Update()
+       .pressure = pad_status.triggerRight,
+   };
+ 
++  if (const HostTouch touch = s_host_touch; touch.set)
++  {
++    packet.x = touch.x;
++    packet.y = touch.y;
++    packet.pressure = touch.pressure;
++  }
++
+   packet.checksum = std::accumulate(&packet.lead_in, &packet.checksum, u8{0xaa});
+ 
+   WriteTxBytes(Common::AsU8Span(packet));
+diff --git a/Source/Core/Core/HW/Triforce/Touchscreen.h b/Source/Core/Core/HW/Triforce/Touchscreen.h
+index 1be3382572..9e8cf4dd0f 100644
+--- a/Source/Core/Core/HW/Triforce/Touchscreen.h
++++ b/Source/Core/Core/HW/Triforce/Touchscreen.h
+@@ -7,6 +7,9 @@
+ 
+ namespace Triforce
+ {
++// TriforceStation: where the host's player touches, for the first call on, in place of the pad's C-stick and trigger. In
++// the game's picture, 0 to 639 and 0 to 479; let go, the game's pointer still goes there.
++void SetHostTouch(float x, float y, bool down);
+ 
+ // The touchscreen input used by The Key of Avalon games.
+ class Touchscreen final : public SerialDevice
 diff --git a/Source/Core/Core/HW/Triforce/WheelForce.h b/Source/Core/Core/HW/Triforce/WheelForce.h
 new file mode 100644
 index 0000000000..9b36ffa25d

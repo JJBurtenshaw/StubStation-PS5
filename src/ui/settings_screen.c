@@ -395,7 +395,7 @@ static const Row LIBRARY[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(hide_unlicensed), SHOWN_HIDDEN, 2, 0},
 #elif defined(STATION_NON_GAMES) && defined(STATION_TRIFORCE)
     {NULL, "Hide non-working games and non-games",
-     "Games that can't be played here: The Key of Avalon (it needs a network of linked cabinets) and MAME sets Dolphin can't start; and sets that aren't games: firmware and update discs. On hides them (from every category and from search). A hidden game's Details says why. Nothing is deleted.",
+     "Games that can't be played here: MAME sets Dolphin can't start; and sets that aren't games: firmware and update discs. On hides them (from every category and from search). A hidden game's Details says why. Nothing is deleted.",
      K_TOGGLE, APPLY_NOW, SP_NONE, true, BOOL_FIELD(hide_unlicensed), SHOWN_HIDDEN, 2, 0},
 #elif defined(STATION_NON_GAMES)
     {NULL, "Hide non-games",

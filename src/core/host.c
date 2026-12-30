@@ -4801,6 +4801,20 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         const bool split = host_split_players(triforce_link_players(game_path)) > 1;
         const struct triforce_machine *const second = split ? dolphin2_retro_triforce_machine() : NULL;
         dolphin_retro_triforce_link(&second, split ? 1 : 0);
+        /* The Key of Avalon: its server is that second copy, hidden */
+        bool triforce_server(const char *path, char *set, size_t set_size, char *out, size_t size);
+        void dolphin_retro_triforce_server(const struct triforce_machine *server, const char *path);
+        char server_set[16], server[SwanStationPS5_PATH_MAX];
+        if (triforce_server(game_path, server_set, sizeof(server_set), server, sizeof(server)))
+        {
+            SwanStationPS5_log("host: the game's server (%s): %s", server_set, server[0] ? server : "not found");
+            if (!server[0])
+            {
+                snprintf(error, error_size, tr("The Key of Avalon needs its server's disc as well: %s.zip and its CHD, beside this game or in another games folder."), server_set);
+                return false;
+            }
+            dolphin_retro_triforce_server(dolphin2_retro_triforce_machine(), server);
+        }
         dolphin_retro_triforce_render_scale(pick >= 1 && pick <= 4 ? pick
                                             : split                ? (sh >= 2160 ? 3 : sh >= 1440 ? 2 : 2)
                                             : sh >= 2160           ? 4

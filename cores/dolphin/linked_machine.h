@@ -32,6 +32,7 @@ struct triforce_setup
   unsigned machine;  /* 1 for the second copy */
   unsigned machines; /* how many are linked */
   unsigned scale;
+  bool hidden; /* a game's server: nothing of it is seen, heard or played */
   retro_environment_t environment;
   retro_input_state_t input_state;
 };
@@ -69,6 +70,9 @@ struct triforce_machine
 RETRO_API const struct triforce_machine* retro_triforce_machine(void);
 /* before the game loads: the other machines; none for a single one */
 RETRO_API void retro_triforce_link(const struct triforce_machine* const* others, unsigned count);
+/* or, for a cabinet that needs a server (The Key of Avalon's clients), that machine and the server's disc: it runs beside
+ * the game, hidden */
+RETRO_API void retro_triforce_server(const struct triforce_machine* server, const char* path);
 
 #ifdef __cplusplus
 }

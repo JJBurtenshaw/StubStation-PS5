@@ -30,13 +30,15 @@ licensed under the [GPL-3.0](LICENSE).
 | **Racing** | F-Zero AX, F-Zero AX Monster Ride, Mario Kart Arcade GP, Mario Kart Arcade GP 2 |
 | **Football** | Virtua Striker 2002, Virtua Striker 4, Virtua Striker 4 Ver.2006 |
 | **Baseball** | Gekitou Pro Yakyuu |
+| **Card game** | The Key of Avalon 2.5, with its server's set |
 
 All eight play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
 the USA's is the one shown when there is one. [`docs/TRIFORCE.md`](docs/TRIFORCE.md) says which versions have been
 tried.
 
-The Key of Avalon doesn't play: it is a card game for a network of linked cabinets, and one alone waits for the others.
-Settings > Library > Hide non-working games and non-games, on at first, leaves it off the shelf.
+The Key of Avalon needs two sets, the player's cabinet (such as `avalnc25`) and its server (`avalns25`), each with its CHD.
+Start the cabinet's: the server runs by itself behind it. The game is in Japanese, and its one-player mode has three
+opponents played by the game.
 
 ## Highlights
 
@@ -142,7 +144,7 @@ year.
 |---|---|
 | Touchpad, or Insert coin in the game menu | Coin |
 | Options | Start |
-| Left stick | Wheel, or joystick |
+| Left stick | Wheel, or joystick; The Key of Avalon's pointer, Cross to touch |
 | R2 / L2 | Accelerator / brake |
 | Cross, Circle, Square, L1, R1, D-pad | The game's buttons, named on the game menu's Buttons page |
 | D-pad up / down, with **Enable Test Menu** on | The board's Test / Service button |
@@ -194,7 +196,7 @@ SYSTEM=triforce bash tools/station/build-one.sh   # dist/PPSA98664/ and dist/Tri
 
 ## Not done yet
 
-- The Key of Avalon, which needs its network of cabinets.
+- The Key of Avalon 2.0, whose server isn't in MAME, and The Key of Avalon with more than one player.
 - Player cards in Virtua Striker 4 Ver.2006, which refuses the blank card Dolphin gives it.
 
 ## Credits and licences

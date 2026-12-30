@@ -72,6 +72,7 @@
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/Triforce/FZeroAX.h"
 #include "Core/HW/Triforce/MarioKartGP.h"
+#include "Core/HW/Triforce/Touchscreen.h"
 #include "Core/HW/Triforce/WheelForce.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/Host.h"
@@ -135,6 +136,15 @@ std::string g_sys_dir = DOLPHIN_SYS_DIR; // Dolphin's own data (Data/Sys)
 unsigned g_machine;
 unsigned g_machines = 1;
 std::array<const triforce_machine*, TRIFORCE_MOST_MACHINES - 1> g_others{}; /* the first's: the rest of them */
+/* The Key of Avalon: a player's cabinet (a client) and the server it asks for, two machines and one player */
+std::string g_server_path; /* the first's: the second is its server, from this disc */
+bool g_hidden;             /* this one is the server: unseen, unheard, and nobody plays it */
+
+/* cabinets on a split screen, each its player's */
+bool split()
+{
+  return g_machines > 1 && !g_hidden && g_server_path.empty();
+}
 
 std::span<const triforce_machine* const> others()
 {
@@ -149,7 +159,9 @@ void say(const char* fmt, ...)
   vsnprintf(line, sizeof(line), fmt, args);
   va_end(args);
   char name[24] = "dolphin";
-  if (g_machines > 1)
+  if (g_hidden)
+    snprintf(name, sizeof(name), "dolphin, server");
+  else if (split())
     snprintf(name, sizeof(name), "dolphin, player %u", g_machine + 1);
   if (log_cb)
     log_cb(RETRO_LOG_INFO, "%s: %s\n", name, line);
@@ -351,15 +363,16 @@ constexpr Control STRIKER_4[] = {{"Short pass", PAD_BUTTON_A, CROSS},
 constexpr Control BASEBALL[] = {{"Button A", PAD_BUTTON_B, CROSS},
                                 {"Button B", PAD_BUTTON_A, CIRCLE},
                                 {"Gekitou", PAD_TRIGGER_L, SQUARE}};
-constexpr Control AVALON[] = {{"Touch the screen", GAS, R2},
-                              {"Switch 1", PAD_BUTTON_A, CROSS},
-                              {"Switch 2", PAD_BUTTON_B, CIRCLE}};
+constexpr Control AVALON[] = {{"Touch the screen", GAS, CROSS},
+                              {"Switch 1", PAD_BUTTON_A, SQUARE},
+                              {"Switch 2", PAD_BUTTON_B, TRIANGLE}};
 
 constexpr std::size_t MOST_CONTROLS = 5;
 std::span<const Control> g_controls;
 std::array<int, MOST_CONTROLS> g_map{};
 std::string g_map_file;
 bool g_drives;        // a steering wheel and pedals
+bool g_touches;       // a touchscreen
 bool g_stick_is_dpad; // the cabinet has a digital lever
 
 void buttons_defaults()
@@ -403,6 +416,7 @@ void buttons_load()
     break;
   case AMMediaboard::KeyOfAvalon:
     g_controls = AVALON;
+    g_touches = true;
     break;
   default:
     g_controls = STRIKER_2002;
@@ -430,7 +444,12 @@ void buttons_load()
 /* ---------------------------------------------------------------- the pads */
 
 std::mutex g_pads_mutex;
-std::array<GCPadStatus, PLAYERS> g_pads;
+std::array<GCPadStatus, PLAYERS> g_pads = [] {
+  std::array<GCPadStatus, PLAYERS> pads{};
+  for (GCPadStatus& pad : pads)
+    pad.stickX = pad.stickY = pad.substickX = pad.substickY = 0x80;
+  return pads;
+}();
 std::atomic<int> g_levers = -1; // a first start to be adjusted: its fields so far; -1: not that, or over
 int g_levers_from; // the field its adjustment is done from
 
@@ -519,9 +538,33 @@ u8 axis(int value)
   return static_cast<u8>(std::clamp((value + 32768) >> 8, 0, 255));
 }
 
+/* The Key of Avalon's touchscreen: the game draws a pointer where it was last touched. The left stick (or the D-pad, a
+ * little at a time) moves it, and the button touches there. */
+void touch(int x, int y, GCPadStatus* pad)
+{
+  static float at_x = 320.0f, at_y = 240.0f;
+  constexpr float MOST = 11.0f; /* pixels of the game's 640 in a field, the stick held over */
+  constexpr float DEAD = 0.12f;
+  const auto speed = [](int value) {
+    const float part = std::clamp(static_cast<float>(value) / 32767.0f, -1.0f, 1.0f);
+    const float over = std::max(std::abs(part) - DEAD, 0.0f) / (1.0f - DEAD);
+    return std::copysign(over * over * MOST, part);
+  };
+  const auto nudge = [pad](u16 less, u16 more) {
+    return ((pad->button & more) ? 2.0f : 0.0f) - ((pad->button & less) ? 2.0f : 0.0f);
+  };
+  at_x = std::clamp(at_x + speed(x) + nudge(PAD_BUTTON_LEFT, PAD_BUTTON_RIGHT), 4.0f, 636.0f);
+  at_y = std::clamp(at_y + speed(y) + nudge(PAD_BUTTON_UP, PAD_BUTTON_DOWN), 4.0f, 476.0f);
+  Triforce::SetHostTouch(at_x, at_y, pad->triggerRight >= 0x40);
+  /* (Start is the I/O board's "Debug On" switch) */
+  pad->button &= static_cast<u16>(~PAD_BUTTON_START);
+}
+
 /* (a linked machine's one player is its own controller, port + g_machine; the wheel is the first's) */
 void read_pads()
 {
+  if (g_hidden)
+    return; /* (pads at rest, as they started) */
   std::array<GCPadStatus, PLAYERS> pads{};
   bool coin = false;
   for (unsigned p = 0; p < (g_machines > 1 ? 1 : PLAYERS); ++p)
@@ -570,6 +613,9 @@ void read_pads()
     s.stickY = axis(-y);
     s.substickX = axis(stick(p, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_X));
     s.substickY = axis(-stick(p, RETRO_DEVICE_INDEX_ANALOG_RIGHT, RETRO_DEVICE_ID_ANALOG_Y));
+
+    if (g_touches && p == 0)
+      touch(x, y, &s);
 
     /* The cabinet's own buttons are the first pad's: Dolphin reads a coin there alone */
     coin |= pressed(p, RETRO_DEVICE_ID_JOYPAD_SELECT);
@@ -669,7 +715,7 @@ bool take_joined_frame(Vulkan::Host::Frame* joined)
 unsigned picture_width()
 {
   const unsigned height = 480 * g_scale;
-  return 640 * g_scale * g_machines + std::max(2u, height / 270) * (g_machines - 1);
+  return split() ? 640 * g_scale * g_machines + std::max(2u, height / 270) * (g_machines - 1) : 640 * g_scale;
 }
 
 void show_frame()
@@ -677,7 +723,7 @@ void show_frame()
   Vulkan::Host::Frame frame;
   const unsigned width = picture_width();
   const unsigned height = Vulkan::Host::GetFrameHeight();
-  if (!vk || !(g_machines > 1 ? take_joined_frame(&frame) : Vulkan::Host::TakeFrame(&frame)))
+  if (!vk || !(split() ? take_joined_frame(&frame) : Vulkan::Host::TakeFrame(&frame)))
   {
     video_cb(nullptr, width, height, 0);
     return;
@@ -717,7 +763,7 @@ void play_sound()
   bool any = take_sound(samples.data(), count) == count;
   if (!any)
     samples.fill(0);
-  if (!others().empty())
+  if (split())
   {
     /* the machines' sounds together, each a little lower so that they seldom reach the limit */
     static std::array<s32, 2 * 1024> sum;
@@ -1101,15 +1147,16 @@ void rumble_send(float level)
   const u16 strength = static_cast<u16>(std::min(g_force.rumble, 1.0f) * 65535.0f);
   if (rumble_cb && (strength || g_force.rumble_sent))
   {
-    rumble_cb(0, RETRO_RUMBLE_STRONG, strength);
-    rumble_cb(0, RETRO_RUMBLE_WEAK, strength / 2);
+    rumble_cb(g_machine, RETRO_RUMBLE_STRONG, strength);
+    rumble_cb(g_machine, RETRO_RUMBLE_WEAK, strength / 2);
   }
   g_force.rumble_sent = strength;
 }
 
 void force_off()
 {
-  plat_wheel_force(false, 0, 0, 0, 0, 0, 0);
+  if (g_machine == 0)
+    plat_wheel_force(false, 0, 0, 0, 0, 0, 0);
   rumble_send(0.0f);
 }
 
@@ -1149,8 +1196,11 @@ void force_frame()
   {
     const float spring = force.spring / 127.0f;
     level = std::max(level, std::abs(force.push) / 127.0f);
-    plat_wheel_force_most(static_cast<int>(std::min(spring * SPRING_MOST, 1.0f) * 255.0f), 255);
-    plat_wheel_force(true, part(spring * 2.0f), 0, part(force.friction / 127.0f), part(force.push / 127.0f), 0, 0);
+    if (g_machine == 0) /* (player 1 has the wheel; the others' controllers rumble) */
+    {
+      plat_wheel_force_most(static_cast<int>(std::min(spring * SPRING_MOST, 1.0f) * 255.0f), 255);
+      plat_wheel_force(true, part(spring * 2.0f), 0, part(force.friction / 127.0f), part(force.push / 127.0f), 0, 0);
+    }
   }
   g_force.push = force.push;
   rumble_send(level);
@@ -1427,8 +1477,9 @@ static void start_dolphin()
     saves = DOLPHIN_DATA_ROOT;
   File::SetSysDirectory(g_sys_dir);
   /* each linked machine has its own: a cabinet's settings and records are its board's */
-  UICommon::SetUserDirectory(std::string(saves) + (g_machines > 1 ? "/dolphin-player" + std::to_string(g_machine + 1) + "/" :
-                                                                    "/dolphin/"));
+  UICommon::SetUserDirectory(std::string(saves) + (g_hidden ? "/dolphin-server/" :
+                                                       split()  ? "/dolphin-player" + std::to_string(g_machine + 1) + "/" :
+                                                                  "/dolphin/"));
   UICommon::CreateDirectories();
 
   Common::RegisterMsgAlertHandler(on_alert);
@@ -1465,7 +1516,7 @@ bool retro_load_game(const retro_game_info* game)
   if (!game || !game->path || !open_game(game->path))
     return false;
 
-  if (g_machines > 1 && std::get<BootParameters::Disc>(g_boot->parameters).volume->GetGameID() != "GNLE82")
+  if (split() && std::get<BootParameters::Disc>(g_boot->parameters).volume->GetGameID() != "GNLE82")
   {
     say("not a game known to link: %s", std::get<BootParameters::Disc>(g_boot->parameters).volume->GetGameID().c_str());
     show_message("Split screen is for Mario Kart Arcade GP 2 (USA) so far: turn it off for this disc in Settings > Controls.", 600);
@@ -1474,7 +1525,9 @@ bool retro_load_game(const retro_game_info* game)
   }
   for (unsigned i = 1; i < g_machines; ++i)
   {
-    const triforce_setup setup = {game->path, g_sys_dir.c_str(), i, g_machines, g_scale, environ_cb, input_state_cb};
+    const bool server = !g_server_path.empty();
+    const triforce_setup setup = {server ? g_server_path.c_str() : game->path, g_sys_dir.c_str(), i, g_machines,
+                                  server ? 1 : g_scale, server, environ_cb, input_state_cb};
     if (!g_others[i - 1]->load(&setup))
     {
       g_boot.reset();
@@ -1539,7 +1592,7 @@ static bool open_game(const char* path)
   retro_rumble_interface rumble{};
   rumble_cb = environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble) ? rumble.set_rumble_state : nullptr;
 
-  if (g_machines > 1)
+  if (split())
     Triforce::SetMarioKartGP2Link(g_machine + 1, g_machines);
   return true;
 }
@@ -1647,7 +1700,7 @@ void retro_run(void)
     adjustment_field();
     finished = run_field();
   }
-  force_frame(); /* (the first machine's alone: player 1 has the wheel) */
+  force_frame();
   show_frame();
   after_fields(finished);
   for (const triforce_machine* const other : others())
@@ -1752,6 +1805,13 @@ void retro_triforce_link(const struct triforce_machine* const* machines, unsigne
   std::copy_n(machines, count, g_others.begin());
   g_machine = 0;
   g_machines = count + 1;
+  g_server_path.clear();
+}
+
+void retro_triforce_server(const struct triforce_machine* server, const char* path)
+{
+  retro_triforce_link(&server, 1);
+  g_server_path = path;
 }
 
 /* This copy of the core as one of the others, which the first drives */
@@ -1763,6 +1823,7 @@ const struct triforce_machine* retro_triforce_machine(void)
             g_machine = setup->machine;
             g_machines = setup->machines;
             g_scale = setup->scale;
+            g_hidden = setup->hidden;
             g_sys_dir = setup->sys_dir;
             input_state_cb = setup->input_state;
             retro_set_environment(setup->environment);
@@ -1803,7 +1864,12 @@ const struct triforce_machine* retro_triforce_machine(void)
             return true;
           },
       .sound = take_sound,
-      .account = after_fields,
+      .account =
+          [](bool finished) {
+            if (!g_hidden)
+              force_frame();
+            after_fields(finished);
+          },
       .take_fault = EMM::TakeFault,
   };
   return &machine;

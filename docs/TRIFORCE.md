@@ -52,8 +52,11 @@ Dolphin has it for the console's F-Zero (`CPUThread`). Its cabin is on a CyCraft
 network: it waits for it as it starts ("Searching cycraft") and for the seat belt before each race. A patch of the game
 (`Data/Sys/GameSettings/GHAE6E.ini`) answers in its place, always ready, with the belt fastened.
 
-The Key of Avalon's sets are off the shelf unless Settings > Library > Hide non-working games and non-games is set to
-show them.
+**The Key of Avalon 2.5** (`avalnc25` with `avalns25`), on the same PC (0.1.21), its two boards in one program: the
+player's cabinet finds its server, takes a coin and a blank IC card, deals a deck in place of the cards nobody put in, and
+plays, with the pointer: the character, the name, the lessons, a card, a move on the board; and, as two programs, the start
+of a match against three of the game's own players. No match was played to its end. The other versions with both sets in
+MAME (1.0, 1.2, 1.3) start the same way and haven't been tried; 2.0 has no server in MAME, and stays off the shelf.
 
 From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
 made-up MAME-style set, in a folder with a space in its name.
@@ -186,6 +189,17 @@ seconds has a line for each player with how long a field took its emulated CPU's
 On a PC (4 processor cores, the Vulkan driver a software one): both cabinets find each other, take a coin each, choose
 class, characters and a course together, race on one track until the time is up, and go through the results to
 "Continue?". Not tried on a console yet.
+
+## The Key of Avalon: a cabinet and its server
+
+A player's cabinet (a set `avalnc...`, `avalonc...`) does nothing without the server of its version (`avalns...`,
+`avalons...`), which in an arcade ran the big screen for up to four of them. The player starts the client's set;
+`triforce_server` (`src/core/triforce_games.c`) finds the server's zip beside it or in a games folder, and the second copy
+of Dolphin runs it hidden: at 1x, unseen, unheard, its pads at rest, its board's saves in `saves/dolphin-server`. The
+server shows only its demo while one player plays the game's own opponents. Each reads its whole disc into memory, 772 MB.
+
+The touchscreen (`HW/Triforce/Touchscreen.cpp`) gets the pointer the core moves with the left stick and the D-pad
+(`touch`). Start isn't passed on: on this board it is a "Debug On" switch.
 
 ## A game that stands still
 

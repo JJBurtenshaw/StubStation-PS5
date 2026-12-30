@@ -89,6 +89,54 @@ int arcade_sets_of(const char *name, char *out, size_t size)
     return find(name, &image) ? 0 : -1;
 }
 
+/* The Key of Avalon: a player's cabinet (a client) does nothing without the server of the same version, a set of its own
+ * (avalnc25a: avalns25a, avaloncf: avalonsf). False for any other game, and for a client whose server isn't in MAME. */
+static bool server_set(const TriforceGame *g, char *out, size_t size)
+{
+    if (strncmp(g->version, "client", 6) || strlen(g->name) >= size)
+        return false;
+    str_copy(out, size, g->name);
+    char *c = strchr(out, 'c');
+    if (!c)
+        return false;
+    *c = 's';
+    return by_set(out, strlen(out)) != NULL;
+}
+
+/* The server's zip for a game that needs one to run beside it: false when it needs none. `set` is its name, `out` its
+ * path, empty when it isn't beside the game nor in a games folder (any revision of the version does: the parent's). */
+bool triforce_server(const char *path, char *set, size_t set_size, char *out, size_t size)
+{
+    const char *game_folder(int index); /* src/main.c */
+    bool image;
+    const TriforceGame *g = find(path, &image);
+    out[0] = '\0';
+    if (!g || image || !server_set(g, set, set_size))
+        return false;
+    const TriforceGame *const server = by_set(set, strlen(set));
+    char beside[SwanStationPS5_PATH_MAX];
+    str_copy(beside, sizeof(beside), path);
+    char *slash = strrchr(beside, '/');
+    if (slash)
+        *slash = '\0';
+    for (size_t i = 0; i < sizeof(GAMES) / sizeof(GAMES[0]) + 1; ++i)
+    {
+        /* its own revision first, then the others of the title */
+        const TriforceGame *const s = i ? &GAMES[i - 1] : server;
+        if (strcmp(s->title, server->title) || strncmp(s->version, "server", 6))
+            continue;
+        const char *folder = slash ? beside : NULL;
+        for (int f = 0; folder; folder = game_folder(f++))
+        {
+            snprintf(out, size, "%s/%s.zip", folder, s->name);
+            if (path_exists(out))
+                return true;
+        }
+    }
+    out[0] = '\0';
+    return true;
+}
+
 bool arcade_game_info(const char *path, ArcadeGame *out)
 {
     bool image;
@@ -125,9 +173,13 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     }
     else if (strstr(g->title, "Avalon"))
     {
-        out->non_game = true;
+        char server[16];
+        out->non_game = !server_set(g, server, sizeof(server));
         str_copy(out->about, sizeof(out->about),
-                 "A card game for linked cabinets: one alone waits for the others.");
+                 !strncmp(g->version, "server", 6)
+                     ? "The server the cabinets ask for: it runs by itself behind the client's set, the one to start."
+                     : out->non_game ? "A card game for linked cabinets: one alone waits for the others."
+                                     : "It needs its server's set too (avalns25 for avalnc25), which runs behind it.");
     }
     return true;
 }
