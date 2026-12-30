@@ -328,6 +328,11 @@ the software renderer's.
 Netchuu! Pro Baseball 2002's menus had white gaps between the parts of their pictures, for the same reason as the lines, and the
 same `roundSprite: 2` from 0.3.23. The grey stripes on its match ticket are the game's own.
 
+Its loading dropped frames (40 to 190 ms each on a PS5, with nothing in the log to blame). The board's drive is instant in
+PCSX2X6, so the game takes 2 MB of its CD in a frame, and the CHD's LZMA was unpacked on the CPU thread as it asked. From 0.3.24
+`ChdReadAhead` (`ACATA_IO_CHD.cpp`) unpacks a CHD on four threads of its own: whole if it fits in 512 MB, else 32 MB ahead of the
+game. A long frame's "the disc waited for" now counts what is left. On a PC the worst frame's reading went from 154 ms to 7.
+
 ## Taiko Drum Master 7
 
 NM00023 ran at 37 frames a second on the PS5, then 17. The game brightens each finished picture through a colour table, a 64x32

@@ -967,28 +967,324 @@ index 01499c0..5d85cc9 100644
  		Console.WriteLn("%s CHD", __FUNCTION__);
  		CHD.Close();
 diff --git a/pcsx2/DEV9/ACATA_IO_CHD.cpp b/pcsx2/DEV9/ACATA_IO_CHD.cpp
-index 155f3be..fc1ab90 100644
+index 155f3be..09cfba6 100644
 --- a/pcsx2/DEV9/ACATA_IO_CHD.cpp
 +++ b/pcsx2/DEV9/ACATA_IO_CHD.cpp
-@@ -1,6 +1,8 @@
+@@ -1,7 +1,279 @@
  #include "ACATA_IO_CHD.h"
 +#include "CDVD/ChdFileReader.h"
  #include "common/StringUtil.h"
  #include "common/Console.h"
++#include "common/FileSystem.h"
++#include "common/Threading.h"
 +#include <algorithm>
++#include <condition_variable>
  #include <cstring>
++#include <deque>
++#include <mutex>
++#include <thread>
++#include <unordered_map>
++#ifdef PCSX2X6_LIBRETRO
++#include "FrameCosts.h"
++#endif
++
++// SystemStation: a CHD's file, open once for all who read it: the host keeps a network share's files in memory by open file
++class ChdSharedFile
++{
++public:
++    static std::shared_ptr<ChdSharedFile> Open(const std::string& path)
++    {
++        auto file = std::make_shared<ChdSharedFile>();
++        file->m_file = FileSystem::OpenManagedCFile(path.c_str(), "rb");
++        if (!file->m_file)
++            return nullptr;
++        const s64 size = FileSystem::FSize64(file->m_file.get());
++        if (size <= 0)
++            return nullptr;
++        file->m_size = static_cast<u64>(size);
++        return file;
++    }
++
++    u64 Size() const { return m_size; }
++
++    size_t Read(u64 at, void* dst, size_t size)
++    {
++        std::lock_guard lock(m_mutex);
++        if (FileSystem::FSeek64(m_file.get(), static_cast<s64>(at), SEEK_SET) != 0)
++            return 0;
++        return std::fread(dst, 1, size, m_file.get());
++    }
++
++    // A CHD reader of its own on the file; chd_close closes it
++    static chd_file* OpenChd(const std::shared_ptr<ChdSharedFile>& file, chd_error* error)
++    {
++        View* const view = new View;
++        view->file = file;
++        view->core.argp = view;
++        view->core.fsize = [](core_file* f) -> uint64_t { return Of(f)->file->Size(); };
++        view->core.fread = [](void* dst, size_t size, size_t count, core_file* f) -> size_t {
++            return size ? Of(f)->Read(static_cast<u8*>(dst), size * count) / size : 0;
++        };
++        view->core.fclose = [](core_file* f) -> int { delete Of(f); return 0; };
++        view->core.fseek = [](core_file* f, int64_t offset, int whence) -> int {
++            View* const v = Of(f);
++            v->pos = offset + (whence == SEEK_CUR ? v->pos : whence == SEEK_END ? static_cast<s64>(v->file->Size()) : 0);
++            return 0;
++        };
++        chd_file* chd = nullptr;
++        *error = chd_open_core_file(&view->core, CHD_OPEN_READ, nullptr, &chd);
++        return *error == CHDERR_NONE ? chd : nullptr;
++    }
++
++private:
++    struct View
++    {
++        static constexpr u32 BUFFER = 64 * 1024;
++        core_file core = {};
++        std::shared_ptr<ChdSharedFile> file;
++        s64 pos = 0;
++        std::vector<u8> buffer; // hunks are small and mostly read in order
++        u64 buffer_at = 0;
++
++        size_t Read(u8* dst, size_t size)
++        {
++            size_t done = 0;
++            while (done < size)
++            {
++                const u64 at = static_cast<u64>(pos);
++                if (at < buffer_at || at >= buffer_at + buffer.size())
++                {
++                    buffer_at = at;
++                    buffer.resize(BUFFER);
++                    buffer.resize(file->Read(at, buffer.data(), BUFFER));
++                    if (buffer.empty())
++                        break;
++                }
++                const size_t part = std::min<size_t>(size - done, buffer_at + buffer.size() - at);
++                std::memcpy(dst + done, buffer.data() + (at - buffer_at), part);
++                done += part;
++                pos += part;
++            }
++            return done;
++        }
++    };
++    static View* Of(core_file* f) { return static_cast<View*>(f->argp); }
++
++    FileSystem::ManagedCFilePtr m_file;
++    u64 m_size = 0;
++    std::mutex m_mutex;
++};
++
++// SystemStation: the CHD unpacked ahead of the game by threads of its own. The board's drive is instant here, so a game that
++// loads takes 2 MB in a frame, and unpacking LZMA on the CPU thread as it asked took 100 ms and more (Netchuu! Pro Baseball
++// 2002). A disc that fits in MEMORY is unpacked whole, from the start and then from wherever the game reads; of a larger one
++// (a DVD, a hard disk) the AHEAD bytes after the last read, with the oldest given up.
++class ChdReadAhead
++{
++public:
++    ChdReadAhead(const std::shared_ptr<ChdSharedFile>& file, const chd_header* header)
++        : m_hunk_size(header->hunkbytes)
++        , m_hunks(header->totalhunks)
++        , m_chunk_hunks(std::max(1u, CHUNK / header->hunkbytes))
++        , m_chunks((header->totalhunks + m_chunk_hunks - 1) / m_chunk_hunks)
++        , m_capacity(std::max<u32>(8, static_cast<u32>(MEMORY / (static_cast<u64>(m_chunk_hunks) * m_hunk_size))))
++        , m_ahead(std::max<u32>(4, static_cast<u32>(AHEAD / (static_cast<u64>(m_chunk_hunks) * m_hunk_size))))
++        , m_whole(m_chunks <= m_capacity)
++    {
++        // each has a map of the hunks: 240 MB for an 80 GB hard disk, so there's one for those
++        const u32 threads = m_hunks > MANY_HUNKS ? 1 : THREADS;
++        for (u32 i = 0; i < threads; i++)
++            m_threads.emplace_back([this, file] { Work(file); });
++    }
++
++    ~ChdReadAhead()
++    {
++        {
++            std::lock_guard lock(m_mutex);
++            m_stop = true;
++        }
++        m_work.notify_all();
++        for (std::thread& thread : m_threads)
++            thread.join();
++    }
++
++    // False if it has to be read the plain way
++    bool Read(u32 hunk, u8* dst)
++    {
++        const u32 chunk = hunk / m_chunk_hunks;
++        std::unique_lock lock(m_mutex);
++        if (m_working == 0 || hunk >= m_hunks) // none has opened it yet, or none could
++            return false;
++        if (chunk != m_cursor)
++        {
++            if (chunk < m_cursor || chunk > m_next)
++                m_next = chunk;
++            m_cursor = chunk;
++            m_work.notify_all();
++        }
++        auto found = m_ready.find(chunk);
++        if (found == m_ready.end() || !found->second.done)
++        {
++#ifdef PCSX2X6_LIBRETRO
++            const FrameCosts::Timer frame_cost(FrameCosts::disc);
++#endif
++            if (found == m_ready.end())
++            {
++                m_next = chunk;
++                m_work.notify_all();
++            }
++            m_done.wait(lock, [&] {
++                found = m_ready.find(chunk);
++                return found != m_ready.end() && found->second.done;
++            });
++        }
++        if (found->second.data.empty())
++            return false;
++        std::memcpy(dst, found->second.data.data() + static_cast<size_t>(hunk % m_chunk_hunks) * m_hunk_size, m_hunk_size);
++        return true;
++    }
++
++private:
++    static constexpr u32 THREADS = 4;
++    static constexpr u32 MANY_HUNKS = 4 * 1024 * 1024; // 16 GB
++    static constexpr u32 CHUNK = 64 * 1024;
++    static constexpr u64 MEMORY = 512ull * 1024 * 1024;
++    static constexpr u64 AHEAD = 32ull * 1024 * 1024;
++
++    struct Chunk
++    {
++        std::vector<u8> data; // empty once done: it can't be read
++        bool done = false;
++    };
++
++    // The next to unpack, or m_chunks for none. With the lock held
++    u32 Next()
++    {
++        if (m_whole)
++        {
++            if (m_ready.size() >= m_chunks)
++                return m_chunks;
++            for (u32 i = 0; i < m_chunks; i++, m_next++)
++            {
++                if (m_next >= m_chunks)
++                    m_next = 0;
++                if (!m_ready.contains(m_next))
++                    return m_next++;
++            }
++            return m_chunks;
++        }
++        for (const u32 end = std::min(m_chunks, m_cursor + m_ahead); m_next < end; m_next++)
++        {
++            if (!m_ready.contains(m_next))
++                return m_next++;
++        }
++        return m_chunks;
++    }
++
++    void Work(const std::shared_ptr<ChdSharedFile>& file)
++    {
++        Threading::SetNameOfCurrentThread("CHD Decompress");
++        chd_error error;
++        chd_file* const chd = ChdSharedFile::OpenChd(file, &error);
++        if (!chd)
++            return;
++        std::unique_lock lock(m_mutex);
++        m_working++;
++        while (!m_stop)
++        {
++            const u32 chunk = Next();
++            if (chunk >= m_chunks)
++            {
++                m_work.wait(lock);
++                continue;
++            }
++            m_ready[chunk];
++            lock.unlock();
++
++            const u32 first = chunk * m_chunk_hunks;
++            const u32 count = std::min(m_chunk_hunks, m_hunks - first);
++            std::vector<u8> data(static_cast<size_t>(count) * m_hunk_size);
++            for (u32 i = 0; i < count; i++)
++            {
++                if (chd_read(chd, first + i, data.data() + static_cast<size_t>(i) * m_hunk_size) != CHDERR_NONE)
++                {
++                    data.clear();
++                    break;
++                }
++            }
++
++            lock.lock();
++            Chunk& ready = m_ready[chunk];
++            ready.data = std::move(data);
++            ready.done = true;
++            m_order.push_back(chunk);
++            // the oldest given up, but not what the game is at or about to read
++            for (size_t tries = m_order.size(); m_order.size() > m_capacity && tries > 0; tries--)
++            {
++                const u32 oldest = m_order.front();
++                m_order.pop_front();
++                if (oldest >= m_cursor && oldest < m_cursor + m_ahead)
++                    m_order.push_back(oldest);
++                else
++                    m_ready.erase(oldest);
++            }
++            m_done.notify_all();
++        }
++        lock.unlock();
++        chd_close(chd);
++    }
++
++    const u32 m_hunk_size, m_hunks, m_chunk_hunks, m_chunks, m_capacity, m_ahead;
++    const bool m_whole;
++
++    std::mutex m_mutex;
++    std::condition_variable m_work, m_done;
++    std::unordered_map<u32, Chunk> m_ready; // and those being unpacked
++    std::deque<u32> m_order; // those done, the oldest first
++    u32 m_cursor = 0; // where the game last read
++    u32 m_next = 0;
++    u32 m_working = 0; // threads that could open it
++    bool m_stop = false;
++    std::vector<std::thread> m_threads;
++};
  
  ChdImage::ChdImage() = default;
-@@ -48,6 +50,8 @@ bool ChdImage::Open(const std::string& path)
+ 
+@@ -14,9 +286,12 @@ bool ChdImage::Open(const std::string& path)
+ {
+     Close();
+ 
+-    chd_error err = chd_open(path.c_str(), CHD_OPEN_READ, nullptr, &m_chd);
++    chd_error err = CHDERR_FILE_NOT_FOUND;
++    const std::shared_ptr<ChdSharedFile> file = ChdSharedFile::Open(path);
++    if (file)
++        m_chd = ChdSharedFile::OpenChd(file, &err);
+ 
+-    if (err != CHDERR_NONE) {
++    if (!m_chd) {
+         Console.ErrorFmt("{} failed to open CHD: {}", __FUNCTION__, (int)err);
+         return false;
+     }
+@@ -48,6 +323,10 @@ bool ChdImage::Open(const std::string& path)
          m_frameDataOffset = DetectCdDataOffset();
  
      m_hunkBuffer.resize(m_hunkSize);
 +    if (m_unitBytes == 512)
 +        DetectRawFrames();
++
++    m_ahead = std::make_unique<ChdReadAhead>(file, hdr);
  
      DevCon.WriteLnFmt("{}: opened ok (unit {}, data offset {})", __FUNCTION__, m_unitBytes, m_frameDataOffset);
      return true;
-@@ -68,6 +72,8 @@ void ChdImage::Close()
+@@ -55,6 +334,7 @@ bool ChdImage::Open(const std::string& path)
+ 
+ void ChdImage::Close()
+ {
++    m_ahead.reset();
+     if (m_chd)
+     {
+         chd_close(m_chd);
+@@ -68,6 +348,8 @@ void ChdImage::Close()
      m_hunkSize = 0;
      m_unitBytes = 0;
      m_frameDataOffset = 0;
@@ -997,7 +1293,7 @@ index 155f3be..fc1ab90 100644
      m_totalUnits = 0;
  
      m_type = ACMEDIATYPE::ACUNK;
-@@ -85,6 +91,8 @@ ACMEDIATYPE ChdImage::GetType() const
+@@ -85,6 +367,8 @@ ACMEDIATYPE ChdImage::GetType() const
  
  u32 ChdImage::GetSectorSize() const
  {
@@ -1006,7 +1302,7 @@ index 155f3be..fc1ab90 100644
      // MAME CD CHDs: libchdr CD codecs already extract user data (2048) from raw sectors
      if (m_unitBytes == 2448 || m_unitBytes == 2352)
          return 2048;
-@@ -117,6 +125,38 @@ u32 ChdImage::DetectCdDataOffset()
+@@ -117,11 +401,50 @@ u32 ChdImage::DetectCdDataOffset()
      return 0;
  }
  
@@ -1045,7 +1341,19 @@ index 155f3be..fc1ab90 100644
  bool ChdImage::ReadHunk(u32 hunk)
  {
      if (hunk == m_cachedHunk)
-@@ -142,6 +182,14 @@ bool ChdImage::ReadSector(u64 lba, void* buffer)
+         return true;
+ 
++    if (m_ahead && m_ahead->Read(hunk, m_hunkBuffer.data()))
++    {
++        m_cachedHunk = hunk;
++        return true;
++    }
++
++    m_cachedHunk = UINT32_MAX; // the buffer is written to even if it fails
+     chd_error err =
+         chd_read(m_chd,
+                  hunk,
+@@ -142,6 +465,14 @@ bool ChdImage::ReadSector(u64 lba, void* buffer)
      if (lba >= m_totalUnits)
          return false;
  
@@ -1060,7 +1368,7 @@ index 155f3be..fc1ab90 100644
      const u64 byteOffset = lba * m_unitBytes;
  
      const u32 hunk =
-@@ -173,7 +221,7 @@ bool ChdImage::ReadSectors(u64 lba,
+@@ -173,7 +504,7 @@ bool ChdImage::ReadSectors(u64 lba,
                             void* buffer)
  {
      u8* dst = static_cast<u8*>(buffer);
@@ -1070,10 +1378,27 @@ index 155f3be..fc1ab90 100644
      for (u32 i = 0; i < count; i++)
      {
 diff --git a/pcsx2/DEV9/ACATA_IO_CHD.h b/pcsx2/DEV9/ACATA_IO_CHD.h
-index 1b0ef2c..fa14992 100644
+index 1b0ef2c..8c61693 100644
 --- a/pcsx2/DEV9/ACATA_IO_CHD.h
 +++ b/pcsx2/DEV9/ACATA_IO_CHD.h
-@@ -37,6 +37,8 @@ public:
+@@ -3,6 +3,7 @@
+ #include "common/ARCADE.h"
+ #include "ACATA.h"
+ #include <cstdint>
++#include <memory>
+ #include <string>
+ #include <vector>
+ 
+@@ -11,6 +12,8 @@ extern "C"
+ #include <libchdr/chd.h>
+ }
+ 
++class ChdReadAhead;
++
+ class ChdImage
+ {
+ public:
+@@ -37,9 +40,12 @@ public:
  
  private:
      bool ReadHunk(u32 hunk);
@@ -1082,7 +1407,11 @@ index 1b0ef2c..fa14992 100644
      u32 DetectCdDataOffset();
  
      chd_file* m_chd = nullptr;
-@@ -47,6 +49,9 @@ private:
++    std::unique_ptr<ChdReadAhead> m_ahead; // SystemStation
+ 
+     ACMEDIATYPE m_type = ACMEDIATYPE::ACUNK;
+ 
+@@ -47,6 +53,9 @@ private:
      u32 m_unitBytes = 0;
      u32 m_frameDataOffset = 0;  // where the 2048-byte payload sits inside a raw CD frame
  
