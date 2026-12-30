@@ -23,7 +23,7 @@
 #define SwanStationPS5_TITLE "SystemStation"           /* what is shown on screen */
 #define SwanStationPS5_TITLE_ID "PPSA97246"            /* also in systems/system246/sce_sys/param.json */
 #define SwanStationPS5_DATA_ROOT "/data/SystemStation" /* the data folder on the PS5 */
-#define SwanStationPS5_VERSION "0.3.20" STATION_RC_SUFFIX
+#define SwanStationPS5_VERSION "0.3.21" STATION_RC_SUFFIX
 #define STATION_VRR 1 /* 120 Hz and VRR: the game's frames by its own clock (src/main.c, clock_wait) */
 #define STATION_SYSTEM_NAME "System 246"               /* the system, in the interface's texts */
 #if defined(STATION_PCSX2X6)

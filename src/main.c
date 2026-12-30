@@ -373,6 +373,31 @@ static void game_map_load(const Game *g)
     SwanStationPS5_log("buttons: %s has its own (%s)", game_map_id, line);
 }
 
+#if defined(STATION_SYSTEM246)
+static void game_map_keep(void);
+
+/* Battle Gear 3 and Tuned had their pedals the wrong way round until 0.3.21: L2 and R2 swapped on the Buttons page to put
+ * them right are swapped back, once for each game (a line "<id>_pedals=1" says it is done) */
+static void game_map_pedals(void)
+{
+    if (strncmp(game_map_id, "NM00010", 7) != 0 && strncmp(game_map_id, "NM00015", 7) != 0)
+        return;
+    char path[SwanStationPS5_PATH_MAX], key[sizeof(game_map_id) + 8], line[16];
+    game_map_file(path, sizeof(path));
+    snprintf(key, sizeof(key), "%s_pedals", game_map_id);
+    if (config_peek_string(path, key, line, sizeof(line)) && line[0])
+        return;
+    if (game_map_on && game_map[BTN_L2] == BTN_R2 && game_map[BTN_R2] == BTN_L2)
+    {
+        game_map[BTN_L2] = BTN_L2;
+        game_map[BTN_R2] = BTN_R2;
+        SwanStationPS5_log("buttons: %s: the pedals swapped back, the game has them right now", game_map_id);
+        game_map_keep();
+    }
+    game_line_keep(path, key, "1");
+}
+#endif
+
 static void game_map_keep(void)
 {
     char path[SwanStationPS5_PATH_MAX], line[128];
@@ -4121,6 +4146,9 @@ void app_start_game(int index, bool resume)
 #endif
 #if defined(STATION_GAME_BUTTONS)
     game_map_load(g);
+#if defined(STATION_SYSTEM246)
+    game_map_pedals();
+#endif
 #endif
     bool translated = play_prepare_patch(g);
     play_rewind_reset();

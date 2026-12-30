@@ -345,6 +345,10 @@ Tuned stopped at "RACK ERROR!!" on a PS5 with a System 256 BIOS. PCSX2X6's compa
 0.3.20 the core starts NM00010 and NM00015 with a System 246 BIOS from the same folder, and says so when there is none; the
 other games go on as before.
 
+Tuned then ran, with its gas and brake swapped: PCSX2X6 gives every driving game the accelerator first. From 0.3.21 these two
+get the brake first (they share an I/O board; only Tuned was seen). A swap of L2 and R2 kept from the Buttons page is undone
+once.
+
 ## Artwork
 
 Jonathan's three pictures are in `systems/system246/art/` (`systemstation-logo-source.png`, `-background-source.png`,

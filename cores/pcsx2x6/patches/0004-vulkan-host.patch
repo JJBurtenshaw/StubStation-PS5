@@ -1083,7 +1083,7 @@ index 1b0ef2c..fa14992 100644
  
      std::vector<u8> m_hunkBuffer;
 diff --git a/pcsx2/DEV9/ACJV.cpp b/pcsx2/DEV9/ACJV.cpp
-index bf68f37..7738b1f 100644
+index bf68f37..069dc00 100644
 --- a/pcsx2/DEV9/ACJV.cpp
 +++ b/pcsx2/DEV9/ACJV.cpp
 @@ -834,6 +834,14 @@ void ACJV::SetTouchPressed(bool pressed) { m_touchPressed = pressed; }
@@ -1113,6 +1113,18 @@ index bf68f37..7738b1f 100644
  	const float cx = (mdx < 0.0f) ? 0.0f : (mdx > 1.0f ? 1.0f : mdx);
  	const float cy = (mdy < 0.0f) ? 0.0f : (mdy > 1.0f ? 1.0f : mdy);
  	m_jvsScreenPosX[0] = std::min<u16>(static_cast<u16>(cx * 0xFFFF), 0xFFFE);
+@@ -902,8 +911,9 @@ static void UpdateWheelChannels()
+ 	else
+ 		m_jvsWheelChannels[0] = static_cast<u16>((steer * 0.5f + 0.5f) * 0xFFFF);             // standard JVS: unsigned 16-bit, center 0x8000
+ 	const float pedalMax = isWangan ? 32767.0f : static_cast<float>(0xFFFF); // Wangan pedals use the 0..0x7FFF half (else they wrap)
+-	m_jvsWheelChannels[1] = static_cast<u16>(std::clamp(m_wheelGas,   0.0f, 1.0f) * pedalMax); // accelerator
+-	m_jvsWheelChannels[2] = static_cast<u16>(std::clamp(m_wheelBrake, 0.0f, 1.0f) * pedalMax); // brake
++	// SystemStation: Battle Gear 3's brake is the first pedal and its accelerator the second (Tuned, seen on a PS5)
++	m_jvsWheelChannels[isBG3 ? 2 : 1] = static_cast<u16>(std::clamp(m_wheelGas,   0.0f, 1.0f) * pedalMax); // accelerator
++	m_jvsWheelChannels[isBG3 ? 1 : 2] = static_cast<u16>(std::clamp(m_wheelBrake, 0.0f, 1.0f) * pedalMax); // brake
+ }
+ 
+ void do_jvs_packet(const u8* input, u8* output) {
 diff --git a/pcsx2/DEV9/ACJV.h b/pcsx2/DEV9/ACJV.h
 index 5b399c4..9f4d5b1 100644
 --- a/pcsx2/DEV9/ACJV.h
