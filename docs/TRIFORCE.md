@@ -128,7 +128,7 @@ D-pad up); the games start without it.
 
 **F-Zero AX** and its **Monster Ride** say "Motor Initializing." at each start, which is run at full speed. The first
 time, they then wait for their wheel and pedals to be adjusted: the app does it since 0.1.16 (`levers_moved` in the
-core). It keeps this in its backup memory (`saves/dolphin/Triforce`).
+core), since 0.1.20 not before that check is over, however long it takes. It keeps this in its backup memory (`saves/dolphin/Triforce`).
 
 `GameSettings` in the app's `dolphin-sys` holds what Dolphin sets for each Triforce game (F-Zero AX needs FPRF).
 
@@ -138,6 +138,24 @@ F-Zero AX turns its wheel's motor for 45 seconds at each start ("Motor Initializ
 60 down while it looks for other cabinets. `dolphin_libretro.cpp` (`in_checks`) runs these at full speed, as many fields
 in a frame of the app as fit: until F-Zero AX gives its wheel back to the player (command 7,
 `HW/Triforce/FZeroAX.cpp`), and until Mario Kart draws more than its checks do. The log says how long they took.
+
+## The wheel's motor and the rumble
+
+The driving games send what they want of the wheel's motor over the board's serial port. The patch keeps the last request
+(`HW/Triforce/WheelForce.h`), and `force_frame` in `dolphin_libretro.cpp` gives it to the G29 (`plat_wheel_force`) and the
+controller each frame. What they send, recorded in races on a PC:
+
+- **F-Zero AX** (`FZeroAX.cpp`): command 4, a force around 0x80, one for each picture it draws; below 0x80 is to the
+  right, as its motor check at the start shows. It is always against the turn, 0x33 either way at most in the races
+  tried (64 is taken as the motor's full force), and drops at once as the machine hits a wall. Command 0 turns the motor
+  on and off. There is no message for a hit, so the controller rumbles on such a drop (12 or more), unless the stick or
+  the wheel moved just before. The motor's check at the start isn't passed on.
+- **Mario Kart Arcade GP and GP 2** (`MarioKartGP.cpp`): a spring (0 to 127), a friction (0 to 127) and a push (-127 to
+  127), each field. In races they ask for 40 and 30. The push is +-88 for two fields at a hit, and goes between -127 and
+  127 every two fields on GP 2's rough ground. The controller rumbles with the push, faded out over some 12 frames.
+
+Not known: which way the Mario Karts' push goes (taken as positive to the right; Reverse wheel force turns it round), and
+how all of it feels on a wheel. F-Zero AX Monster Ride has the same wheel board and hasn't been recorded.
 
 ## A game that stands still
 

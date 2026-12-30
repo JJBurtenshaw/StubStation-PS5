@@ -32,6 +32,10 @@ static const Row TRIFORCE_WHEEL[] = {
      K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(wheel), OFF_ON, 2, 0, NULL},
     {NULL, "Wheel rotation", "How far the wheel turns from full left to full right in the game. Less steers quicker. The cabinets turn about 270 degrees.",
      K_CHOICE, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_range), TRIFORCE_WHEEL_TURNS, 5, 0, NULL},
+    {NULL, "Wheel force feedback", "How hard the wheel pulls and shakes, as the game asks of its cabinet's wheel. In a game, the wheel's red dial changes it by 5% a click. 0% turns it off.",
+     K_SLIDER, APPLY_NOW, SP_NONE, false, INT_FIELD(wheel_force), NULL, 101, 0, NULL},
+    {NULL, "Reverse wheel force", "Turn this on if the wheel pulls away from the middle, or the wrong way in a turn.",
+     K_TOGGLE, APPLY_NOW, SP_NONE, false, BOOL_FIELD(wheel_force_invert), OFF_ON, 2, 0, NULL},
 };
 
 static const char *const TRIFORCE_HELP_TIMES[] = {"Off", "3 seconds", "5 seconds", "10 seconds", "15 seconds"};
@@ -72,11 +76,10 @@ static const StationSwap STATION_SWAPS[] = {
     DROP(GRAPHICS, "True colour"),
     DROP(GRAPHICS, "Supersampling"),
     DROP(GRAPHICS, "Upscale"),
-    /* Controls: no Vibration: Dolphin doesn't pass the cabinets' force feedback on */
+    /* Controls: Vibration and Rumble feel stay (the driving games' hits shake the controller: force_frame in
+     * cores/dolphin/dolphin_libretro.cpp) */
     DROP(CONTROLS, "Controller"),
     DROP(CONTROLS, "Left stick as D-pad"), /* the core gives each cabinet its lever or its wheel */
-    DROP(CONTROLS, "Vibration"),
-    DROP(CONTROLS, "Rumble feel"),
     SWAP(CONTROLS, "Light bar", STATION_LIGHTBAR),
     DROP(CONTROLS, "Players"), /* two players at most on a Triforce cabinet */
     SWAP(CONTROLS, "Trigger effects", TRIFORCE_TRIGGERS),

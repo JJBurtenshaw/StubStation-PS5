@@ -53,7 +53,9 @@ Settings > Library > Hide non-working games and non-games, on at first, leaves i
 - **Coins as on a cabinet**: the touchpad puts a coin in and Options starts.
 - **DualSense controls**: every game's buttons named on the game menu's Buttons page, where each can be moved to another
   button for that game. L2 and R2 are analog pedals in the racing games.
-- **A Logitech G29 steering wheel** in the racing games (see [Racing wheel](#racing-wheel)).
+- **A Logitech G29 steering wheel** in the racing games, with force feedback (see [Racing wheel](#racing-wheel)).
+- **Rumble** in the racing games: the controller shakes as you hit something, and on the Mario Karts' rough ground
+  (Settings > Controls > Vibration).
 - **Enable Test Menu** (game menu, off for every game at first): D-pad up presses the board's Test button and D-pad down
   its Service button, for the operator menus. It needs the board's firmware, `segaboot.gcm`.
 - **Save states** from the game menu, loaded as the game runs.
@@ -153,8 +155,13 @@ The football and baseball games take two players, each with a controller.
 A **Logitech G29** (its switch on **PS4** or **PS5**) is found by itself in F-Zero AX and the Mario Karts, and is player
 1's controller there as well as the DualSense. Plug it in and let it finish its calibration spin before starting a game.
 The steering turns 270 degrees lock to lock; Settings > Controls > Wheel rotation changes it, and Steering wheel there
-turns the wheel off. Pressing the red dial inserts a coin, and L3 + R3 held on the wheel opens the game menu. There is no
-force feedback. It hasn't been tried in TriforceStation on a console yet.
+turns the wheel off. Pressing the red dial inserts a coin, and L3 + R3 held on the wheel opens the game menu.
+
+The wheel's motor does what the game asks of its cabinet's: F-Zero AX pulls against you in a turn and lets go as you hit
+something; the Mario Karts keep a light pull to the middle, kick when you hit something and shake on rough ground. The
+red dial makes it stronger or weaker in the game, as Settings > Controls > Wheel force feedback does (70% at first). If
+it pulls the wrong way, turn on Reverse wheel force there. The force feedback was made on a PC from what the games send;
+it hasn't been felt on a wheel yet.
 
 ## Logs
 
@@ -186,7 +193,6 @@ SYSTEM=triforce bash tools/station/build-one.sh   # dist/PPSA98664/ and dist/Tri
 ## Not done yet
 
 - The Key of Avalon, which needs its network of cabinets.
-- The cabinets' force feedback, on the wheel and on the DualSense.
 - Player cards in Virtua Striker 4 Ver.2006, which refuses the blank card Dolphin gives it.
 
 ## Credits and licences

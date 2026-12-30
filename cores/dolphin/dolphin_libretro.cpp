@@ -66,6 +66,7 @@
 #include "Core/HW/ProcessorInterface.h"
 #include "Core/HW/Triforce/FZeroAX.h"
 #include "Core/HW/Triforce/MarioKartGP.h"
+#include "Core/HW/Triforce/WheelForce.h"
 #include "Core/HW/VideoInterface.h"
 #include "Core/Host.h"
 #include "Core/MemTools.h"
@@ -92,6 +93,7 @@ extern "C" bool plat_wheel_read(int* steer, int* gas, int* brake);
 extern "C" const char* game_folder(int index); /* the folders the app looks for games in (src/main.c); null past the last */
 extern "C" void plat_wheel_force(bool on, int spring, int center, int damper, int push, int shake,
                                  int shake_period);
+extern "C" void plat_wheel_force_most(int spring, int damper);
 
 namespace
 {
@@ -107,6 +109,7 @@ retro_audio_sample_batch_t audio_batch_cb;
 retro_input_poll_t input_poll_cb;
 retro_input_state_t input_state_cb;
 retro_log_printf_t log_cb;
+retro_set_rumble_state_t rumble_cb; // null: the host has none
 
 const retro_hw_render_interface_vulkan* vk;
 std::unique_ptr<BootParameters> g_boot;  // the game, until the host's device is there
@@ -397,9 +400,10 @@ int g_levers_from; // the field its adjustment is done from
  * Start, and one player has no second lever: this does it, some 17 seconds in. (Virtua Striker 4 is at that screen from
  * 10 seconds in or less, by a console's log, until Start. Virtua Striker 2002 and Gekitou Pro Yakyuu have digital levers:
  * nothing to adjust.) F-Zero AX and its Monster Ride wait the same way for their wheel and pedals, once the wheel's motor
- * is checked, some 2,450 fields in. */
+ * is checked, some 2,450 to 2,680 fields in: LEVERS_FROM_F_ZERO is counted with that check as 2,450 (adjustment_field). */
 constexpr int LEVERS_FROM_STRIKER = 1040;
 constexpr int LEVERS_FROM_F_ZERO = 2600;
+constexpr int F_ZERO_WHEEL_CHECKED = 2450;
 constexpr int LEVERS_STEP = 80; /* of fields: half of them held, half let go */
 constexpr int LEVERS_STEPS = 6; /* the four ways, the pedals, Start */
 
@@ -900,6 +904,9 @@ void adjustment_field()
 {
   if (g_levers >= 0)
   {
+    /* (moved before the screen is there, a lever's way is missed, and the game then waits for it for good) */
+    if (g_drives && g_levers >= F_ZERO_WHEEL_CHECKED && !Triforce::IsFZeroAXWheelReady())
+      return;
     const int field = ++g_levers;
     if (field == g_levers_from - 60)
       show_message(g_drives ? "First start: the wheel and pedals are being adjusted for you. It takes a few seconds." :
@@ -950,6 +957,93 @@ bool in_checks()
         std::chrono::duration<double>(Clock::now() - g_boot_time).count(),
         static_cast<unsigned long long>(g_gate.fields()));
   return g_checks;
+}
+
+/* ---------------------------------------------------------------- the wheel's motor, and the controller's */
+
+/* The force the game asks of its cabinet's wheel (Core/HW/Triforce/WheelForce.h), each frame:
+ * - on a steering wheel as it is: the Mario Karts' spring, friction and push, F-Zero AX's push against the turn;
+ * - on the controller what can be felt there. The Mario Karts' push is a hit or a rough road, so it is the rumble. F-Zero
+ *   AX only ever pushes against the turn, harder the longer it lasts, and lets go at once as the machine hits something:
+ *   that is a hit, unless the player let go of the turn. */
+constexpr float F_ZERO_FULL = 64.0f;   /* its hardest turns ask for 51 */
+constexpr int F_ZERO_HIT = 12;         /* let go of by this much from one picture to the next (28 in a hard hit) */
+constexpr float F_ZERO_HARD_HIT = 28.0f;
+constexpr int F_ZERO_STEERED = 12;     /* of the stick's 128: the player's own doing */
+constexpr int F_ZERO_LATE = 4;
+constexpr float SPRING_MOST = 1.5f;    /* the Mario Karts' spring is 40 of 127, light on a G29 */
+constexpr float RUMBLE_FADE = 0.8f;    /* a frame: the Mario Karts' hits last two, too short to feel */
+constexpr int FORCE_STALE = 60;        /* frames without a request: the game is loading */
+
+struct
+{
+  u32 count;
+  int stale;
+  int push, steer; /* at the last request */
+  int steered;     /* requests to go in which letting go is the player's: the game answers a picture late */
+  float rumble;
+  u16 rumble_sent;
+} g_force;
+
+void rumble_send(float level)
+{
+  g_force.rumble = level < 0.05f ? 0.0f : level;
+  const u16 strength = static_cast<u16>(std::min(g_force.rumble, 1.0f) * 65535.0f);
+  if (rumble_cb && (strength || g_force.rumble_sent))
+  {
+    rumble_cb(0, RETRO_RUMBLE_STRONG, strength);
+    rumble_cb(0, RETRO_RUMBLE_WEAK, strength / 2);
+  }
+  g_force.rumble_sent = strength;
+}
+
+void force_off()
+{
+  plat_wheel_force(false, 0, 0, 0, 0, 0, 0);
+  rumble_send(0.0f);
+}
+
+void force_frame()
+{
+  if (!g_drives)
+    return;
+  const Triforce::WheelForce force = Triforce::GetWheelForce();
+  const bool fresh = force.count != g_force.count;
+  g_force.count = force.count;
+  g_force.stale = fresh ? 0 : std::min(g_force.stale + 1, FORCE_STALE);
+  if (g_checks || !force.on || g_force.stale >= FORCE_STALE)
+  {
+    g_force.push = 0;
+    force_off();
+    return;
+  }
+
+  const auto part = [](float of_full) { return static_cast<int>(std::clamp(of_full, -1.0f, 1.0f) * 32767.0f); };
+  float level = g_force.rumble * RUMBLE_FADE;
+  if (const auto game = AMMediaboard::GetGameType();
+      game == AMMediaboard::FZeroAX || game == AMMediaboard::FZeroAXMonster)
+  {
+    if (fresh)
+    {
+      const int steer = g_pads[0].stickX; /* (this thread's own to write) */
+      const int let_go = std::abs(g_force.push) - std::abs(force.push);
+      g_force.steered = std::abs(steer - g_force.steer) >= F_ZERO_STEERED ? F_ZERO_LATE : std::max(g_force.steered - 1, 0);
+      if (let_go >= F_ZERO_HIT && g_force.steered == 0)
+        level = std::max(level, std::min(let_go / F_ZERO_HARD_HIT, 1.0f));
+      g_force.steer = steer;
+    }
+    plat_wheel_force_most(0, 0);
+    plat_wheel_force(true, 0, 0, 0, part(force.push / F_ZERO_FULL), 0, 0);
+  }
+  else
+  {
+    const float spring = force.spring / 127.0f;
+    level = std::max(level, std::abs(force.push) / 127.0f);
+    plat_wheel_force_most(static_cast<int>(std::min(spring * SPRING_MOST, 1.0f) * 255.0f), 255);
+    plat_wheel_force(true, part(spring * 2.0f), 0, part(force.friction / 127.0f), part(force.push / 127.0f), 0, 0);
+  }
+  g_force.push = force.push;
+  rumble_send(level);
 }
 
 /* ---------------------------------------------------------------- the start and the end */
@@ -1256,6 +1350,9 @@ bool retro_load_game(const retro_game_info* game)
 
   adjustment_expect(std::get<BootParameters::Disc>(g_boot->parameters).volume->GetGameID());
 
+  retro_rumble_interface rumble{};
+  rumble_cb = environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble) ? rumble.set_rumble_state : nullptr;
+
   retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
   environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
   retro_hw_render_callback hw_render{};
@@ -1296,7 +1393,7 @@ void retro_unload_game(void)
   Pad::SetHostStatusFunction(nullptr);
   g_field_hook.reset();
   g_frame_hook.reset();
-  plat_wheel_force(false, 0, 0, 0, 0, 0, 0);
+  force_off();
   /* The board's saves are on the disk now (Core::Shutdown). Dolphin's own end is left out: it only writes settings the
    * app gives it at each start, the process ends here anyway (g_booted), and a console crashed in it (0.1.10, Virtua
    * Striker 4 Ver.2006: a block of memory freed twice, as the Wii's settings were written). */
@@ -1326,6 +1423,7 @@ void retro_run(void)
     adjustment_field();
     finished = g_gate.run_field(std::chrono::milliseconds(50));
   }
+  force_frame();
   show_frame();
   tell_boot_check();
   account();
