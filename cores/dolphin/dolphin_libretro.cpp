@@ -17,6 +17,9 @@
  * Buttons page gives them. Select is a coin; the cabinet's Test and Service are L3 and R3 as the host sends them
  * (src/main.c, arcade_cabinet_buttons: never from a stick).
  *
+ * Linked machines (linked_machine.h): this file is each of them. The first, which the app drives, runs the others a field
+ * at a time beside its own, puts the pictures side by side and mixes the sounds.
+ *
  * The GPU device stays the screen's after the game ends, so a game starts once in a process: closing it restarts the
  * app (src/main.c).
  * SPDX-License-Identifier: GPL-3.0-or-later
@@ -29,6 +32,8 @@
 
 #include <libretro.h>
 #include <libretro_vulkan.h>
+
+#include "linked_machine.h"
 
 #include <algorithm>
 #include <array>
@@ -44,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include "AudioCommon/Mixer.h"
@@ -125,6 +131,16 @@ std::atomic<unsigned> g_draws;   // the last frame's draw calls
 u32 g_scale = 2;
 std::string g_sys_dir = DOLPHIN_SYS_DIR; // Dolphin's own data (Data/Sys)
 
+/* linked machines: this one's place (0: the first, the one the app drives) and how many there are (1: not linked) */
+unsigned g_machine;
+unsigned g_machines = 1;
+std::array<const triforce_machine*, TRIFORCE_MOST_MACHINES - 1> g_others{}; /* the first's: the rest of them */
+
+std::span<const triforce_machine* const> others()
+{
+  return {g_others.data(), g_machine == 0 ? g_machines - 1 : 0};
+}
+
 void say(const char* fmt, ...)
 {
   char line[1024];
@@ -132,10 +148,13 @@ void say(const char* fmt, ...)
   va_start(args, fmt);
   vsnprintf(line, sizeof(line), fmt, args);
   va_end(args);
+  char name[24] = "dolphin";
+  if (g_machines > 1)
+    snprintf(name, sizeof(name), "dolphin, player %u", g_machine + 1);
   if (log_cb)
-    log_cb(RETRO_LOG_INFO, "dolphin: %s\n", line);
+    log_cb(RETRO_LOG_INFO, "%s: %s\n", name, line);
   else
-    fprintf(stderr, "dolphin: %s\n", line);
+    fprintf(stderr, "%s: %s\n", name, line);
 }
 
 void show_message(const char* text, unsigned frames = 480)
@@ -176,10 +195,21 @@ public:
   void field_end()
   {
     std::unique_lock lock(m_mutex);
+    const auto took = std::chrono::duration<double, std::milli>(Clock::now() - m_resumed).count();
+    m_took += took;
+    m_longest = std::max(m_longest, took);
     ++m_fields;
     m_allowed = false;
     m_changed.notify_all();
     m_changed.wait(lock, [this] { return m_allowed || m_open > 0; });
+    m_resumed = Clock::now();
+  }
+
+  /* How long the fields took the CPU thread since the last call, all together and the longest, in milliseconds */
+  std::pair<double, double> take_times()
+  {
+    const std::lock_guard lock(m_mutex);
+    return {std::exchange(m_took, 0.0), std::exchange(m_longest, 0.0)};
   }
 
   /* One more field: true when it finished in time. A field that takes longer goes on by itself, and the next call
@@ -190,12 +220,17 @@ public:
     return m_fields;
   }
 
-  bool run_field(std::chrono::milliseconds most)
+  void begin_field()
+  {
+    const std::lock_guard lock(m_mutex);
+    m_allowed = true;
+    m_changed.notify_all();
+  }
+
+  bool end_field(std::chrono::milliseconds most)
   {
     std::unique_lock lock(m_mutex);
     const u64 before = m_seen;
-    m_allowed = true;
-    m_changed.notify_all();
     m_changed.wait_for(lock, most, [&] { return m_fields != before; });
     const bool finished = m_fields != before;
     m_seen = m_fields;
@@ -220,6 +255,9 @@ private:
   std::condition_variable m_changed;
   u64 m_fields = 0;
   u64 m_seen = 0;
+  Clock::time_point m_resumed = Clock::now();
+  double m_took = 0.0;
+  double m_longest = 0.0;
   int m_open = 0;
   bool m_allowed = false;
 };
@@ -441,7 +479,7 @@ GCPadStatus levers_moved(int field)
 /* On Dolphin's CPU thread, as the I/O board is read */
 GCPadStatus pad_status(int port)
 {
-  if (port < 0 || port >= PLAYERS)
+  if (port < 0 || port >= PLAYERS || (port > 0 && g_machines > 1))
     return {};
   if (const int field = g_levers; field >= g_levers_from)
     return levers_moved(field);
@@ -451,12 +489,12 @@ GCPadStatus pad_status(int port)
 
 bool pressed(unsigned port, unsigned id)
 {
-  return input_state_cb(port, RETRO_DEVICE_JOYPAD, 0, id) != 0;
+  return input_state_cb(port + g_machine, RETRO_DEVICE_JOYPAD, 0, id) != 0;
 }
 
 int stick(unsigned port, unsigned index, unsigned id)
 {
-  return input_state_cb(port, RETRO_DEVICE_ANALOG, index, id);
+  return input_state_cb(port + g_machine, RETRO_DEVICE_ANALOG, index, id);
 }
 
 /* How far a PS5 button is down, 0 to 255: the triggers' travel, the others all or nothing */
@@ -468,7 +506,7 @@ u8 pad_value(unsigned port, int pad)
   if (pad == L2 || pad == R2)
   {
     const int travel =
-        input_state_cb(port, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, id);
+        input_state_cb(port + g_machine, RETRO_DEVICE_ANALOG, RETRO_DEVICE_INDEX_ANALOG_BUTTON, id);
     if (travel > 0)
       return static_cast<u8>(travel >> 7);
   }
@@ -481,12 +519,12 @@ u8 axis(int value)
   return static_cast<u8>(std::clamp((value + 32768) >> 8, 0, 255));
 }
 
+/* (a linked machine's one player is its own controller, port + g_machine; the wheel is the first's) */
 void read_pads()
 {
-  input_poll_cb();
   std::array<GCPadStatus, PLAYERS> pads{};
   bool coin = false;
-  for (unsigned p = 0; p < PLAYERS; ++p)
+  for (unsigned p = 0; p < (g_machines > 1 ? 1 : PLAYERS); ++p)
   {
     GCPadStatus& s = pads[p];
     int x = stick(p, RETRO_DEVICE_INDEX_ANALOG_LEFT, RETRO_DEVICE_ID_ANALOG_X);
@@ -503,7 +541,7 @@ void read_pads()
         s.button |= static_cast<u16>(g_controls[i].gc);
     }
 
-    if (p == 0 && g_drives)
+    if (p == 0 && g_machine == 0 && g_drives)
     {
       /* a steering wheel, unless the stick is held over; the pedal pressed further counts */
       int steer, gas, brake;
@@ -567,6 +605,8 @@ void unlock_queue()
     vk->unlock_queue(vk->handle);
 }
 
+Vulkan::Host::Device g_device; /* the first machine's own, which the others share */
+
 bool create_device(retro_vulkan_context* context, VkInstance instance, VkPhysicalDevice gpu,
                    VkSurfaceKHR, PFN_vkGetInstanceProcAddr get_instance_proc_addr, const char**,
                    unsigned, const char**, unsigned, const VkPhysicalDeviceFeatures*)
@@ -578,7 +618,7 @@ bool create_device(retro_vulkan_context* context, VkInstance instance, VkPhysica
   callbacks.lock_queue = lock_queue;
   callbacks.unlock_queue = unlock_queue;
 
-  Vulkan::Host::Device device;
+  Vulkan::Host::Device& device = g_device;
   if (!Vulkan::Host::CreateDevice(callbacks, &device))
   {
     say("Vulkan: Dolphin's device couldn't be made");
@@ -602,12 +642,42 @@ const retro_hw_render_context_negotiation_interface_vulkan negotiation = {
     nullptr,
 };
 
+void tell_first_picture()
+{
+  /* (Dolphin presents one blank frame of its own as its renderer starts, before the game runs) */
+  if (!g_picture && is_running())
+  {
+    g_picture = true;
+    say("the game's first picture, %.1f s after booting",
+        std::chrono::duration<double>(Clock::now() - g_boot_time).count());
+  }
+}
+
+/* The linked machines' newest frames in one: true when any of them has a new one */
+bool take_joined_frame(Vulkan::Host::Frame* joined)
+{
+  static std::array<Vulkan::Host::Frame, TRIFORCE_MOST_MACHINES> frames;
+  bool any = Vulkan::Host::TakeFrame(&frames[0]);
+  for (unsigned i = 1; i < g_machines; ++i)
+  {
+    Vulkan::Host::Frame& frame = frames[i];
+    any |= g_others[i - 1]->take_frame(&frame.image, &frame.width, &frame.height);
+  }
+  return any && Vulkan::Host::JoinFrames(frames.data(), g_machines, joined);
+}
+
+unsigned picture_width()
+{
+  const unsigned height = 480 * g_scale;
+  return 640 * g_scale * g_machines + std::max(2u, height / 270) * (g_machines - 1);
+}
+
 void show_frame()
 {
   Vulkan::Host::Frame frame;
-  const unsigned width = Vulkan::Host::GetFrameWidth();
+  const unsigned width = picture_width();
   const unsigned height = Vulkan::Host::GetFrameHeight();
-  if (!vk || !Vulkan::Host::TakeFrame(&frame))
+  if (!vk || !(g_machines > 1 ? take_joined_frame(&frame) : Vulkan::Host::TakeFrame(&frame)))
   {
     video_cb(nullptr, width, height, 0);
     return;
@@ -625,17 +695,16 @@ void show_frame()
   vk->set_image(vk->handle, &image, 0, nullptr, VK_QUEUE_FAMILY_IGNORED);
   video_cb(RETRO_HW_FRAME_BUFFER_VALID, frame.width, frame.height, 0);
   ++g_shown;
-
-  /* (Dolphin presents one blank frame of its own as its renderer starts, before the game runs) */
-  if (!g_picture && is_running())
-  {
-    g_picture = true;
-    say("the game's first picture, %.1f s after booting",
-        std::chrono::duration<double>(Clock::now() - g_boot_time).count());
-  }
+  tell_first_picture();
 }
 
 /* ---------------------------------------------------------------- the sound */
+
+size_t take_sound(s16* samples, size_t count)
+{
+  SoundStream* const stream = system_().GetSoundStream();
+  return stream ? stream->GetMixer()->Mix(samples, count) : 0;
+}
 
 void play_sound()
 {
@@ -645,8 +714,28 @@ void play_sound()
   due -= static_cast<double>(count);
 
   static std::array<s16, 2 * 1024> samples;
-  SoundStream* const stream = system_().GetSoundStream();
-  if (stream && audio_batch_cb && stream->GetMixer()->Mix(samples.data(), count) == count)
+  bool any = take_sound(samples.data(), count) == count;
+  if (!any)
+    samples.fill(0);
+  if (!others().empty())
+  {
+    /* the machines' sounds together, each a little lower so that they seldom reach the limit */
+    static std::array<s32, 2 * 1024> sum;
+    static std::array<s16, 2 * 1024> more;
+    for (std::size_t i = 0; i < count * 2; ++i)
+      sum[i] = samples[i];
+    for (const triforce_machine* const other : others())
+    {
+      if (other->sound(more.data(), count) != count)
+        continue;
+      any = true;
+      for (std::size_t i = 0; i < count * 2; ++i)
+        sum[i] += more[i];
+    }
+    for (std::size_t i = 0; i < count * 2; ++i)
+      samples[i] = static_cast<s16>(std::clamp(sum[i] * 7 / 10, -32768, 32767));
+  }
+  if (audio_batch_cb && any)
   {
     audio_batch_cb(samples.data(), count);
     for (std::size_t i = 0; i < count * 2; ++i)
@@ -667,6 +756,17 @@ void tell_boot_check()
   if (AMMediaboard::GetGameType() != AMMediaboard::MarioKartGP2 || check.way == told.way)
     return;
   told = check;
+  if (check.way == Triforce::MarioKartGP2BootCheck::Way::Linked)
+  {
+    say("Mario Kart Arcade GP 2: cabinet %u of %u, looking for the others", g_machine + 1, g_machines);
+    return;
+  }
+  if (g_machines > 1)
+  {
+    say("Mario Kart Arcade GP 2: not the revision the link is known for (USA, 2007/02/07)");
+    show_message("This version of the game can't be linked: split screen needs Mario Kart Arcade GP 2 (USA).", 900);
+    return;
+  }
   if (check.way == Triforce::MarioKartGP2BootCheck::Way::Code)
   {
     say("Mario Kart Arcade GP 2: boot and link checks skipped, from %08x", check.address);
@@ -697,6 +797,9 @@ void account()
   if (!first)
   {
     const auto& cpu = system_().GetPPCState();
+    const auto [took, longest] = g_gate.take_times();
+    say("a field took %.1f ms of the emulated CPU's thread on average, %.1f at most",
+        took / std::max<u64>(fields - fields_before, 1), longest);
     say("%.0f s: %llu fields, %u frames (%u shown), %u draw calls in the last; sound's peak %d; CPU at %08x, lr %08x, "
         "msr %08x; %llu faults, %llu ignored, the last at %llx%s",
         std::chrono::duration<double>(now - g_boot_time).count(),
@@ -746,7 +849,9 @@ void look_register(ThreadLook& look)
   look.known = true;
 }
 
-void on_look(int, siginfo_t*, void* raw)
+struct sigaction g_look_before;
+
+void on_look(int signal, siginfo_t* info, void* raw)
 {
   const pthread_t self = pthread_self();
   ThreadLook* look = nullptr;
@@ -759,7 +864,12 @@ void on_look(int, siginfo_t*, void* raw)
     }
   }
   if (!look)
+  {
+    /* another linked machine's thread */
+    if ((g_look_before.sa_flags & SA_SIGINFO) && g_look_before.sa_sigaction)
+      g_look_before.sa_sigaction(signal, info, raw);
     return;
+  }
 #ifdef __PROSPERO__
   /* the console's registers start 64 bytes in (ps5platform/context.h) */
   const auto* const registers = reinterpret_cast<const mcontext_t*>(static_cast<const char*>(raw) + 64);
@@ -826,7 +936,7 @@ void look_install()
   action.sa_sigaction = on_look;
   action.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
   sigemptyset(&action.sa_mask);
-  if (sigaction(STALL_SIGNAL, &action, nullptr) != 0)
+  if (sigaction(STALL_SIGNAL, &action, &g_look_before) != 0)
     say("a game standing still can't be looked into: no signal");
 }
 
@@ -1092,6 +1202,8 @@ void configure()
   Vulkan::Host::SetFrameSize(640 * g_scale, 480 * g_scale);
 }
 
+bool start_game();
+
 void context_reset()
 {
   if (!environ_cb(RETRO_ENVIRONMENT_GET_HW_RENDER_INTERFACE, &vk) || !vk ||
@@ -1105,6 +1217,41 @@ void context_reset()
   if (g_started || !g_boot)
     return;
 
+  if (g_machines > 1)
+  {
+    /* one signal handler for the faults of all the machines' recompiled code, there before any of them runs */
+    EMM::SetOtherFaultHandler([](uintptr_t address, void* registers) {
+      return std::ranges::any_of(others(), [&](const triforce_machine* other) {
+        return other->take_fault(address, registers);
+      });
+    });
+    EMM::InstallExceptionHandler();
+  }
+  if (!start_game())
+    return;
+
+  const Vulkan::Host::Callbacks& callbacks = Vulkan::Host::GetCallbacks();
+  const triforce_device device = {callbacks.get_instance_proc_addr, callbacks.instance, callbacks.gpu,
+                                  g_device.device, g_device.queue, g_device.queue_family,
+                                  callbacks.lock_queue, callbacks.unlock_queue};
+  for (const triforce_machine* const other : others())
+  {
+    if (!other->start(&device))
+    {
+      show_message("The linked machines didn't all start: the log says why.");
+      g_failed = true;
+    }
+  }
+}
+
+void context_destroy()
+{
+  vk = nullptr;
+}
+
+/* The game's start, with the renderer's device there */
+bool start_game()
+{
   g_boot_time = Clock::now();
   g_field_hook = GetVideoEvents().vi_end_field_event.Register([] {
     look_register(g_cpu_look);
@@ -1125,17 +1272,13 @@ void context_reset()
   {
     say("the game didn't boot");
     g_failed = true;
-    return;
+    return false;
   }
   buttons_load();
   g_started = true;
   say("booting %s (%s)", SConfig::GetInstance().GetTitleDescription().c_str(),
       SConfig::GetInstance().GetGameID().c_str());
-}
-
-void context_destroy()
-{
-  vk = nullptr;
+  return true;
 }
 }  // namespace
 
@@ -1211,6 +1354,7 @@ std::unique_ptr<GBAHostInterface> Host_CreateGBAHost(std::weak_ptr<HW::GBA::Core
 
 /* ---------------------------------------------------------------- libretro */
 
+#pragma GCC visibility push(default) /* (a shared library of the core, on a PC) */
 extern "C" {
 
 void retro_set_environment(retro_environment_t cb)
@@ -1266,11 +1410,11 @@ void retro_get_system_info(retro_system_info* info)
 void retro_get_system_av_info(retro_system_av_info* info)
 {
   *info = {};
-  info->geometry.base_width = 640 * g_scale;
+  info->geometry.base_width = picture_width();
   info->geometry.base_height = 480 * g_scale;
-  info->geometry.max_width = 640 * g_scale;
+  info->geometry.max_width = picture_width();
   info->geometry.max_height = 480 * g_scale;
-  info->geometry.aspect_ratio = 4.0f / 3.0f;
+  info->geometry.aspect_ratio = static_cast<float>(picture_width()) / static_cast<float>(480 * g_scale);
   info->timing.fps = FIELD_RATE;
   info->timing.sample_rate = SAMPLE_RATE;
 }
@@ -1282,7 +1426,9 @@ static void start_dolphin()
   if (!environ_cb(RETRO_ENVIRONMENT_GET_SAVE_DIRECTORY, &saves) || !saves)
     saves = DOLPHIN_DATA_ROOT;
   File::SetSysDirectory(g_sys_dir);
-  UICommon::SetUserDirectory(std::string(saves) + "/dolphin/");
+  /* each linked machine has its own: a cabinet's settings and records are its board's */
+  UICommon::SetUserDirectory(std::string(saves) + (g_machines > 1 ? "/dolphin-player" + std::to_string(g_machine + 1) + "/" :
+                                                                    "/dolphin/"));
   UICommon::CreateDirectories();
 
   Common::RegisterMsgAlertHandler(on_alert);
@@ -1297,7 +1443,7 @@ static void start_dolphin()
   log->SetConfigLogLevel(Common::Log::LogLevel::LWARNING);
   for (const auto type : {Common::Log::LogType::BOOT, Common::Log::LogType::CORE,
                           Common::Log::LogType::VIDEO, Common::Log::LogType::HOST_GPU,
-                          Common::Log::LogType::AMMEDIABOARD, Common::Log::LogType::DISCIO,
+                          Common::Log::LogType::AMMEDIABOARD, Common::Log::LogType::AMMEDIABOARD_NET, Common::Log::LogType::DISCIO,
                           Common::Log::LogType::MEMMAP, Common::Log::LogType::DYNA_REC,
                           Common::Log::LogType::SERIALINTERFACE_AMBB})
   {
@@ -1312,16 +1458,56 @@ static void start_dolphin()
   install_firmware();
 }
 
+static bool open_game(const char* path);
+
 bool retro_load_game(const retro_game_info* game)
 {
-  if (!game || !game->path)
+  if (!game || !game->path || !open_game(game->path))
     return false;
+
+  if (g_machines > 1 && std::get<BootParameters::Disc>(g_boot->parameters).volume->GetGameID() != "GNLE82")
+  {
+    say("not a game known to link: %s", std::get<BootParameters::Disc>(g_boot->parameters).volume->GetGameID().c_str());
+    show_message("Split screen is for Mario Kart Arcade GP 2 (USA) so far: turn it off for this disc in Settings > Controls.", 600);
+    g_boot.reset();
+    return false;
+  }
+  for (unsigned i = 1; i < g_machines; ++i)
+  {
+    const triforce_setup setup = {game->path, g_sys_dir.c_str(), i, g_machines, g_scale, environ_cb, input_state_cb};
+    if (!g_others[i - 1]->load(&setup))
+    {
+      g_boot.reset();
+      return false;
+    }
+  }
+
+  retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
+  environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
+  retro_hw_render_callback hw_render{};
+  hw_render.context_type = RETRO_HW_CONTEXT_VULKAN;
+  hw_render.version_major = VK_API_VERSION_1_1;
+  hw_render.context_reset = context_reset;
+  hw_render.context_destroy = context_destroy;
+  if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
+  {
+    say("the host has no Vulkan for the core");
+    return false;
+  }
+  environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
+             const_cast<retro_hw_render_context_negotiation_interface_vulkan*>(&negotiation));
+  return true;
+}
+
+/* The game's disc, opened by Dolphin, for this machine to start (g_boot) */
+static bool open_game(const char* path)
+{
   if (g_booted)
   {
     say("a game has run in this process already"); /* (the header) */
     return false;
   }
-  say("loading %s", game->path);
+  say("loading %s", path);
   if (!g_ui_common_up)
     start_dolphin(); /* once: it stays up when a game can't be loaded, for the next one */
 
@@ -1330,7 +1516,7 @@ bool retro_load_game(const retro_game_info* game)
     folders.emplace_back(folder);
   DiscIO::TriforceGDReader::SetMoreFolders(std::move(folders));
 
-  g_boot = BootParameters::GenerateFromFile(std::string(game->path));
+  g_boot = BootParameters::GenerateFromFile(std::string(path));
   if (!g_boot)
   {
     const std::string problem = DiscIO::TriforceGDReader::TakeProblem();
@@ -1353,20 +1539,8 @@ bool retro_load_game(const retro_game_info* game)
   retro_rumble_interface rumble{};
   rumble_cb = environ_cb(RETRO_ENVIRONMENT_GET_RUMBLE_INTERFACE, &rumble) ? rumble.set_rumble_state : nullptr;
 
-  retro_pixel_format format = RETRO_PIXEL_FORMAT_XRGB8888;
-  environ_cb(RETRO_ENVIRONMENT_SET_PIXEL_FORMAT, &format);
-  retro_hw_render_callback hw_render{};
-  hw_render.context_type = RETRO_HW_CONTEXT_VULKAN;
-  hw_render.version_major = VK_API_VERSION_1_1;
-  hw_render.context_reset = context_reset;
-  hw_render.context_destroy = context_destroy;
-  if (!environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER, &hw_render))
-  {
-    say("the host has no Vulkan for the core");
-    return false;
-  }
-  environ_cb(RETRO_ENVIRONMENT_SET_HW_RENDER_CONTEXT_NEGOTIATION_INTERFACE,
-             const_cast<retro_hw_render_context_negotiation_interface_vulkan*>(&negotiation));
+  if (g_machines > 1)
+    Triforce::SetMarioKartGP2Link(g_machine + 1, g_machines);
   return true;
 }
 
@@ -1381,6 +1555,9 @@ void retro_unload_game(void)
   if (!g_booted)
     return;
 
+  /* (the first machine's signal handler serves the others: it goes last) */
+  for (const triforce_machine* const other : others())
+    other->stop();
   if (g_started)
   {
     say("the game stops");
@@ -1399,35 +1576,82 @@ void retro_unload_game(void)
    * Striker 4 Ver.2006: a block of memory freed twice, as the Wii's settings were written). */
 }
 
-void retro_run(void)
+/* Before a field, on the app's thread */
+static void before_field()
 {
-  if (!g_started)
-  {
-    input_poll_cb();
-    video_cb(nullptr, 640 * g_scale, 480 * g_scale, 0);
-    return;
-  }
-
   Core::HostDispatchJobs(system_());
   if (Core::IsUninitialized(system_()) && !g_failed.exchange(true))
     show_message("The game stopped: Dolphin couldn't go on with it (the log says why).");
-
   read_pads();
-  if (!is_running() && !g_failed)
-    std::this_thread::sleep_for(std::chrono::milliseconds(5)); /* (Dolphin's threads are starting) */
-  /* a slow field (the game's loading, a shader) doesn't hold the app's own screen for longer than this */
-  const auto start = Clock::now();
-  bool finished = is_running() && g_gate.run_field(std::chrono::milliseconds(50));
-  while (finished && in_checks() && Clock::now() - start < CHECKS_TIME)
-  {
-    adjustment_field();
-    finished = g_gate.run_field(std::chrono::milliseconds(50));
-  }
-  force_frame();
-  show_frame();
+}
+
+/* A field of this machine, begun and then waited for; true when it ended in time. (A slow field, the game's loading or
+ * a shader, doesn't hold the app's own screen for longer than this.) */
+static void begin_field()
+{
+  if (is_running())
+    g_gate.begin_field();
+}
+static bool end_field(unsigned milliseconds)
+{
+  return is_running() && g_gate.end_field(std::chrono::milliseconds(milliseconds));
+}
+
+/* After a frame's fields: the log, and what waits for fields */
+static void after_fields(bool finished)
+{
   tell_boot_check();
   account();
   watch_stall(finished);
+}
+
+/* A field of every linked machine at the same time */
+static bool run_field()
+{
+  begin_field();
+  for (const triforce_machine* const other : others())
+    other->field_begin();
+  bool finished = end_field(50);
+  for (const triforce_machine* const other : others())
+    finished &= other->field_end(50);
+  return finished;
+}
+
+/* The machines' own checks run at full speed while all of them are at theirs: they look for each other in them */
+static bool all_in_checks()
+{
+  bool all = in_checks();
+  for (const triforce_machine* const other : others())
+    all &= other->in_checks();
+  return all;
+}
+
+void retro_run(void)
+{
+  input_poll_cb();
+  if (!g_started)
+  {
+    video_cb(nullptr, picture_width(), 480 * g_scale, 0);
+    return;
+  }
+
+  before_field();
+  for (const triforce_machine* const other : others())
+    other->read_pads();
+  if (!is_running() && !g_failed)
+    std::this_thread::sleep_for(std::chrono::milliseconds(5)); /* (Dolphin's threads are starting) */
+  const auto start = Clock::now();
+  bool finished = run_field();
+  while (finished && all_in_checks() && Clock::now() - start < CHECKS_TIME)
+  {
+    adjustment_field();
+    finished = run_field();
+  }
+  force_frame(); /* (the first machine's alone: player 1 has the wheel) */
+  show_frame();
+  after_fields(finished);
+  for (const triforce_machine* const other : others())
+    other->account(finished);
   if (finished)
   {
     play_sound();
@@ -1441,9 +1665,10 @@ void retro_reset(void)
     system_().GetProcessorInterface().ResetButton_Tap();
 }
 
+/* (no states of linked machines: what is on its way between them isn't in one) */
 size_t retro_serialize_size(void)
 {
-  if (!wait_running())
+  if (g_machines > 1 || !wait_running())
     return 0;
   const GateOpen open;
   std::vector<u8> state;
@@ -1453,7 +1678,7 @@ size_t retro_serialize_size(void)
 
 bool retro_serialize(void* data, size_t size)
 {
-  if (!wait_running())
+  if (g_machines > 1 || !wait_running())
     return false;
   const GateOpen open;
   std::vector<u8> state;
@@ -1468,7 +1693,7 @@ bool retro_serialize(void* data, size_t size)
 bool retro_unserialize(const void* data, size_t size)
 {
   u64 used;
-  if (!wait_running() || size < sizeof(used))
+  if (g_machines > 1 || !wait_running() || size < sizeof(used))
     return false;
   std::memcpy(&used, data, sizeof(used));
   if (used > size - sizeof(used))
@@ -1519,6 +1744,71 @@ void retro_triforce_sys_dir(const char* path)
   g_sys_dir = path;
 }
 
+/* ---------------------------------------------------------------- linked machines (linked_machine.h) */
+
+void retro_triforce_link(const struct triforce_machine* const* machines, unsigned count)
+{
+  count = std::min<unsigned>(count, TRIFORCE_MOST_MACHINES - 1);
+  std::copy_n(machines, count, g_others.begin());
+  g_machine = 0;
+  g_machines = count + 1;
+}
+
+/* This copy of the core as one of the others, which the first drives */
+const struct triforce_machine* retro_triforce_machine(void)
+{
+  static const triforce_machine machine = {
+      .load =
+          [](const triforce_setup* setup) {
+            g_machine = setup->machine;
+            g_machines = setup->machines;
+            g_scale = setup->scale;
+            g_sys_dir = setup->sys_dir;
+            input_state_cb = setup->input_state;
+            retro_set_environment(setup->environment);
+            return open_game(setup->path);
+          },
+      .start =
+          [](const triforce_device* device) {
+            if (!g_boot)
+              return false;
+            const Vulkan::Host::Callbacks callbacks = {device->get_instance_proc_addr, device->instance, device->gpu,
+                                                       device->lock_queue, device->unlock_queue};
+            if (!Vulkan::Host::ShareDevice(callbacks, {device->device, device->queue, device->queue_family}))
+            {
+              say("Vulkan: the first machine's device couldn't be shared");
+              return false;
+            }
+            EMM::LeaveSignals();
+            return start_game();
+          },
+      .stop = retro_unload_game,
+      .read_pads =
+          [] {
+            if (g_started)
+              before_field();
+          },
+      .field_begin = begin_field,
+      .field_end = end_field,
+      .in_checks = in_checks,
+      .take_frame =
+          [](VkImage* image, uint32_t* width, uint32_t* height) {
+            Vulkan::Host::Frame frame;
+            if (!Vulkan::Host::TakeFrame(&frame))
+              return false;
+            *image = frame.image;
+            *width = frame.width;
+            *height = frame.height;
+            tell_first_picture();
+            return true;
+          },
+      .sound = take_sound,
+      .account = after_fields,
+      .take_fault = EMM::TakeFault,
+  };
+  return &machine;
+}
+
 /* the app's loading card: from the boot until the game's first picture */
 bool retro_triforce_booting(void)
 {
@@ -1551,3 +1841,4 @@ void retro_triforce_buttons_reset(void)
   buttons_save();
 }
 }
+#pragma GCC visibility pop

@@ -1388,7 +1388,7 @@ index a393987d0f..824d6525ac 100644
    }
  }
 diff --git a/Source/Core/Core/HW/Triforce/MarioKartGP.cpp b/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
-index 9b7d2cb0ef..b181ff6ef0 100644
+index 9b7d2cb0ef..968f7be9a5 100644
 --- a/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
 +++ b/Source/Core/Core/HW/Triforce/MarioKartGP.cpp
 @@ -3,6 +3,10 @@
@@ -1416,7 +1416,7 @@ index 9b7d2cb0ef..b181ff6ef0 100644
  
  #include "InputCommon/GCPadStatus.h"
  
-@@ -19,18 +29,87 @@ namespace
+@@ -19,18 +29,160 @@ namespace
  constexpr std::array<u8, 3> ACK_NO_ERROR{'E', '0', '0'};
  constexpr std::array<u8, 3> ACK_POWER_ON{'C', '0', '1'};
  constexpr std::array<u8, 3> ACK_POWER_OFF{'C', '0', '6'};
@@ -1428,6 +1428,30 @@ index 9b7d2cb0ef..b181ff6ef0 100644
 +constexpr std::array<u32, 2> GP2_BOOT_CHECKS{0x8002E858, 0x8002E8B8};
 +constexpr u32 GP2_LINK_CHECK_OFFSET = 0x314;
 +constexpr u32 PPC_NOP = 0x60000000;
++
++// Linked cabinets, in the revision of 2007/02/07: the cabinet's number (PCB ID) is a byte of the settings, which the game
++// loads from the board's backup memory. It is changed there, and where the game reads it as it starts, which may be
++// before a field has passed: "lbz rX, 0x21(rY)", for its network addresses (its own and the camera's) and for the link.
++// "cmpwi r5, 4" ends the link check when all four cabinets are there.
++struct CabinetRead
++{
++  u32 address;
++  u32 code;
++};
++constexpr std::array<CabinetRead, 5> GP2_CABINET_READS{{{0x800739AC, 0x8BA30021},
++                                                        {0x80073AE4, 0x88630021},
++                                                        {0x80073B58, 0x88630021},
++                                                        {0x80075A6C, 0x8A050021},
++                                                        {0x8008611C, 0x88030021}}};
++constexpr u32 GP2_CABINET_SETTING = 0x805986E1;
++constexpr u32 GP2_CABINETS_WAIT = 0x80084710;
++constexpr u32 GP2_CABINETS_WAIT_CODE = 0x2C050004;
++constexpr u32 PPC_LI = 0x38000000;
++constexpr u32 PPC_RT_MASK = 0x03E00000;
++constexpr u32 PPC_CMPWI_R5 = 0x2C050000;
++
++u32 s_cabinet = 0;
++u32 s_cabinets = 0;
 +
 +// bl
 +constexpr bool IsCall(u32 instruction)
@@ -1448,12 +1472,61 @@ index 9b7d2cb0ef..b181ff6ef0 100644
 +  return s_gp2_boot_check;
 +}
 +
++void SetMarioKartGP2Link(u32 cabinet, u32 cabinets)
++{
++  s_cabinet = cabinet;
++  s_cabinets = cabinets;
++}
++
++// Changes an instruction from one to another; true when it is changed, already or now.
++static bool ChangeCode(const Core::CPUThreadGuard& guard, u32 address, u32 from, u32 to)
++{
++  if (!PowerPC::MMU::HostIsRAMAddress(guard, address))
++    return false;
++  const u32 now = PowerPC::MMU::HostRead<u32>(guard, address);
++  if (now == to)
++    return true;
++  if (now != from)
++    return false;
++  PowerPC::MMU::HostWrite<u32>(guard, to, address);
++  guard.GetSystem().GetPowerPC().ScheduleInvalidateCacheThreadSafe(address);
++  return true;
++}
++
++// The link check stays in, for the linked cabinets to find each other.
++static bool LinkMarioKartGP2(const Core::CPUThreadGuard& guard)
++{
++  const u32 boot_check = GP2_BOOT_CHECKS[0];
++  for (const CabinetRead& read : GP2_CABINET_READS)
++  {
++    if (!ChangeCode(guard, read.address, read.code, PPC_LI | (read.code & PPC_RT_MASK) | s_cabinet))
++      return false;
++  }
++  // (0 until the settings are there)
++  if (PowerPC::MMU::HostRead<u8>(guard, GP2_CABINET_SETTING) != 0)
++    PowerPC::MMU::HostWrite<u8>(guard, static_cast<u8>(s_cabinet), GP2_CABINET_SETTING);
++  if (!ChangeCode(guard, GP2_CABINETS_WAIT, GP2_CABINETS_WAIT_CODE, PPC_CMPWI_R5 | s_cabinets))
++  {
++    return false;
++  }
++  const u32 call = PowerPC::MMU::HostRead<u32>(guard, boot_check);
++  return (IsCall(call) || call == PPC_NOP) && ChangeCode(guard, boot_check, call, PPC_NOP);
++}
++
 +void SkipMarioKartGP2BootCheck(const Core::CPUThreadGuard& guard)
 +{
 +  if (AMMediaboard::GetGameType() != AMMediaboard::MarioKartGP2)
 +    return;
 +
 +  std::lock_guard lock(s_gp2_boot_check_mutex);
++
++  if (s_cabinets != 0)
++  {
++    s_gp2_boot_check = LinkMarioKartGP2(guard) ?
++                           MarioKartGP2BootCheck{MarioKartGP2BootCheck::Way::Linked, GP2_BOOT_CHECKS[0]} :
++                           MarioKartGP2BootCheck{MarioKartGP2BootCheck::Way::Switch, 0};
++    return;
++  }
 +
 +  // Looked at each field: a loaded state brings back the code it was saved with.
 +  for (const u32 boot_check : GP2_BOOT_CHECKS)
@@ -1506,7 +1579,7 @@ index 9b7d2cb0ef..b181ff6ef0 100644
  
    const GCPadStatus pad_status = Pad::GetStatus(0);
  
-@@ -115,6 +194,11 @@ void MarioKartGPSteeringWheel::ProcessRequest(std::span<const u8> request)
+@@ -115,6 +267,11 @@ void MarioKartGPSteeringWheel::ProcessRequest(std::span<const u8> request)
    DEBUG_LOG_FMT(SERIALINTERFACE_AMBB, "SteeringWheel: FFB: {:04x} {:04x} {:04x}", centering_force,
                  friction_force, roll);
  
@@ -1518,7 +1591,7 @@ index 9b7d2cb0ef..b181ff6ef0 100644
    switch (m_init_state)
    {
    case 0:
-@@ -146,6 +230,7 @@ void MarioKartGPSteeringWheel::ProcessRequest(std::span<const u8> request)
+@@ -146,6 +303,7 @@ void MarioKartGPSteeringWheel::ProcessRequest(std::span<const u8> request)
  void MarioKartGPSteeringWheel::Reset()
  {
    INFO_LOG_FMT(SERIALINTERFACE_AMBB, "SteeringWheel: Reset");
@@ -1527,10 +1600,10 @@ index 9b7d2cb0ef..b181ff6ef0 100644
  }
  
 diff --git a/Source/Core/Core/HW/Triforce/MarioKartGP.h b/Source/Core/Core/HW/Triforce/MarioKartGP.h
-index 163bfbb61b..d3f7e23bcf 100644
+index 163bfbb61b..81b10aa552 100644
 --- a/Source/Core/Core/HW/Triforce/MarioKartGP.h
 +++ b/Source/Core/Core/HW/Triforce/MarioKartGP.h
-@@ -3,12 +3,38 @@
+@@ -3,12 +3,44 @@
  
  #pragma once
  
@@ -1555,6 +1628,7 @@ index 163bfbb61b..d3f7e23bcf 100644
 +  {
 +    Unknown,  // no field has run yet
 +    Code,     // its call, and the link check's, are taken out of the game's code
++    Linked,   // its call is taken out, and the link check's stays for the cabinets linked to it
 +    Switch,   // a disc of another revision: the board's first switch, as in the first game
 +  };
 +  Way way = Way::Unknown;
@@ -1562,6 +1636,11 @@ index 163bfbb61b..d3f7e23bcf 100644
 +};
 +
 +MarioKartGP2BootCheck GetMarioKartGP2BootCheck();
++
++// TriforceStation: this machine as one of several linked cabinets, for Mario Kart Arcade GP 2: its number (from 1), which
++// the game otherwise reads from its settings (PCB ID, in the test menu), and how many there are, which the game waits
++// for at its link check. Before it starts; 0 cabinets: not linked.
++void SetMarioKartGP2Link(u32 cabinet, u32 cabinets);
 +
 +// Called each field on the CPU thread, with address translation on.
 +void SkipMarioKartGP2BootCheck(const Core::CPUThreadGuard& guard);
@@ -1611,7 +1690,7 @@ index 0000000000..9b36ffa25d
 +}
 +}  // namespace Triforce
 diff --git a/Source/Core/Core/MemTools.cpp b/Source/Core/Core/MemTools.cpp
-index a7919fbef2..79e9aa590b 100644
+index a7919fbef2..8277fd5e15 100644
 --- a/Source/Core/Core/MemTools.cpp
 +++ b/Source/Core/Core/MemTools.cpp
 @@ -3,6 +3,8 @@
@@ -1623,7 +1702,7 @@ index a7919fbef2..79e9aa590b 100644
  #include <cstdlib>
  
  #include "Common/CommonFuncs.h"
-@@ -42,6 +44,15 @@
+@@ -42,6 +44,44 @@
  
  namespace EMM
  {
@@ -1636,14 +1715,44 @@ index a7919fbef2..79e9aa590b 100644
 +  return {s_faults_handled, s_faults_ignored, s_last_fault};
 +}
 +
++static std::atomic<OtherFaultHandler> s_other_handler;
++static std::atomic<bool> s_leave_signals;
++
++void SetOtherFaultHandler(OtherFaultHandler handler)
++{
++  s_other_handler = handler;
++}
++
++void LeaveSignals()
++{
++  s_leave_signals = true;
++}
++
++bool TakeFault(uintptr_t address, void* registers)
++{
++#if defined(_M_GENERIC)
++  return false;
++#else
++  if (!Core::System::GetInstance().GetJitInterface().HandleFault(
++          address, static_cast<SContext*>(registers)))
++  {
++    return false;
++  }
++  s_last_fault = address;
++  ++s_faults_handled;
++  return true;
++#endif
++}
++
  #ifdef _WIN32
  
  static PVOID s_veh_handle;
-@@ -259,14 +270,14 @@ bool IsExceptionHandlerSupported()
+@@ -259,14 +299,15 @@ bool IsExceptionHandlerSupported()
  #elif defined(_POSIX_VERSION) && !defined(_M_GENERIC)
  
  static struct sigaction old_sa_segv;
 -#if defined(__APPLE__)
++static bool s_signals_installed = false;
 +#if defined(__APPLE__) || defined(__PROSPERO__)
  static struct sigaction old_sa_bus;
  #endif
@@ -1656,7 +1765,7 @@ index a7919fbef2..79e9aa590b 100644
        && sig != SIGBUS
  #endif
    )
-@@ -276,8 +287,14 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
+@@ -276,8 +317,14 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
    }
    auto* const context = static_cast<ucontext_t*>(raw_context);
    const int sicode = info->si_code;
@@ -1671,7 +1780,7 @@ index a7919fbef2..79e9aa590b 100644
      // Huh? Return.
      return;
    }
-@@ -289,15 +306,23 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
+@@ -289,15 +336,25 @@ static void sigsegv_handler(int sig, siginfo_t* info, void* raw_context)
  #elif defined(__APPLE__)
    // `uc_mcontext` is already a pointer here.
    SContext* const ctx = context->uc_mcontext;
@@ -1686,8 +1795,10 @@ index a7919fbef2..79e9aa590b 100644
    if (Core::System::GetInstance().GetJitInterface().HandleFault(bad_address, ctx))
 +  {
 +    ++s_faults_handled;
-     return;
++    return;
 +  }
++  if (const OtherFaultHandler other = s_other_handler; other && other(bad_address, ctx))
+     return;
  
    // If JIT didn't handle the signal, restore the original handler and invoke it.
    const auto& old_sa =
@@ -1696,7 +1807,13 @@ index a7919fbef2..79e9aa590b 100644
        (sig == SIGBUS) ? old_sa_bus :
  #endif
                          old_sa_segv;
-@@ -321,9 +346,12 @@ void InstallExceptionHandler()
+@@ -318,12 +375,18 @@ void InstallExceptionHandler()
+   signal_stack.ss_flags = 0;
+   if (sigaltstack(&signal_stack, nullptr) != 0)
+     PanicAlertFmt("sigaltstack failed: {}", Common::LastStrerrorString());
++  if (s_leave_signals || s_signals_installed)
++    return;  // (the alternate stack above is this thread's own, and needed all the same)
++  s_signals_installed = true;
    struct sigaction sa{};
    sa.sa_sigaction = &sigsegv_handler;
    sa.sa_flags = SA_SIGINFO;
@@ -1710,9 +1827,13 @@ index a7919fbef2..79e9aa590b 100644
    sigaction(SIGBUS, &sa, &old_sa_bus);
  #endif
  }
-@@ -338,7 +366,7 @@ void UninstallExceptionHandler()
+@@ -337,8 +400,11 @@ void UninstallExceptionHandler()
+   {
      free(old_stack.ss_sp);
    }
++  if (s_leave_signals || !s_signals_installed)
++    return;
++  s_signals_installed = false;
    sigaction(SIGSEGV, &old_sa_segv, nullptr);
 -#ifdef __APPLE__
 +#if defined(__APPLE__) || defined(__PROSPERO__)
@@ -1720,13 +1841,15 @@ index a7919fbef2..79e9aa590b 100644
  #endif
  }
 diff --git a/Source/Core/Core/MemTools.h b/Source/Core/Core/MemTools.h
-index e71f2bb2f9..900c5934a4 100644
+index e71f2bb2f9..3b661c32d3 100644
 --- a/Source/Core/Core/MemTools.h
 +++ b/Source/Core/Core/MemTools.h
-@@ -3,9 +3,20 @@
+@@ -3,9 +3,30 @@
  
  #pragma once
  
++#include <cstdint>
++
 +#include "Common/CommonTypes.h"
 +
  namespace EMM
@@ -1743,6 +1866,14 @@ index e71f2bb2f9..900c5934a4 100644
 +  u64 last_address;
 +};
 +FaultCounts GetFaultCounts();
++
++// TriforceStation: several copies of this code in one program, one signal handler. The first copy's handler asks the
++// others (SetOtherFaultHandler) about a fault that isn't its own; they leave the signals to it (LeaveSignals) and
++// answer through TakeFault. registers: the SContext.
++using OtherFaultHandler = bool (*)(uintptr_t address, void* registers);
++void SetOtherFaultHandler(OtherFaultHandler handler);
++void LeaveSignals();
++bool TakeFault(uintptr_t address, void* registers);
  }  // namespace EMM
 diff --git a/Source/Core/Core/PatchEngine.cpp b/Source/Core/Core/PatchEngine.cpp
 index e162b6e0b3..0c731ce040 100644
@@ -3619,7 +3750,7 @@ index 2f4187d61b..fa003a5e1f 100644
  
    std::string GetConfigName() const override { return CONFIG_NAME; }
 diff --git a/Source/Core/VideoBackends/Vulkan/VulkanContext.cpp b/Source/Core/VideoBackends/Vulkan/VulkanContext.cpp
-index bd4c823e6a..5004e00dc3 100644
+index bd4c823e6a..3a240d1f06 100644
 --- a/Source/Core/VideoBackends/Vulkan/VulkanContext.cpp
 +++ b/Source/Core/VideoBackends/Vulkan/VulkanContext.cpp
 @@ -12,6 +12,8 @@
@@ -3652,7 +3783,40 @@ index bd4c823e6a..5004e00dc3 100644
  }
  
  bool VulkanContext::CheckValidationLayerAvailablility()
-@@ -650,7 +657,7 @@ bool VulkanContext::SelectDeviceExtensions(bool enable_surface)
+@@ -610,6 +617,32 @@ std::unique_ptr<VulkanContext> VulkanContext::Create(VkInstance instance, VkPhys
+   return context;
+ }
+ 
++std::unique_ptr<VulkanContext>
++VulkanContext::CreateOnHostDevice(VkInstance instance, VkPhysicalDevice gpu, VkDevice device,
++                                  VkQueue queue, u32 queue_family, u32 vk_api_version)
++{
++  std::unique_ptr<VulkanContext> context = std::make_unique<VulkanContext>(instance, gpu);
++  context->InitDriverDetails();
++  if (!context->TakeHostDevice(device, queue, queue_family) ||
++      !context->CreateAllocator(vk_api_version))
++  {
++    return nullptr;
++  }
++  return context;
++}
++
++bool VulkanContext::TakeHostDevice(VkDevice device, VkQueue queue, u32 queue_family)
++{
++  if (!SelectDeviceExtensions(false))
++    return false;
++
++  WarnMissingDeviceFeatures();
++  m_device = device;
++  m_graphics_queue = queue;
++  m_graphics_queue_family_index = queue_family;
++  return LoadVulkanDeviceFunctions(m_device);
++}
++
+ bool VulkanContext::SelectDeviceExtensions(bool enable_surface)
+ {
+   u32 extension_count = 0;
+@@ -650,7 +683,7 @@ bool VulkanContext::SelectDeviceExtensions(bool enable_surface)
      return false;
    };
  
@@ -3661,17 +3825,44 @@ index bd4c823e6a..5004e00dc3 100644
      return false;
  
  #ifdef SUPPORTS_VULKAN_EXCLUSIVE_FULLSCREEN
+diff --git a/Source/Core/VideoBackends/Vulkan/VulkanContext.h b/Source/Core/VideoBackends/Vulkan/VulkanContext.h
+index f59c7421f4..8c0aea2a12 100644
+--- a/Source/Core/VideoBackends/Vulkan/VulkanContext.h
++++ b/Source/Core/VideoBackends/Vulkan/VulkanContext.h
+@@ -86,6 +86,12 @@ public:
+                                                VkSurfaceKHR surface, bool enable_debug_utils,
+                                                bool enable_validation_layer, u32 api_version);
+ 
++  // TriforceStation: on a device that another copy of this code made for the same host (VulkanHost.h, ShareDevice),
++  // on the same GPU and so with the same features and extensions.
++  static std::unique_ptr<VulkanContext> CreateOnHostDevice(VkInstance instance, VkPhysicalDevice gpu,
++                                                           VkDevice device, VkQueue queue,
++                                                           u32 queue_family, u32 vk_api_version);
++
+   // Enable/disable debug message runtime.
+   bool EnableDebugUtils();
+   void DisableDebugUtils();
+@@ -138,6 +144,7 @@ private:
+   bool SelectDeviceExtensions(bool enable_surface);
+   void WarnMissingDeviceFeatures();
+   bool CreateDevice(VkSurfaceKHR surface, bool enable_validation_layer);
++  bool TakeHostDevice(VkDevice device, VkQueue queue, u32 queue_family);
+   void InitDriverDetails();
+   bool CreateAllocator(u32 vk_api_version);
+ 
 diff --git a/Source/Core/VideoBackends/Vulkan/VulkanHost.cpp b/Source/Core/VideoBackends/Vulkan/VulkanHost.cpp
 new file mode 100644
-index 0000000000..2b6c006463
+index 0000000000..1342ca6d03
 --- /dev/null
 +++ b/Source/Core/VideoBackends/Vulkan/VulkanHost.cpp
-@@ -0,0 +1,110 @@
+@@ -0,0 +1,304 @@
 +// Copyright 2026 Dolphin Emulator Project
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
 +#include "VideoBackends/Vulkan/VulkanHost.h"
 +
++#include <algorithm>
++#include <array>
 +#include <mutex>
 +
 +#include "VideoBackends/Vulkan/VulkanContext.h"
@@ -3712,6 +3903,21 @@ index 0000000000..2b6c006463
 +  device->queue = g_vulkan_context->GetGraphicsQueue();
 +  device->queue_family = g_vulkan_context->GetGraphicsQueueFamilyIndex();
 +  return true;
++}
++
++bool ShareDevice(const Callbacks& callbacks, const Device& device)
++{
++  s_callbacks = callbacks;
++  s_active = true;
++
++  if (LoadVulkanLibrary() && LoadVulkanInstanceFunctions(callbacks.instance))
++  {
++    g_vulkan_context =
++        VulkanContext::CreateOnHostDevice(callbacks.instance, callbacks.gpu, device.device,
++                                          device.queue, device.queue_family, VK_API_VERSION_1_1);
++  }
++  s_active = g_vulkan_context != nullptr;
++  return s_active;
 +}
 +
 +bool IsActive()
@@ -3776,13 +3982,190 @@ index 0000000000..2b6c006463
 +  s_ready = {};
 +  return true;
 +}
++
++namespace
++{
++constexpr u32 JOINED_SLOTS = 4;
++struct Joined
++{
++  VkImage image = VK_NULL_HANDLE;
++  VkDeviceMemory memory = VK_NULL_HANDLE;
++  VkImageView view = VK_NULL_HANDLE;
++  VkCommandBuffer commands = VK_NULL_HANDLE;
++  VkFence fence = VK_NULL_HANDLE;
++};
++std::array<Joined, JOINED_SLOTS> s_joined;
++VkCommandPool s_joined_pool = VK_NULL_HANDLE;
++u32 s_joined_width = 0;
++u32 s_joined_height = 0;
++u32 s_joined_next = 0;
++
++// (Made once: the size of the frames is the session's, and the device lives as long as the program.)
++bool CreateJoined(u32 width, u32 height)
++{
++  const VkDevice device = g_vulkan_context->GetDevice();
++  const VkCommandPoolCreateInfo pool_info = {
++      VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO, nullptr,
++      VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
++      g_vulkan_context->GetGraphicsQueueFamilyIndex()};
++  if (vkCreateCommandPool(device, &pool_info, nullptr, &s_joined_pool) != VK_SUCCESS)
++    return false;
++
++  for (Joined& joined : s_joined)
++  {
++    VkImageCreateInfo image_info = {};
++    image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
++    image_info.imageType = VK_IMAGE_TYPE_2D;
++    image_info.format = VK_FORMAT_R8G8B8A8_UNORM;
++    image_info.extent = {width, height, 1};
++    image_info.mipLevels = 1;
++    image_info.arrayLayers = 1;
++    image_info.samples = VK_SAMPLE_COUNT_1_BIT;
++    image_info.tiling = VK_IMAGE_TILING_OPTIMAL;
++    image_info.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
++                       VK_IMAGE_USAGE_SAMPLED_BIT;
++    // Its own memory: the allocator is the renderer's, on its thread. This is called from the host's.
++    if (vkCreateImage(device, &image_info, nullptr, &joined.image) != VK_SUCCESS)
++      return false;
++    VkMemoryRequirements needs;
++    vkGetImageMemoryRequirements(device, joined.image, &needs);
++    VkPhysicalDeviceMemoryProperties types;
++    vkGetPhysicalDeviceMemoryProperties(g_vulkan_context->GetPhysicalDevice(), &types);
++    u32 type = 0;
++    while (type < types.memoryTypeCount &&
++           (!(needs.memoryTypeBits & (1u << type)) ||
++            !(types.memoryTypes[type].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)))
++    {
++      ++type;
++    }
++    if (type == types.memoryTypeCount)
++      return false;
++    const VkMemoryAllocateInfo memory_info = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr,
++                                              needs.size, type};
++    if (vkAllocateMemory(device, &memory_info, nullptr, &joined.memory) != VK_SUCCESS ||
++        vkBindImageMemory(device, joined.image, joined.memory, 0) != VK_SUCCESS)
++    {
++      return false;
++    }
++
++    VkImageViewCreateInfo view_info = {};
++    view_info.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
++    view_info.image = joined.image;
++    view_info.viewType = VK_IMAGE_VIEW_TYPE_2D;
++    view_info.format = VK_FORMAT_R8G8B8A8_UNORM;
++    view_info.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
++    const VkCommandBufferAllocateInfo commands_info = {
++        VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO, nullptr, s_joined_pool,
++        VK_COMMAND_BUFFER_LEVEL_PRIMARY, 1};
++    const VkFenceCreateInfo fence_info = {VK_STRUCTURE_TYPE_FENCE_CREATE_INFO, nullptr,
++                                          VK_FENCE_CREATE_SIGNALED_BIT};
++    if (vkCreateImageView(device, &view_info, nullptr, &joined.view) != VK_SUCCESS ||
++        vkAllocateCommandBuffers(device, &commands_info, &joined.commands) != VK_SUCCESS ||
++        vkCreateFence(device, &fence_info, nullptr, &joined.fence) != VK_SUCCESS)
++    {
++      return false;
++    }
++  }
++  s_joined_width = width;
++  s_joined_height = height;
++  return true;
++}
++
++void ImageBarrier(VkCommandBuffer commands, VkImage image, VkImageLayout from, VkImageLayout to,
++                  VkAccessFlags before, VkAccessFlags after)
++{
++  VkImageMemoryBarrier barrier = {};
++  barrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
++  barrier.srcAccessMask = before;
++  barrier.dstAccessMask = after;
++  barrier.oldLayout = from;
++  barrier.newLayout = to;
++  barrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++  barrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
++  barrier.image = image;
++  barrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
++  vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
++                       VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &barrier);
++}
++}  // namespace
++
++bool JoinFrames(const Frame* frames, u32 count, Frame* joined)
++{
++  const u32 gap = std::max(2u, s_height / 270);
++  const u32 width = s_width * count + gap * (count - 1);
++  if (s_joined_width == 0 && !CreateJoined(width, s_height))
++    return false;
++  if (width != s_joined_width || s_height != s_joined_height)
++    return false;
++
++  Joined& slot = s_joined[s_joined_next];
++  s_joined_next = (s_joined_next + 1) % JOINED_SLOTS;
++
++  const VkDevice device = g_vulkan_context->GetDevice();
++  vkWaitForFences(device, 1, &slot.fence, VK_TRUE, UINT64_MAX);
++  const VkCommandBufferBeginInfo begin_info = {VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO, nullptr,
++                                               VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT, nullptr};
++  if (vkBeginCommandBuffer(slot.commands, &begin_info) != VK_SUCCESS)
++    return false;
++
++  ImageBarrier(slot.commands, slot.image, VK_IMAGE_LAYOUT_UNDEFINED,
++               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 0, VK_ACCESS_TRANSFER_WRITE_BIT);
++  const VkClearColorValue black = {{0.0f, 0.0f, 0.0f, 1.0f}};
++  const VkImageSubresourceRange whole = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
++  vkCmdClearColorImage(slot.commands, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &black, 1,
++                       &whole);
++  ImageBarrier(slot.commands, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++               VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
++               VK_ACCESS_TRANSFER_WRITE_BIT);
++  for (u32 i = 0; i < count; ++i)
++  {
++    const Frame& frame = frames[i];
++    if (frame.image == VK_NULL_HANDLE)
++      continue;  // (a machine without a picture yet)
++    ImageBarrier(slot.commands, frame.image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++                 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_ACCESS_MEMORY_WRITE_BIT,
++                 VK_ACCESS_TRANSFER_READ_BIT);
++    VkImageCopy region = {};
++    region.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
++    region.dstSubresource = region.srcSubresource;
++    region.dstOffset = {static_cast<s32>(i * (s_width + gap)), 0, 0};
++    region.extent = {std::min(frame.width, s_width), std::min(frame.height, s_height), 1};
++    vkCmdCopyImage(slot.commands, frame.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, slot.image,
++                   VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
++    // (back as its renderer knows it)
++    ImageBarrier(slot.commands, frame.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
++                 VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_READ_BIT,
++                 VK_ACCESS_SHADER_READ_BIT);
++  }
++  ImageBarrier(slot.commands, slot.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
++               VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_ACCESS_TRANSFER_WRITE_BIT,
++               VK_ACCESS_SHADER_READ_BIT);
++  if (vkEndCommandBuffer(slot.commands) != VK_SUCCESS)
++    return false;
++
++  VkSubmitInfo submit_info = {};
++  submit_info.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
++  submit_info.commandBufferCount = 1;
++  submit_info.pCommandBuffers = &slot.commands;
++  vkResetFences(device, 1, &slot.fence);
++  {
++    const QueueLock queue_lock;
++    if (vkQueueSubmit(g_vulkan_context->GetGraphicsQueue(), 1, &submit_info, slot.fence) !=
++        VK_SUCCESS)
++    {
++      return false;
++    }
++  }
++  *joined = {slot.image, slot.view, s_joined_width, s_joined_height, -1};
++  return true;
++}
 +}  // namespace Vulkan::Host
 diff --git a/Source/Core/VideoBackends/Vulkan/VulkanHost.h b/Source/Core/VideoBackends/Vulkan/VulkanHost.h
 new file mode 100644
-index 0000000000..ded6ec359e
+index 0000000000..962127c111
 --- /dev/null
 +++ b/Source/Core/VideoBackends/Vulkan/VulkanHost.h
-@@ -0,0 +1,76 @@
+@@ -0,0 +1,83 @@
 +// Copyright 2026 Dolphin Emulator Project
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
@@ -3823,6 +4206,8 @@ index 0000000000..ded6ec359e
 +
 +// Before the core boots, with UICommon initialized: the device, on the host's instance and GPU.
 +bool CreateDevice(const Callbacks& callbacks, Device* device);
++// The same, on a device that another copy of this code made with CreateDevice for the same host.
++bool ShareDevice(const Callbacks& callbacks, const Device& device);
 +bool IsActive();
 +const Callbacks& GetCallbacks();
 +
@@ -3841,6 +4226,11 @@ index 0000000000..ded6ec359e
 +bool TakeFrame(Frame* frame);
 +// The frames finished so far
 +u32 GetFrameCount();
++
++// Several machines' frames side by side in one image, with a black line between them, for a host that shows one: drawn
++// on the queue right away. The frames have to stay the host's (TakeFrame) until the call returns.
++// The result is the host's until the third call after.
++bool JoinFrames(const Frame* frames, u32 count, Frame* joined);
 +
 +class QueueLock
 +{

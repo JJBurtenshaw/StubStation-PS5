@@ -476,7 +476,7 @@ doctor:
 	@printf '%s\n' '==> [doctor] Checking the Linux/WSL host without changing it'
 	@bash tools/doctor.sh
 
-test: test-saturn-db test-unit test-integration test-elevation test-update-check test-self-update test-black-frames test-radv-sync test-wheel test-maracas test-stats test-state-save test-stereo test-vr
+test: test-saturn-db test-unit test-integration test-elevation test-update-check test-self-update test-black-frames test-radv-sync test-wheel test-maracas test-gunstand test-twinstick test-stats test-state-save test-stereo test-vr
 
 .PHONY: test-black-frames
 # CycleStation: test cartridges checked on real consoles, run through CycleStation's bsnes on this PC
@@ -540,6 +540,22 @@ test-maracas:
 	@$(HOST_CC) $(HOST_TEST_CFLAGS) -D_DEFAULT_SOURCE -DSTATION_SYSTEM_NAOMI -Isrc tests/test_maracas.c \
 		src/core/naomi_maracas.c src/core/naomi_games.c src/platform/ps5_pad_speaker.c src/util.c -lm -o build/tests/test_maracas
 	@build/tests/test_maracas
+
+# Gun Survivor 2's mounted gun: the sticks and buttons Flycast reads
+.PHONY: test-gunstand
+test-gunstand:
+	@mkdir -p build/tests
+	@$(HOST_CC) $(HOST_TEST_CFLAGS) -D_DEFAULT_SOURCE -DSTATION_SYSTEM_NAOMI -Isrc tests/test_gunstand.c \
+		src/core/naomi_games.c src/util.c -lm -o build/tests/test_gunstand
+	@build/tests/test_gunstand
+
+# Virtual-On's two levers: the sticks and buttons Flycast reads
+.PHONY: test-twinstick
+test-twinstick:
+	@mkdir -p build/tests
+	@$(HOST_CC) $(HOST_TEST_CFLAGS) -D_DEFAULT_SOURCE -DSTATION_SYSTEM_NAOMI -Isrc tests/test_twinstick.c \
+		src/core/naomi_games.c src/util.c -lm -o build/tests/test_twinstick
+	@build/tests/test_twinstick
 
 .PHONY: test-state-save
 test-state-save:

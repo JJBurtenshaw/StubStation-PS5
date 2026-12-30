@@ -131,4 +131,13 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     }
     return true;
 }
+
+/* The players a game can have on a split screen, each on a linked cabinet (the core checks the disc's revision): 1 for a
+ * game that isn't linked. The core's archive has two copies of Dolphin, so two at most. */
+int triforce_link_players(const char *path)
+{
+    bool image;
+    const TriforceGame *g = find(path, &image);
+    return g && image && !strcmp(g->title, "Mario Kart Arcade GP 2") ? 2 : 1;
+}
 #endif
