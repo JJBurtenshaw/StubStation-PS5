@@ -128,11 +128,14 @@ mkdir -p "$work"
 "$lld" -r -o "$work/dolphin.o" --whole-archive "$station" --no-whole-archive --start-group "${archives[@]}" --end-group
 "$llvm/llvm-nm" --defined-only --extern-only "$work/dolphin.o" | awk '{print $NF}' | grep -E '^retro_' | sort -u >"$work/api.txt"
 grep -q '^retro_run$' "$work/api.txt" || { echo "no retro_* symbols in Dolphin's core" >&2; exit 1; }
+# twice: dolphin_retro_*, and dolphin2_retro_* for the second of two linked cabinets (cores/dolphin/linked_machine.h)
 sed 's/.*/& dolphin_&/' "$work/api.txt" >"$work/rename.txt"
+sed 's/.*/& dolphin2_&/' "$work/api.txt" >"$work/rename2.txt"
 "$llvm/llvm-objcopy" --keep-global-symbols="$work/api.txt" "$work/dolphin.o" "$work/dolphin-local.o"
 "$llvm/llvm-objcopy" --redefine-syms="$work/rename.txt" "$work/dolphin-local.o" "$work/dolphin-ps5.o"
+"$llvm/llvm-objcopy" --redefine-syms="$work/rename2.txt" "$work/dolphin-local.o" "$work/dolphin2-ps5.o"
 rm -f "$out/libdolphin.a" "$work/dolphin.o" "$work/dolphin-local.o"
-"$llvm/llvm-ar" rcs "$out/libdolphin.a" "$work/dolphin-ps5.o"
+"$llvm/llvm-ar" rcs "$out/libdolphin.a" "$work/dolphin-ps5.o" "$work/dolphin2-ps5.o"
 # what the archive still needs from the app (libc, libm, libc++...), to compare when the link misses something
 "$llvm/llvm-nm" --undefined-only "$work/dolphin-ps5.o" | awk '{print $NF}' | sort -u >"$out/imports.txt"
 

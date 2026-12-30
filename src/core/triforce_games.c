@@ -131,4 +131,12 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
     }
     return true;
 }
+
+/* A game that can be two linked cabinets on a split screen (the core checks the disc's revision) */
+bool triforce_can_link(const char *path)
+{
+    bool image;
+    const TriforceGame *g = find(path, &image);
+    return g && image && !strcmp(g->title, "Mario Kart Arcade GP 2");
+}
 #endif

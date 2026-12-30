@@ -225,6 +225,8 @@ static bool config_apply(Settings *s, const char *path)
             s->xbased_res = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 0;
         else if (strcmp(key, "flycast_resolution") == 0) /* beta9's flycast_res, numbered without Automatic, is left behind */
             s->flycast_res = atoi(value) >= 0 && atoi(value) < 5 ? atoi(value) : 0;
+        else if (strcmp(key, "split_screen") == 0)
+            s->split_screen = as_bool(value);
         else if (strcmp(key, "wheel") == 0)
             s->wheel = as_bool(value);
         else if (strcmp(key, "wheel_range") == 0)
@@ -871,6 +873,9 @@ bool config_save(const Settings *s, const char *path)
     fprintf(f, "black_frame_intensity=%d\n", s->black_frame_intensity);
     fprintf(f, "flycast_resolution=%d\n", s->flycast_res);
     fprintf(f, "xbased_scale=%d\n", s->xbased_res);
+#if defined(STATION_TRIFORCE)
+    fprintf(f, "split_screen=%d\n", s->split_screen);
+#endif
     fprintf(f, "game_help=%d\n", s->game_help);
 #if defined(STATION_WHEEL)
     fprintf(f, "wheel=%d\nwheel_range=%d\nwheel_force_percent=%d\nwheel_force_invert=%d\n", s->wheel, s->wheel_range,

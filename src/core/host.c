@@ -4364,6 +4364,10 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         /* Internal resolution, as ChihiroStation's: Auto (0) by the TV's mode, 4x on 4K, 3x on 1440p, 2x below; else
          * Native..4x (1..4) */
         void dolphin_retro_triforce_render_scale(int scale);
+        bool triforce_can_link(const char *path); /* triforce_games.c */
+        struct triforce_machine; /* cores/dolphin/linked_machine.h */
+        const struct triforce_machine *dolphin2_retro_triforce_machine(void);
+        void dolphin_retro_triforce_link(const struct triforce_machine *const *others, unsigned count);
         void dolphin_retro_triforce_sys_dir(const char *path);
         char sys_dir[SwanStationPS5_PATH_MAX];
         plat_asset_path(sys_dir, sizeof(sys_dir), "dolphin-sys");
@@ -4371,7 +4375,16 @@ bool host_load(const char *game_path, const char *serial, const Paths *paths, co
         void dolphin_retro_triforce_loading(void (*frame)(float progress));
         dolphin_retro_triforce_loading(load_frame);
         const int pick = settings ? settings->xbased_res : 0, sh = plat_screen_height();
-        dolphin_retro_triforce_render_scale(pick >= 1 && pick <= 4 ? pick : sh >= 2160 ? 4 : sh >= 1440 ? 3 : 2);
+        /* Split screen (Settings > Controls): a second copy of the core as the second cabinet, in Mario Kart Arcade GP 2.
+         * Each picture is half the screen wide, so Auto draws them smaller. */
+        const bool split = settings && settings->split_screen && triforce_can_link(game_path);
+        const struct triforce_machine *const second = split ? dolphin2_retro_triforce_machine() : NULL;
+        dolphin_retro_triforce_link(&second, split ? 1 : 0);
+        dolphin_retro_triforce_render_scale(pick >= 1 && pick <= 4 ? pick
+                                            : split                ? (sh >= 2160 ? 3 : sh >= 1440 ? 2 : 2)
+                                            : sh >= 2160           ? 4
+                                            : sh >= 1440           ? 3
+                                                                   : 2);
     }
 #endif
 #if defined(STATION_XBASED)
