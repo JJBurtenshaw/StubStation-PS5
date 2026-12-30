@@ -349,6 +349,16 @@ Tuned then ran, with its gas and brake swapped: PCSX2X6 gives every driving game
 get the brake first (they share an I/O board; only Tuned was seen). A swap of L2 and R2 kept from the Buttons page is undone
 once.
 
+### Ace Driver 3
+
+It stopped at "STRPCB error, STEERING ERROR E20" (a PS5, and a PC): PCSX2X6 has no steering board for it. Its own code says
+what it wants. It switches the board on and off with bit 7 of the first general output of the JVS board, which it only uses if
+that board lists outputs; waits for `C01` or `C06`; then reads `H` and a two-byte position, sends 10 bytes for the motor, and
+reads again. `E00` there means the board gave up, and 20 is its number for no answer in time. `StrPcbDevice` answers that.
+Uncalibrated, it takes 0x3000 to 0xB000 for the wheel with 0x7040 the middle, 0x7000 to 0xD000 for the gas and 0x6000 to
+0xA000 for the brake, so the app sends those. On a PC it then races: R2 the gas, L2 the brake, straight with the stick at rest.
+"网络错误" (network error), blinking over the demo, is the missing linked cabinet; it doesn't stop a game for one.
+
 ## Artwork
 
 Jonathan's three pictures are in `systems/system246/art/` (`systemstation-logo-source.png`, `-background-source.png`,
