@@ -378,7 +378,8 @@ Jonathan's three pictures are in `systems/system246/art/` (`systemstation-logo-s
 `-wordmark-source.png`), used as the other arcade apps use theirs. `tools/make-station-art.py system246` makes the icon, the home
 and launch screens, the opening splash and the no-cover picture from them, and `tools/make-ymirstation-case-textures.py --system
 system246` the case. `wordmark_line` in `station.txt` gives the wordmark's
-small line a lighter blue on the splash and the launch screen (0.3.17); the source picture is as Jonathan made it.
+small line a lighter blue on the splash and the launch screen (0.3.17); the source picture is as Jonathan made it. The
+emblem is Jonathan's second, from 0.3.25: the S in the wordmark's colours.
 
 ## Themes and players
 
