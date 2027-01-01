@@ -289,6 +289,8 @@ static struct
     float tint[3];        /* animated background colour */
     float title_fade;     /* text fades in after a move */
     int last_cursor_game;
+    char last_cursor_path[SwanStationPS5_PATH_MAX]; /* the same game by its file, which a rescan doesn't renumber */
+    bool on_last_played; /* the shelf goes to the last game played as games come in, until the player moves */
     /* "Continue or start over" when a game has a quick-resume save */
     bool dialog, resume;
     int dialog_choice;
@@ -714,9 +716,47 @@ void shelf_init(int last_game)
     S.tint[2] = 0xc8 / 255.0f;
 }
 
+/* The shelf's game that was played last, or -1. By the play records: a place in the library (last_game) is another game's
+ * while a share's or a drive's games haven't come yet, and a new version starts with clean settings */
+static int last_played_game(void)
+{
+    int best = -1;
+    int64_t when = 0;
+    for (int i = 0; i < app.library.count; ++i)
+    {
+        const Game *g = &app.library.games[i];
+        const GameStats *st = stats_find(g->id);
+        if (!st || st->last_played <= when)
+            continue;
+        int shown = i;
+#if defined(STATION_ARCADE_SETS)
+        /* a version picked from its game's menu: the game on the shelf */
+        for (int k = 0; g->set_hidden && k < app.library.count; ++k)
+            if (!app.library.games[k].set_hidden && !strcmp(app.library.games[k].set, g->set))
+                shown = k;
+#endif
+        if (hidden_game(&app.library.games[shown]))
+            continue;
+        best = shown;
+        when = st->last_played;
+    }
+    return best;
+}
+
+void shelf_select_last_played(void)
+{
+    const int game = last_played_game();
+    shelf_select_game(game >= 0 ? game : app.global.last_game);
+    S.on_last_played = true;
+}
+
 void shelf_library_changed(void)
 {
-    build_view(S.last_cursor_game);
+    int game = S.on_last_played ? last_played_game() : -1;
+    for (int i = 0; game < 0 && S.last_cursor_path[0] && i < app.library.count; ++i)
+        if (!strcmp(app.library.games[i].path, S.last_cursor_path))
+            game = i;
+    build_view(game >= 0 ? game : S.last_cursor_game);
 }
 
 void shelf_show_all(void)
@@ -724,11 +764,12 @@ void shelf_show_all(void)
     app.global.shelf_category = CAT_ALL;
     app.settings.shelf_category = CAT_ALL;
     S.filter[0] = '\0';
-    build_view(S.last_cursor_game);
+    shelf_library_changed();
 }
 
 void shelf_select_game(int library_index)
 {
+    S.on_last_played = false;
     S.last_cursor_game = library_index;
     build_view(library_index);
 }
@@ -3931,6 +3972,8 @@ void shelf_screen(uint32_t pressed)
             S.cursor += 8;
         S.cursor = S.cursor < 0 ? 0 : S.cursor >= S.view_count ? (S.view_count ? S.view_count - 1 : 0)
                                                                 : S.cursor;
+        if (pressed)
+            S.on_last_played = false; /* the player is at it: the shelf stays where they are */
         if (S.cursor != before)
         {
             sfx_play(SFX_CLICK);
@@ -4159,7 +4202,10 @@ void shelf_screen(uint32_t pressed)
         S.title_fade = fmaxf(S.title_fade - app.dt, 0.0f);
     int game = selected_game();
     if (game >= 0)
+    {
         S.last_cursor_game = game;
+        str_copy(S.last_cursor_path, sizeof(S.last_cursor_path), app.library.games[game].path);
+    }
     if (S.starting)
     {
         /* the last frame (disc and "Loading") stays on screen while the game loads */

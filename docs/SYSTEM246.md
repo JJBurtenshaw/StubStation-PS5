@@ -381,6 +381,13 @@ system246` the case. `wordmark_line` in `station.txt` gives the wordmark's
 small line a lighter blue on the splash and the launch screen (0.3.17); the source picture is as Jonathan made it. The
 emblem is Jonathan's second, from 0.3.25: the S in the wordmark's colours.
 
+## Where the shelf opens
+
+The shelf kept its place as a number in the list, and opened before a share's games had come, so it went back to the first game
+every time. From 0.3.26 it opens on the game played last by the play records (which a new version keeps), and looks again as more
+games come in, until a button is pressed; after that it stays on the chosen game, by its file. With the last game gone it is the
+one played before it, and with none played the first. The code is every Station app's (`shelf_select_last_played`).
+
 ## Themes and players
 
 From 0.3.17 the shelf's main theme has a picture of its own, and there are four more themes after the artwork's scenes: Arena,

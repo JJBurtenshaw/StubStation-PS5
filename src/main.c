@@ -6484,7 +6484,7 @@ int main(int argc, char **argv)
     shelf_init(app.global.last_game);
     if (!app.storage_error[0])
         app_rescan();
-    shelf_select_game(app.global.last_game);
+    shelf_select_last_played();
 #if defined(STATION_XBASED)
     take_load_state();
 #endif

@@ -195,6 +195,7 @@ void settings_opened(void);
 void settings_open_remap(void); /* Settings' button-mapping page alone (the game menu's Buttons, STATION_MENU_REMAP) */
 void shelf_init(int last_game);
 void shelf_select_game(int library_index);
+void shelf_select_last_played(void); /* as the app starts: and again as more games come in, until a button is pressed */
 /* Nothing is open on the shelf (no Continue box, no launch under way, no cover picker). */
 bool shelf_idle(void);
 /* The picture the shelf shows for a game without a cover (assets/nocover.png). Not to be freed. */
