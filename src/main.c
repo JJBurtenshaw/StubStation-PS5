@@ -2442,6 +2442,7 @@ static BlackFramePhase black_frame_phase;
  * the cache folder, one small file for each game. */
 bool dolphin_retro_triforce_booting(void);
 bool dolphin_retro_triforce_first_picture(void);
+int dolphin_retro_triforce_slowest_pictures(void); /* since the last call; -1 without a split screen */
 
 static struct
 {
@@ -5675,6 +5676,12 @@ static void game_screen(PadState *pads)
         uint32_t news = host_frames_new(), repeats = host_frames_repeated();
         uint32_t all_frames = news - fps_news_at + repeats - fps_repeats_at;
         app.real_fps = all_frames ? app.fps * (float)(news - fps_news_at) / (float)all_frames : app.fps;
+#if defined(STATION_DOLPHIN)
+        /* on a split screen a new picture of either player counts as new above: the one with fewer says how smooth it is */
+        const int slowest = dolphin_retro_triforce_slowest_pictures();
+        if (slowest >= 0)
+            app.real_fps = slowest * 1000000.0f / (float)(now - fps_window_start);
+#endif
         fps_news_at = news;
         fps_repeats_at = repeats;
         fps_frames = 0;

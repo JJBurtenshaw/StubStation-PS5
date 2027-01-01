@@ -59,6 +59,7 @@ struct triforce_machine
   /* a video field: let go on, then waited for (true when it ended in time) */
   void (*field_begin)(void);
   bool (*field_end)(unsigned milliseconds);
+  void (*field_arrivals)(void); /* before a field of all: each gets the messages sent to it by now */
   bool (*in_checks)(void);
   /* the newest frame, if there is one since the last call; it stays the caller's until the next */
   bool (*take_frame)(VkImage* image, uint32_t* width, uint32_t* height);

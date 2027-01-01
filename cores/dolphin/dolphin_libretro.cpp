@@ -243,8 +243,8 @@ public:
   {
     std::unique_lock lock(m_mutex);
     const u64 before = m_seen;
-    m_changed.wait_for(lock, most, [&] { return m_fields != before; });
-    const bool finished = m_fields != before;
+    const auto ended = [&] { return m_fields != before || !m_allowed; };
+    const bool finished = m_changed.wait_for(lock, most, ended);
     m_seen = m_fields;
     return finished;
   }
@@ -702,15 +702,21 @@ void tell_first_picture()
   }
 }
 
+/* New pictures of each linked machine since retro_triforce_slowest_pictures was last asked */
+std::array<unsigned, TRIFORCE_MOST_MACHINES> g_pictures;
+
 /* The linked machines' newest frames in one: true when any of them has a new one */
 bool take_joined_frame(Vulkan::Host::Frame* joined)
 {
   static std::array<Vulkan::Host::Frame, TRIFORCE_MOST_MACHINES> frames;
   bool any = Vulkan::Host::TakeFrame(&frames[0]);
+  g_pictures[0] += any;
   for (unsigned i = 1; i < g_machines; ++i)
   {
     Vulkan::Host::Frame& frame = frames[i];
-    any |= g_others[i - 1]->take_frame(&frame.image, &frame.width, &frame.height);
+    const bool taken = g_others[i - 1]->take_frame(&frame.image, &frame.width, &frame.height);
+    g_pictures[i] += taken;
+    any |= taken;
   }
   return any && Vulkan::Host::JoinFrames(frames.data(), g_machines, joined);
 }
@@ -849,6 +855,12 @@ void account()
     const auto [took, longest] = g_gate.take_times();
     say("a field took %.1f ms of the emulated CPU's thread on average, %.1f at most",
         took / std::max<u64>(fields - fields_before, 1), longest);
+    if (SoundStream* const stream = system_().GetSoundStream())
+    {
+      const auto [repeats, skips] = stream->GetMixer()->TakeGaps();
+      if (repeats || skips)
+        say("the game's sound: too little of it %u times, too much %u times", repeats, skips);
+    }
     say("%.0f s: %llu fields, %u frames (%u shown), %u draw calls in the last; sound's peak %d; CPU at %08x, lr %08x, "
         "msr %08x; %llu faults, %llu ignored, the last at %llx%s",
         std::chrono::duration<double>(now - g_boot_time).count(),
@@ -1662,26 +1674,47 @@ static void after_fields(bool finished)
   watch_stall(finished);
 }
 
-/* A field of every linked machine at the same time. The Key of Avalon's server is let go on with its next one and not
- * waited for: a server behind its time is late with its answers, as over a network, and the player's cabinet stays at
- * full speed. */
+/* A player's cabinet, and The Key of Avalon's server with it, which is let go on with its next field and not waited for:
+ * a server behind its time is late with its answers, as over a network, and the cabinet stays at full speed. */
 static bool g_server_finished; /* the server's last field */
+static bool run_field_with_server(const triforce_machine* server)
+{
+  begin_field();
+  g_server_finished = server->field_end(0);
+  server->field_begin();
+  return end_field(50);
+}
+
+/* A field of every linked machine at the same time. None begins its next one before all have ended the last, so that
+ * each gets the messages the others sent in it, all of them and no newer ones (AMMediaboard::MeasureArrivals). True
+ * once for each field, when all have ended it: the sound of one is taken then. */
+constexpr auto MOST_WAIT = std::chrono::seconds(1); /* for a machine that loads or stands still */
 static bool run_field()
 {
-  const bool server = !g_server_path.empty();
-  begin_field();
-  for (const triforce_machine* const other : others())
+  if (!g_server_path.empty())
+    return run_field_with_server(others().front());
+
+  static bool begun;
+  static Clock::time_point since;
+  const auto now = Clock::now();
+  if (!begun || now - since > MOST_WAIT)
   {
-    if (server)
-      g_server_finished = other->field_end(0);
-    other->field_begin();
+    if (!begun && !others().empty())
+    {
+      AMMediaboard::MeasureArrivals();
+      for (const triforce_machine* const other : others())
+        other->field_arrivals();
+    }
+    begun = true;
+    since = now;
+    begin_field();
+    for (const triforce_machine* const other : others())
+      other->field_begin();
   }
   bool finished = end_field(50);
-  if (!server)
-  {
-    for (const triforce_machine* const other : others())
-      finished &= other->field_end(50);
-  }
+  for (const triforce_machine* const other : others())
+    finished &= other->field_end(50);
+  begun = !finished;
   return finished;
 }
 
@@ -1866,6 +1899,7 @@ const struct triforce_machine* retro_triforce_machine(void)
           },
       .field_begin = begin_field,
       .field_end = end_field,
+      .field_arrivals = AMMediaboard::MeasureArrivals,
       .in_checks = in_checks,
       .take_frame =
           [](VkImage* image, uint32_t* width, uint32_t* height) {
@@ -1895,6 +1929,13 @@ bool retro_triforce_booting(void)
 {
   return g_started && !g_picture && !g_failed;
 }
+int retro_triforce_slowest_pictures(void)
+{
+  const int slowest = split() ? *std::min_element(g_pictures.begin(), g_pictures.begin() + g_machines) : -1;
+  g_pictures.fill(0);
+  return slowest;
+}
+
 bool retro_triforce_first_picture(void)
 {
   return g_picture;

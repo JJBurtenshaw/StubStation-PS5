@@ -157,6 +157,25 @@ were found by reading the code, and both are gone in beta 2:
   ubershader wasn't compiled for the state either, the picture waited for it, the slowest kind there is. It now waits for
   the small shader instead, the ubershader compiled behind it for the next ones (`GetPipelineForUidMeanwhile`), and the log says so from 8 ms up.
 
+## Linked cabinets in step
+
+With beta 2, Mario Kart Arcade GP 2's split screen still looked and sounded choppy in races, at full speed by the log:
+player 2 drew 60 new pictures a second and player 1 about 35. In a race each cabinet sends the other one message a field.
+The second keeps the first's in a queue and sends back how many wait there, and when that is two or more, the first skips
+fields until it is less (GNLE82, 8009dcd8). The two machines run a field at the same time and get to their sockets at
+the same place in it, so whether one saw the other's message of the same field was chance: none in one field, two in the
+next, and the first cabinet skipped again. Since beta 3:
+
+- No machine begins a field before all have ended the last (`run_field`), and each gets only what had arrived by then
+  (`AMMediaboard::MeasureArrivals`): a message is always there one field after its own, one each field. The Key of
+  Avalon's hidden server isn't held to this.
+- The link's sockets send at once (TCP_NODELAY).
+- The sound of a field is taken once for each, also after one that took long. Before, the mixer repeated or left out
+  short pieces after such a field. The log counts them ("the game's sound: too little of it ...").
+- The FPS counter's number in brackets is the slower player's own.
+
+On a PC a race now draws a new picture each field for both. Before, the first cabinet drew 52 to 60 in 60 to 67.
+
 ## The wheel's motor and the rumble
 
 The driving games send what they want of the wheel's motor over the board's serial port. The patch keeps the last request

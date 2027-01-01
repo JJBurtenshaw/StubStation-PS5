@@ -149,6 +149,57 @@ index 6560f41c4f..e93665883c 100644
    else if (backend == BACKEND_NULLSOUND)
      return std::make_unique<NullSound>();
    else if (backend == BACKEND_OPENSLES && OpenSLESStream::IsValid())
+diff --git a/Source/Core/AudioCommon/Mixer.cpp b/Source/Core/AudioCommon/Mixer.cpp
+index 59d81892d5..9971cd9e0e 100644
+--- a/Source/Core/AudioCommon/Mixer.cpp
++++ b/Source/Core/AudioCommon/Mixer.cpp
+@@ -600,6 +600,7 @@ bool Mixer::MixerFifo::Dequeue(Granule* granule)
+     // Jump the playhead to half the queue size behind the head.
+     const std::size_t gap = (granule_queue_size >> 1) + 1;
+     tail = (head - gap) & GRANULE_QUEUE_MASK;
++    m_mixer->m_skips += this == &m_mixer->m_dma_mixer;
+   }
+ 
+   // Checks to see if the queue is empty.
+@@ -615,6 +616,7 @@ bool Mixer::MixerFifo::Dequeue(Granule* granule)
+       const std::size_t gap = std::max<std::size_t>(2, granule_queue_size >> 1) - 1;
+       next_tail = (head - gap) & GRANULE_QUEUE_MASK;
+ 
++      m_mixer->m_repeats += this == &m_mixer->m_dma_mixer;
+       bool looping = m_queue_looping.load(std::memory_order_relaxed);
+       m_queue_fading.store(looping, std::memory_order_relaxed);
+       m_queue_looping.store(true, std::memory_order_relaxed);
+diff --git a/Source/Core/AudioCommon/Mixer.h b/Source/Core/AudioCommon/Mixer.h
+index 268ce01543..6fd8382ca2 100644
+--- a/Source/Core/AudioCommon/Mixer.h
++++ b/Source/Core/AudioCommon/Mixer.h
+@@ -5,6 +5,7 @@
+ 
+ #include <array>
+ #include <atomic>
++#include <utility>
+ #include <bit>
+ 
+ #include "AudioCommon/SurroundDecoder.h"
+@@ -26,6 +27,8 @@ public:
+ 
+   // Called from audio threads
+   std::size_t Mix(s16* samples, std::size_t numSamples);
++  // TriforceStation: m_repeats and m_skips since the last call
++  std::pair<unsigned, unsigned> TakeGaps() { return {m_repeats.exchange(0), m_skips.exchange(0)}; }
+   std::size_t MixSurround(float* samples, std::size_t num_samples);
+ 
+   // Called from main thread
+@@ -202,6 +205,9 @@ private:
+   float m_config_emulation_speed;
+   bool m_config_audio_preserve_pitch;
+   bool m_config_fill_audio_gaps;
++  // TriforceStation: times the game's sound ran out (the last of it is repeated) and piled up (some is left out)
++  std::atomic<unsigned> m_repeats{0};
++  std::atomic<unsigned> m_skips{0};
+   int m_config_audio_buffer_ms;
+   bool m_config_wiimote_routing_enabled = false;
+   std::array<bool, 4> m_config_wiimote_output_enabled{};
 diff --git a/Source/Core/Common/BufferedFile.h b/Source/Core/Common/BufferedFile.h
 new file mode 100644
 index 0000000000..2eeb096397
@@ -991,7 +1042,7 @@ index 6317a2a0ee..19ca8817fc 100644
  #define BACKEND_OPENSLES "OpenSLES"
  #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
 diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
-index 0b3475ac31..b839620a69 100644
+index 0b3475ac31..9858087d2e 100644
 --- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 +++ b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 @@ -5,8 +5,10 @@
@@ -1013,7 +1064,15 @@ index 0b3475ac31..b839620a69 100644
  #include "Common/IOFile.h"
  #include "Common/Logging/Log.h"
  #include "Common/ScopeGuard.h"
-@@ -149,14 +152,26 @@ static u32 s_gcam_key_a = 0;
+@@ -35,6 +38,7 @@
+ #if defined(__linux__) or defined(__APPLE__) or defined(__FreeBSD__) or defined(__NetBSD__) or     \
+     defined(__OpenBSD__) or defined(__HAIKU__)
+ 
++#include <netinet/tcp.h>
+ #include <unistd.h>
+ 
+ #include "Common/UnixUtil.h"
+@@ -149,14 +153,26 @@ static u32 s_gcam_key_a = 0;
  static u32 s_gcam_key_b = 0;
  static u32 s_gcam_key_c = 0;
  
@@ -1045,7 +1104,62 @@ index 0b3475ac31..b839620a69 100644
  static std::array<u8, 0x200000> s_firmware;
  static std::array<u32, 0xc0> s_media_buffer_32;
  static u8* const s_media_buffer = reinterpret_cast<u8*>(s_media_buffer_32.data());
-@@ -279,7 +294,8 @@ static SOCKET GetHostSocket(GuestSocket x)
+@@ -245,6 +261,54 @@ static std::array<SOCKET, SOCKET_FD_MAX> s_sockets;
+ 
+ // TODO: Verify this.
+ static constexpr u32 FIRST_VALID_FD = 1;
++
++// TriforceStation: what each socket had received when this video field began (MeasureArrivals), for cabinets linked in
++// one program. Both run a field at the same time and exchange their messages at the same place in it, so whether one
++// sees the other's message of the same field is chance. Mario Kart Arcade GP 2 makes the first cabinet skip a field
++// whenever the other got two messages in one, so it skipped several in ten. With this a message always arrives in the
++// field after its own, as one each field. NO_LIMIT: all there is, as Dolphin has it.
++static constexpr int NO_LIMIT = -1;
++static std::array<int, SOCKET_FD_MAX> s_arrived = [] {
++  std::array<int, SOCKET_FD_MAX> none;
++  none.fill(NO_LIMIT);
++  return none;
++}();
++
++void MeasureArrivals()
++{
++#ifndef _WIN32
++  static std::array<char, 64 * 1024> seen;
++  for (std::size_t i = 0; i < s_sockets.size(); ++i)
++  {
++    s_arrived[i] = NO_LIMIT;
++    if (i < FIRST_VALID_FD || s_sockets[i] == INVALID_SOCKET)
++      continue;
++    const auto got = recv(s_sockets[i], seen.data(), seen.size(), MSG_PEEK | MSG_DONTWAIT);
++    if (got > 0)
++      s_arrived[i] = int(got);
++    else if (got < 0 && WSAGetLastError() == WSAEWOULDBLOCK)
++      s_arrived[i] = 0;
++    // (the other end closed it, or nothing is connected: the game finds out by itself)
++  }
++#endif
++}
++
++static int* GetArrived(SOCKET fd)
++{
++  for (std::size_t i = FIRST_VALID_FD; i < s_sockets.size(); ++i)
++  {
++    if (s_sockets[i] == fd)
++      return &s_arrived[i];
++  }
++  return nullptr;
++}
++
++// A message goes at once: TCP would hold back a small one until the other end has confirmed the last.
++static void SendAtOnce(SOCKET fd)
++{
++  const int on = 1;
++  setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&on), sizeof(on));
++}
+ static u32 s_next_valid_fd = FIRST_VALID_FD;
+ 
+ // Flag: next 128-byte DMA Read from the media buffer should return network config
+@@ -279,7 +343,8 @@ static SOCKET GetHostSocket(GuestSocket x)
    if (index < std::size(s_sockets))
      return s_sockets[index];
  
@@ -1055,7 +1169,15 @@ index 0b3475ac31..b839620a69 100644
    return INVALID_SOCKET;
  }
  
-@@ -461,11 +477,11 @@ void Init()
+@@ -373,6 +438,7 @@ static GuestSocket socket_(int af, int type, int protocol)
+   Common::SetPlatformSocketOptions(host_fd);
+ 
+   s_sockets[u32(guest_socket)] = host_fd;
++  s_arrived[u32(guest_socket)] = NO_LIMIT;
+   return guest_socket;
+ }
+ 
+@@ -461,11 +527,11 @@ void Init()
  
    const std::string base_path = File::GetUserPath(D_TRIUSER_IDX);
  
@@ -1072,7 +1194,7 @@ index 0b3475ac31..b839620a69 100644
  
    if (!s_netcfg.IsOpen())
      PanicAlertFmt("Failed to open/create: {}", base_path + "trinetcfg.bin");
-@@ -504,7 +520,10 @@ void Init()
+@@ -504,7 +570,10 @@ void Init()
  void InitDIMM(const DiscIO::Volume& volume)
  {
    // Load game into RAM, like on the actual Triforce.
@@ -1084,7 +1206,15 @@ index 0b3475ac31..b839620a69 100644
  }
  
  static int PlatformPoll(std::span<WSAPOLLFD> pfds, std::chrono::milliseconds timeout)
-@@ -858,7 +877,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
+@@ -685,6 +754,7 @@ static s32 NetDIMMConnect(GuestSocket guest_socket, const GuestSocketAddress& gu
+   }
+ 
+   const auto host_socket = GetHostSocket(guest_socket);
++  SendAtOnce(host_socket);
+ 
+   // See if we have a redirection for the game modified IP.
+   // If so, adjust the source IP by binding the socket.
+@@ -858,7 +928,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
  
    DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: {}({})", host_socket, int(guest_socket));
  
@@ -1095,7 +1225,16 @@ index 0b3475ac31..b839620a69 100644
    {
      // Timeout.
      DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: Timeout.");
-@@ -955,6 +976,14 @@ static u32 NetDIMMBind(GuestSocket guest_socket, const GuestSocketAddress& guest
+@@ -878,6 +950,8 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
+ 
+   Common::SetPlatformSocketOptions(res);
+   s_sockets[u32(client_sock)] = res;
++  s_arrived[u32(client_sock)] = NO_LIMIT;
++  SendAtOnce(res);
+   s_last_error = SSC_SUCCESS;
+ 
+   NOTICE_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: {}:{}",
+@@ -955,6 +1029,14 @@ static u32 NetDIMMBind(GuestSocket guest_socket, const GuestSocketAddress& guest
        .sin_addr = std::bit_cast<in_addr>(adjusted_ipv4port.ip_address),
    };
  
@@ -1110,7 +1249,42 @@ index 0b3475ac31..b839620a69 100644
    const int bind_result = bind(host_socket, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
    const int err = WSAGetLastError();
  
-@@ -1350,15 +1379,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
+@@ -990,9 +1072,16 @@ static void AMMBCommandRecv(u32 parameter_offset)
+     len = 0;
+   }
+ 
++  // (A game that asks without having looked first waits for the message, as before.)
++  int* const arrived = GetArrived(fd);
++  if (arrived != nullptr && *arrived > 0)
++    len = std::min(len, u32(*arrived));
++
+   // TODO: Might be blocking depending on the timeout (see SetTimeouts command).
+   const int ret = recv(fd, reinterpret_cast<char*>(data_span.data()), len, 0);
+   const int err = WSAGetLastError();
++  if (arrived != nullptr && *arrived > 0 && ret > 0)
++    *arrived -= ret;
+ 
+   if (ret < 0 && err != WSAEWOULDBLOCK)
+   {
+@@ -1288,6 +1377,17 @@ static void AMMBCommandSelect(u32 parameter_offset)
+   // TODO: There may be some edge cases where
+   // poll's (POLLIN,POLLOUT,POLLPRI) don't map 1:1 with select's (readfds,writefds,exceptfds).
+ 
++  for (WSAPOLLFD& pfd : pollfds)
++  {
++    int* const arrived = GetArrived(pfd.fd);
++    if (arrived == nullptr || *arrived != 0)
++      continue;
++    if (timeout == std::chrono::milliseconds{})
++      pfd.events &= ~POLLIN;
++    else
++      *arrived = NO_LIMIT; // the game waits for it
++  }
++
+   DEBUG_LOG_FMT(AMMEDIABOARD, "AMMBCommandSelect: Polling with socket count: {}", pollfds.size());
+ 
+   const int ret = PlatformPoll(pollfds, timeout);
+@@ -1350,15 +1450,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
      s_game_modified_ip_address = parse_result->first.ip_address;
  }
  
@@ -1128,7 +1302,7 @@ index 0b3475ac31..b839620a69 100644
    }
    else
    {
-@@ -1367,13 +1395,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
+@@ -1367,13 +1466,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
    }
  }
  
@@ -1144,7 +1318,7 @@ index 0b3475ac31..b839620a69 100644
      file->ReadBytes(span.data(), length);
    }
    else
-@@ -1383,8 +1411,38 @@ static void FileReadData(Memory::MemoryManager& memory, File::IOFile* file, u32
+@@ -1383,8 +1482,38 @@ static void FileReadData(Memory::MemoryManager& memory, File::IOFile* file, u32
    }
  }
  
@@ -1183,7 +1357,7 @@ index 0b3475ac31..b839620a69 100644
    auto& system = Core::System::GetInstance();
    auto& memory = system.GetMemory();
  
-@@ -1556,7 +1614,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1556,7 +1685,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
          u8 config[0x80] = {};
          if (s_netcfg.IsOpen())
          {
@@ -1192,7 +1366,7 @@ index 0b3475ac31..b839620a69 100644
            s_netcfg.ReadBytes(config, sizeof(config));
          }
  
-@@ -1755,6 +1813,11 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1755,6 +1884,11 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
            INFO_LOG_FMT(AMMEDIABOARD_NET, "GC-AM: SetTimeOuts( {}({}), {}, {}, {} ):{}", host_socket,
                         int(guest_socket), timeout_a, timeout_b, timeout_c, ret);
          }
@@ -1204,7 +1378,7 @@ index 0b3475ac31..b839620a69 100644
          else
          {
            ERROR_LOG_FMT(AMMEDIABOARD_NET,
-@@ -1858,6 +1921,18 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1858,6 +1992,18 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
        ERROR_LOG_FMT(AMMEDIABOARD, "GC-AM: Invalid DIMM Disc read from: offset={}, length={}",
                      offset, length);
      }
@@ -1223,7 +1397,7 @@ index 0b3475ac31..b839620a69 100644
      else if (s_dimm_disc->Read(offset, length, span.data()))
      {
        return 0;
-@@ -2354,6 +2429,9 @@ void Shutdown()
+@@ -2354,6 +2500,9 @@ void Shutdown()
    s_backup.Close();
    s_dimm.Close();
  
@@ -1233,7 +1407,7 @@ index 0b3475ac31..b839620a69 100644
    s_dimm_disc.reset();
  
    CloseAllSockets();
-@@ -2361,6 +2439,8 @@ void Shutdown()
+@@ -2361,6 +2510,8 @@ void Shutdown()
  
  void DoState(PointerWrap& p)
  {
@@ -1243,10 +1417,10 @@ index 0b3475ac31..b839620a69 100644
    p.Do(s_test_menu);
    p.Do(s_timeouts);
 diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.h b/Source/Core/Core/HW/DVD/AMMediaboard.h
-index 77cf9bce70..0b65f5f1f9 100644
+index 77cf9bce70..56551c6ba0 100644
 --- a/Source/Core/Core/HW/DVD/AMMediaboard.h
 +++ b/Source/Core/Core/HW/DVD/AMMediaboard.h
-@@ -239,6 +239,13 @@ void FirmwareMap(bool on);
+@@ -239,10 +239,20 @@ void FirmwareMap(bool on);
  void InitDIMM(const DiscIO::Volume& volume);
  void InitKeys(u32 key_a, u32 key_b, u32 key_c);
  u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u32 length);
@@ -1260,6 +1434,13 @@ index 77cf9bce70..0b65f5f1f9 100644
  u32 GetGameType();
  u32 GetMediaType();
  bool GetTestMenu();
+ void Shutdown();
++// TriforceStation: a video field of cabinets linked in one program begins, and each gets the messages that are there by
++// now. Called for every cabinet while none of them runs.
++void MeasureArrivals();
+ void DoState(PointerWrap& p);
+ 
+ struct ParsedIPRedirection
 diff --git a/Source/Core/Core/HW/DVD/DVDInterface.cpp b/Source/Core/Core/HW/DVD/DVDInterface.cpp
 index ce8cb72e42..f525b07075 100644
 --- a/Source/Core/Core/HW/DVD/DVDInterface.cpp
