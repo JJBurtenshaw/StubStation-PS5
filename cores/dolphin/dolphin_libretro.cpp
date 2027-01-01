@@ -417,6 +417,9 @@ void buttons_load()
   case AMMediaboard::KeyOfAvalon:
     g_controls = AVALON;
     g_touches = true;
+    /* Its text is drawn from sheets of letters that it rewrites in place, one letter at a time. Dolphin tells a changed
+     * texture by 128 samples of it, which miss a letter: the old one stayed (I0SERT NORE COI0). 0: all of it. */
+    Config::SetBase(Config::GFX_SAFE_TEXTURE_CACHE_COLOR_SAMPLES, 0);
     break;
   default:
     g_controls = STRIKER_2002;
@@ -1244,6 +1247,7 @@ void configure()
   /* a shader not made yet is drawn by the ubershaders meanwhile, so the game never waits for one */
   Config::SetBase(Config::GFX_SHADER_COMPILATION_MODE, ShaderCompilationMode::AsynchronousUberShaders);
   Config::SetBase(Config::GFX_WAIT_FOR_SHADERS_BEFORE_STARTING, false);
+  Config::SetBase(Config::GFX_SHADER_COMPILER_THREADS, 2);
   /* the whole of the board's picture on the whole frame, which the app shows as 4:3 */
   Config::SetBase(Config::GFX_ASPECT_RATIO, AspectMode::Stretch);
   /* states without the GPU's copies: they are remade as the game draws, and would make a state's size (which the app

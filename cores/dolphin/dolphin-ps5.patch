@@ -991,10 +991,21 @@ index 6317a2a0ee..19ca8817fc 100644
  #define BACKEND_OPENSLES "OpenSLES"
  #define BACKEND_WASAPI _trans("WASAPI (Exclusive Mode)")
 diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.cpp b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
-index 0b3475ac31..fdde762c3f 100644
+index 0b3475ac31..b839620a69 100644
 --- a/Source/Core/Core/HW/DVD/AMMediaboard.cpp
 +++ b/Source/Core/Core/HW/DVD/AMMediaboard.cpp
-@@ -14,6 +14,7 @@
+@@ -5,8 +5,10 @@
+ 
+ #include <algorithm>
+ #include <bit>
++#include <atomic>
+ #include <random>
+ #include <string>
++#include <thread>
+ #include <unordered_map>
+ 
+ #include <fmt/format.h>
+@@ -14,6 +16,7 @@
  #include "Common/BitUtils.h"
  #include "Common/CommonTypes.h"
  #include "Common/FileUtil.h"
@@ -1002,7 +1013,7 @@ index 0b3475ac31..fdde762c3f 100644
  #include "Common/IOFile.h"
  #include "Common/Logging/Log.h"
  #include "Common/ScopeGuard.h"
-@@ -149,11 +150,11 @@ static u32 s_gcam_key_a = 0;
+@@ -149,14 +152,26 @@ static u32 s_gcam_key_a = 0;
  static u32 s_gcam_key_b = 0;
  static u32 s_gcam_key_c = 0;
  
@@ -1019,7 +1030,22 @@ index 0b3475ac31..fdde762c3f 100644
  
  static std::unique_ptr<DiscIO::BlobReader> s_dimm_disc;
  
-@@ -279,7 +280,8 @@ static SOCKET GetHostSocket(GuestSocket x)
++// TriforceStation: a read of a part of the disc that isn't in memory yet, made on a thread of its own. The file can be on
++// a network share, and a game that loads as it plays would stand still for it, its sound too.
++struct PendingRead
++{
++  u32 address = 0;
++  std::vector<u8> data;
++  bool ok = false;
++  std::atomic<bool> done{};
++  std::thread thread;
++};
++static std::unique_ptr<PendingRead> s_pending_read;
++
+ static std::array<u8, 0x200000> s_firmware;
+ static std::array<u32, 0xc0> s_media_buffer_32;
+ static u8* const s_media_buffer = reinterpret_cast<u8*>(s_media_buffer_32.data());
+@@ -279,7 +294,8 @@ static SOCKET GetHostSocket(GuestSocket x)
    if (index < std::size(s_sockets))
      return s_sockets[index];
  
@@ -1029,7 +1055,7 @@ index 0b3475ac31..fdde762c3f 100644
    return INVALID_SOCKET;
  }
  
-@@ -461,11 +463,11 @@ void Init()
+@@ -461,11 +477,11 @@ void Init()
  
    const std::string base_path = File::GetUserPath(D_TRIUSER_IDX);
  
@@ -1046,7 +1072,7 @@ index 0b3475ac31..fdde762c3f 100644
  
    if (!s_netcfg.IsOpen())
      PanicAlertFmt("Failed to open/create: {}", base_path + "trinetcfg.bin");
-@@ -504,7 +506,10 @@ void Init()
+@@ -504,7 +520,10 @@ void Init()
  void InitDIMM(const DiscIO::Volume& volume)
  {
    // Load game into RAM, like on the actual Triforce.
@@ -1058,7 +1084,7 @@ index 0b3475ac31..fdde762c3f 100644
  }
  
  static int PlatformPoll(std::span<WSAPOLLFD> pfds, std::chrono::milliseconds timeout)
-@@ -858,7 +863,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
+@@ -858,7 +877,9 @@ static GuestSocket NetDIMMAccept(GuestSocket guest_socket, u8* guest_addr_ptr,
  
    DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: {}({})", host_socket, int(guest_socket));
  
@@ -1069,7 +1095,7 @@ index 0b3475ac31..fdde762c3f 100644
    {
      // Timeout.
      DEBUG_LOG_FMT(AMMEDIABOARD, "NetDIMMAccept: Timeout.");
-@@ -955,6 +962,14 @@ static u32 NetDIMMBind(GuestSocket guest_socket, const GuestSocketAddress& guest
+@@ -955,6 +976,14 @@ static u32 NetDIMMBind(GuestSocket guest_socket, const GuestSocketAddress& guest
        .sin_addr = std::bit_cast<in_addr>(adjusted_ipv4port.ip_address),
    };
  
@@ -1084,7 +1110,7 @@ index 0b3475ac31..fdde762c3f 100644
    const int bind_result = bind(host_socket, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr));
    const int err = WSAGetLastError();
  
-@@ -1350,15 +1365,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
+@@ -1350,15 +1379,14 @@ static void AMMBCommandModifyMyIPaddr(u32 parameter_offset)
      s_game_modified_ip_address = parse_result->first.ip_address;
  }
  
@@ -1102,7 +1128,7 @@ index 0b3475ac31..fdde762c3f 100644
    }
    else
    {
-@@ -1367,13 +1381,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
+@@ -1367,13 +1395,13 @@ static void FileWriteData(Memory::MemoryManager& memory, File::IOFile* file, u32
    }
  }
  
@@ -1118,7 +1144,46 @@ index 0b3475ac31..fdde762c3f 100644
      file->ReadBytes(span.data(), length);
    }
    else
-@@ -1556,7 +1570,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1383,8 +1411,38 @@ static void FileReadData(Memory::MemoryManager& memory, File::IOFile* file, u32
+   }
+ }
+ 
++bool IsReading()
++{
++  return s_pending_read != nullptr;
++}
++
++bool IsReadDone()
++{
++  return !s_pending_read || s_pending_read->done.load(std::memory_order_acquire);
++}
++
++void FinishRead()
++{
++  if (!s_pending_read)
++    return;
++  const std::unique_ptr<PendingRead> read = std::move(s_pending_read);
++  read->thread.join();
++  if (read->ok)
++  {
++    Core::System::GetInstance().GetMemory().CopyToEmu(read->address, read->data.data(),
++                                                      read->data.size());
++  }
++  else
++  {
++    ERROR_LOG_FMT(AMMEDIABOARD, "GC-AM: The disc can't be read: address={:08x}, length={}",
++                  read->address, read->data.size());
++  }
++}
++
+ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u32 length)
+ {
++  FinishRead();  // (one the game gave up)
++
+   auto& system = Core::System::GetInstance();
+   auto& memory = system.GetMemory();
+ 
+@@ -1556,7 +1614,7 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
          u8 config[0x80] = {};
          if (s_netcfg.IsOpen())
          {
@@ -1127,7 +1192,7 @@ index 0b3475ac31..fdde762c3f 100644
            s_netcfg.ReadBytes(config, sizeof(config));
          }
  
-@@ -1755,6 +1769,11 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+@@ -1755,6 +1813,11 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
            INFO_LOG_FMT(AMMEDIABOARD_NET, "GC-AM: SetTimeOuts( {}({}), {}, {}, {} ):{}", host_socket,
                         int(guest_socket), timeout_a, timeout_b, timeout_c, ret);
          }
@@ -1139,6 +1204,130 @@ index 0b3475ac31..fdde762c3f 100644
          else
          {
            ERROR_LOG_FMT(AMMEDIABOARD_NET,
+@@ -1858,6 +1921,18 @@ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u
+       ERROR_LOG_FMT(AMMEDIABOARD, "GC-AM: Invalid DIMM Disc read from: offset={}, length={}",
+                     offset, length);
+     }
++    else if (!s_dimm_disc->IsReady(offset, length))
++    {
++      s_pending_read = std::make_unique<PendingRead>();
++      s_pending_read->address = address;
++      s_pending_read->data.resize(length);
++      s_pending_read->thread = std::thread([read = s_pending_read.get(), offset] {
++        Common::SetCurrentThreadName("Triforce disc read");
++        read->ok = s_dimm_disc->Read(offset, read->data.size(), read->data.data());
++        read->done.store(true, std::memory_order_release);
++      });
++      return 0;
++    }
+     else if (s_dimm_disc->Read(offset, length, span.data()))
+     {
+       return 0;
+@@ -2354,6 +2429,9 @@ void Shutdown()
+   s_backup.Close();
+   s_dimm.Close();
+ 
++  if (s_pending_read)
++    s_pending_read->thread.join();
++  s_pending_read.reset();
+   s_dimm_disc.reset();
+ 
+   CloseAllSockets();
+@@ -2361,6 +2439,8 @@ void Shutdown()
+ 
+ void DoState(PointerWrap& p)
+ {
++  FinishRead();  // (the state has no place for it: the data goes in the memory, and the event finishes the command)
++
+   p.Do(s_firmware_map);
+   p.Do(s_test_menu);
+   p.Do(s_timeouts);
+diff --git a/Source/Core/Core/HW/DVD/AMMediaboard.h b/Source/Core/Core/HW/DVD/AMMediaboard.h
+index 77cf9bce70..0b65f5f1f9 100644
+--- a/Source/Core/Core/HW/DVD/AMMediaboard.h
++++ b/Source/Core/Core/HW/DVD/AMMediaboard.h
+@@ -239,6 +239,13 @@ void FirmwareMap(bool on);
+ void InitDIMM(const DiscIO::Volume& volume);
+ void InitKeys(u32 key_a, u32 key_b, u32 key_c);
+ u32 ExecuteCommand(std::array<u32, 3>& dicmd_buf, u32* diimm_buf, u32 address, u32 length);
++
++// A read of the disc that has to wait for the file (it isn't in memory yet): ExecuteCommand started it and returned 0,
++// with nothing at the address so far. Once it IsReadDone(), FinishRead() puts the data there.
++bool IsReading();
++bool IsReadDone();
++void FinishRead();
++
+ u32 GetGameType();
+ u32 GetMediaType();
+ bool GetTestMenu();
+diff --git a/Source/Core/Core/HW/DVD/DVDInterface.cpp b/Source/Core/Core/HW/DVD/DVDInterface.cpp
+index ce8cb72e42..f525b07075 100644
+--- a/Source/Core/Core/HW/DVD/DVDInterface.cpp
++++ b/Source/Core/Core/HW/DVD/DVDInterface.cpp
+@@ -285,6 +285,7 @@ void DVDInterface::Init()
+ 
+   m_finish_executing_command =
+       core_timing.RegisterEvent("FinishExecutingCommand", FinishExecutingCommandCallback);
++  m_triforce_read = core_timing.RegisterEvent("TriforceRead", TriforceReadCallback);
+ 
+   u64 userdata = PackFinishExecutingCommandUserdata(ReplyType::DTK, DIInterruptType::TCINT);
+   core_timing.ScheduleEvent(0, m_finish_executing_command, userdata);
+@@ -788,6 +789,14 @@ void DVDInterface::ExecuteCommand(ReplyType reply_type)
+   {
+     if (!AMMediaboard::ExecuteCommand(m_DICMDBUF, &m_DIIMMBUF, m_DIMAR, m_DILENGTH))
+     {
++      if (AMMediaboard::IsReading())
++      {
++        // The disc's file is being read for it: the game goes on, as it does on the board, until the data is there.
++        m_system.GetCoreTiming().RemoveEvent(m_triforce_read);
++        m_system.GetCoreTiming().ScheduleEvent(m_system.GetSystemTimers().GetTicksPerSecond() / 2000,
++                                               m_triforce_read);
++        return;
++      }
+       // Transfer is done
+       m_DICR.TSTART = 0;
+       m_DIMAR += m_DILENGTH;
+@@ -1285,6 +1294,20 @@ static u64 PackFinishExecutingCommandUserdata(ReplyType reply_type, DIInterruptT
+   return (static_cast<u64>(reply_type) << 32) + static_cast<u32>(interrupt_type);
+ }
+ 
++void DVDInterface::TriforceReadCallback(Core::System& system, u64 userdata, s64 cycles_late)
++{
++  if (!AMMediaboard::IsReadDone())
++  {
++    system.GetCoreTiming().ScheduleEvent(
++        system.GetSystemTimers().GetTicksPerSecond() / 2000 - cycles_late, system.GetDVDInterface().m_triforce_read);
++    return;
++  }
++  AMMediaboard::FinishRead();
++  auto& di = system.GetDVDInterface();
++  di.m_error_code = DriveError::None;
++  di.FinishExecutingCommand(ReplyType::Interrupt, DIInterruptType::TCINT, cycles_late);
++}
++
+ void DVDInterface::FinishExecutingCommandCallback(Core::System& system, u64 userdata,
+                                                   s64 cycles_late)
+ {
+diff --git a/Source/Core/Core/HW/DVD/DVDInterface.h b/Source/Core/Core/HW/DVD/DVDInterface.h
+index 2e3c562e1d..d2c0a73ebb 100644
+--- a/Source/Core/Core/HW/DVD/DVDInterface.h
++++ b/Source/Core/Core/HW/DVD/DVDInterface.h
+@@ -199,6 +199,7 @@ private:
+   static void EjectDiscCallback(Core::System& system, u64 userdata, s64 cyclesLate);
+   static void InsertDiscCallback(Core::System& system, u64 userdata, s64 cyclesLate);
+   static void FinishExecutingCommandCallback(Core::System& system, u64 userdata, s64 cycles_late);
++  static void TriforceReadCallback(Core::System& system, u64 userdata, s64 cycles_late);
+ 
+   // DI Status Register
+   union UDISR
+@@ -298,6 +299,7 @@ private:
+ 
+   // Events
+   CoreTiming::EventType* m_finish_executing_command = nullptr;
++  CoreTiming::EventType* m_triforce_read = nullptr;
+   CoreTiming::EventType* m_auto_change_disc = nullptr;
+   CoreTiming::EventType* m_eject_disc = nullptr;
+   CoreTiming::EventType* m_insert_disc = nullptr;
 diff --git a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp b/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
 index c285d69189..8a1267c1ef 100644
 --- a/Source/Core/Core/HW/EXI/EXI_DeviceBaseboard.cpp
@@ -2170,7 +2359,7 @@ index aad8b60b5e..854e14da4a 100644
      return CISOFileReader::Create(std::move(file));
    case GCZ_MAGIC:
 diff --git a/Source/Core/DiscIO/Blob.h b/Source/Core/DiscIO/Blob.h
-index 3551c31d44..cb99559aff 100644
+index 3551c31d44..e611df4154 100644
 --- a/Source/Core/DiscIO/Blob.h
 +++ b/Source/Core/DiscIO/Blob.h
 @@ -42,6 +42,8 @@ enum class BlobType
@@ -2182,6 +2371,16 @@ index 3551c31d44..cb99559aff 100644
  };
  
  // If you convert an ISO file to another format and then call GetDataSize on it, what is the result?
+@@ -100,6 +102,9 @@ public:
+   // Returns true only for CachedBlobReader.
+   virtual bool IsCached() const { return false; }
+ 
++  // False while a Read() of these bytes would wait for the file itself: a CachedBlobReader that isn't there yet.
++  virtual bool IsReady(u64 offset, u64 size) const { return true; }
++
+ protected:
+   BlobReader() {}
+ };
 diff --git a/Source/Core/DiscIO/CMakeLists.txt b/Source/Core/DiscIO/CMakeLists.txt
 index bfec96dd9d..0dfacc05e8 100644
 --- a/Source/Core/DiscIO/CMakeLists.txt
@@ -2203,12 +2402,36 @@ index bfec96dd9d..0dfacc05e8 100644
    fmt::fmt
    MINIZIP::minizip-ng
    pugixml
+diff --git a/Source/Core/DiscIO/CachedBlob.cpp b/Source/Core/DiscIO/CachedBlob.cpp
+index f59e09a095..4acda0451e 100644
+--- a/Source/Core/DiscIO/CachedBlob.cpp
++++ b/Source/Core/DiscIO/CachedBlob.cpp
+@@ -24,6 +24,11 @@ public:
+   {
+   }
+ 
++  bool IsReady(u64 offset, u64 size) const
++  {
++    return offset + size <= m_cache_filled_pos.load(std::memory_order_acquire);
++  }
++
+   bool Read(u64 offset, u64 size, u8* out_ptr)
+   {
+     if (size == 0)
+@@ -213,6 +218,7 @@ public:
+   }
+ 
+   bool IsCached() const override { return true; }
++  bool IsReady(u64 offset, u64 size) const override { return m_cache_filler->IsReady(offset, size); }
+ 
+ private:
+   // A shared object does the cache filling for sensible CopyReader behavior.
 diff --git a/Source/Core/DiscIO/TriforceGDBlob.cpp b/Source/Core/DiscIO/TriforceGDBlob.cpp
 new file mode 100644
-index 0000000000..6fd396ba64
+index 0000000000..7a47f4ed32
 --- /dev/null
 +++ b/Source/Core/DiscIO/TriforceGDBlob.cpp
-@@ -0,0 +1,1143 @@
+@@ -0,0 +1,1230 @@
 +// Copyright 2026 Dolphin Emulator Project
 +// SPDX-License-Identifier: GPL-2.0-or-later
 +
@@ -2517,6 +2740,82 @@ index 0000000000..6fd396ba64
 +}  // namespace DES
 +
 +// The GD-ROM's data tracks, read by the disc's own sector numbers.
++// The CHD's file, read in large pieces: libchdr asks for one hunk at a time, some 10 KB, and each is a round trip when
++// the file is on a network share.
++class ReadAheadFile final
++{
++public:
++  explicit ReadAheadFile(const std::string& path) : m_file(path, "rb"), m_size(m_file.GetSize()) {}
++
++  static const core_file_callbacks CALLBACKS;
++
++private:
++  static constexpr std::size_t PIECE = 512 * 1024;
++
++  std::size_t Read(u8* out, std::size_t size)
++  {
++    std::size_t done = 0;
++    while (done < size && m_position < m_size)
++    {
++      const u64 piece = m_position - m_position % PIECE;
++      if (piece != m_piece)
++      {
++        const std::size_t count = static_cast<std::size_t>(std::min<u64>(PIECE, m_size - piece));
++        m_piece = NO_PIECE;
++        m_data.resize(PIECE);
++        if (!m_file.Seek(static_cast<s64>(piece), File::SeekOrigin::Begin) ||
++            !m_file.ReadBytes(m_data.data(), count))
++        {
++          m_file.ClearError();
++          break;
++        }
++        m_piece = piece;
++      }
++      const std::size_t start = static_cast<std::size_t>(m_position - piece);
++      const std::size_t count = static_cast<std::size_t>(
++          std::min<u64>({size - done, PIECE - start, m_size - m_position}));
++      std::memcpy(out + done, m_data.data() + start, count);
++      done += count;
++      m_position += count;
++    }
++    return done;
++  }
++
++  int Seek(s64 offset, int origin)
++  {
++    const s64 from = origin == SEEK_SET ? 0 : static_cast<s64>(origin == SEEK_CUR ? m_position : m_size);
++    if (from + offset < 0)
++      return -1;
++    m_position = static_cast<u64>(from + offset);
++    return 0;
++  }
++
++  static constexpr u64 NO_PIECE = ~u64{0};
++
++  File::IOFile m_file;
++  u64 m_size;
++  u64 m_position = 0;
++  u64 m_piece = NO_PIECE;
++  std::vector<u8> m_data;
++};
++
++const core_file_callbacks ReadAheadFile::CALLBACKS{
++    .fsize = [](void* file) -> uint64_t {
++      const auto* const f = static_cast<ReadAheadFile*>(file);
++      return f->m_file.IsOpen() ? f->m_size : ~uint64_t{0};
++    },
++    .fread = [](void* out, size_t size, size_t count, void* file) -> size_t {
++      return size ? static_cast<ReadAheadFile*>(file)->Read(static_cast<u8*>(out), size * count) / size : 0;
++    },
++    .fclose = [](void* file) -> int {
++      delete static_cast<ReadAheadFile*>(file);
++      return 0;
++    },
++    .fseek = [](void* file, int64_t offset, int origin) -> int {
++      return static_cast<ReadAheadFile*>(file)->Seek(offset, origin);
++    },
++};
++
 +class GDImage final
 +{
 +public:
@@ -2525,6 +2824,7 @@ index 0000000000..6fd396ba64
 +    if (IsCue(path))
 +    {
 +      std::shared_ptr<GDImage> image{new GDImage(nullptr)};
++      image->m_path = path;
 +      if (image->ReadCue(path))
 +        return image;
 +      ERROR_LOG_FMT(DISCIO, "{}: not a GD-ROM, or a file it names is missing", path);
@@ -2532,7 +2832,9 @@ index 0000000000..6fd396ba64
 +    }
 +
 +    chd_file* chd = nullptr;
-+    if (const chd_error error = chd_open(path.c_str(), CHD_OPEN_READ, nullptr, &chd);
++    // (chd_open_core_file_callbacks closes the file when it fails.)
++    if (const chd_error error = chd_open_core_file_callbacks(
++            &ReadAheadFile::CALLBACKS, new ReadAheadFile(path), CHD_OPEN_READ, nullptr, &chd);
 +        error != CHDERR_NONE)
 +    {
 +      ERROR_LOG_FMT(DISCIO, "{}: {}", path, chd_error_string(error));
@@ -2540,6 +2842,7 @@ index 0000000000..6fd396ba64
 +    }
 +
 +    std::shared_ptr<GDImage> image{new GDImage(chd)};
++    image->m_path = path;
 +    if (!image->ReadTracks())
 +    {
 +      ERROR_LOG_FMT(DISCIO, "{}: not a GD-ROM", path);
@@ -2553,6 +2856,9 @@ index 0000000000..6fd396ba64
 +    if (m_chd)
 +      chd_close(m_chd);
 +  }
++
++  // The same image opened once more, for a reader that shouldn't wait for this one's: null if it can't be
++  std::shared_ptr<GDImage> OpenAgain() const { return Open(m_path); }
 +
 +  static bool IsCue(std::string path)
 +  {
@@ -2720,6 +3026,7 @@ index 0000000000..6fd396ba64
 +
 +  static constexpr u32 HIGH_DENSITY_AREA = 45000;
 +
++  std::string m_path;
 +  chd_file* m_chd;  // null: the tracks are in files of their own
 +  File::IOFile m_file;
 +  std::string m_open_path;
@@ -3069,8 +3376,11 @@ index 0000000000..6fd396ba64
 +
 +std::unique_ptr<BlobReader> TriforceGDReader::CopyReader() const
 +{
++  // With the file opened for itself: one reader goes through the whole disc in the background, and the game's own reads
++  // must not wait for it.
++  std::shared_ptr<GDImage> image = m_image->OpenAgain();
 +  return std::unique_ptr<TriforceGDReader>(
-+      new TriforceGDReader(m_image, m_first_sector, m_file_size, m_subkeys, m_byte_order));
++      new TriforceGDReader(image ? std::move(image) : m_image, m_first_sector, m_file_size, m_subkeys, m_byte_order));
 +}
 +
 +bool TriforceGDReader::GetBlock(u64 block_num, u8* out)
@@ -4518,3 +4828,60 @@ index 91ba870967..b12a909015 100644
  
    void ProcessFrameDumping(u64 ticks) const;
  
+diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
+index 2627656d0d..ec0cb66b1c 100644
+--- a/Source/Core/VideoCommon/ShaderCache.cpp
++++ b/Source/Core/VideoCommon/ShaderCache.cpp
+@@ -153,6 +153,22 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
+   return {};
+ }
+ 
++const AbstractPipeline* ShaderCache::GetPipelineForUidMeanwhile(const GXPipelineUid& uid,
++                                                                const GXUberPipelineUid& uber_uid)
++{
++  if (const auto it = m_gx_uber_pipeline_cache.find(uber_uid);
++      it != m_gx_uber_pipeline_cache.end() && !it->second.second && it->second.first)
++  {
++    return it->second.first.get();
++  }
++
++  const auto start = Clock::now();
++  const AbstractPipeline* const pipeline = GetPipelineForUid(uid);
++  if (const double ms = DT_ms(Clock::now() - start).count(); ms >= 8)
++    NOTICE_LOG_FMT(VIDEO, "The picture waited {:.0f} ms for a shader.", ms);
++  return pipeline;
++}
++
+ const AbstractPipeline* ShaderCache::GetUberPipelineForUid(const GXUberPipelineUid& uid)
+ {
+   auto it = m_gx_uber_pipeline_cache.find(uid);
+diff --git a/Source/Core/VideoCommon/ShaderCache.h b/Source/Core/VideoCommon/ShaderCache.h
+index c76f7dac16..dc2c8d9aac 100644
+--- a/Source/Core/VideoCommon/ShaderCache.h
++++ b/Source/Core/VideoCommon/ShaderCache.h
+@@ -66,6 +66,10 @@ public:
+   const AbstractPipeline* GetPipelineForUid(const GXPipelineUid& uid);
+   const AbstractPipeline* GetUberPipelineForUid(const GXUberPipelineUid& uid);
+ 
++  // For a pipeline that is still compiled in the background: the ubershaders' if that is there already. If it isn't,
++  // the pipeline itself is compiled here and now, which takes a fraction of an ubershader's time.
++  const AbstractPipeline* GetPipelineForUidMeanwhile(const GXPipelineUid& uid, const GXUberPipelineUid& uber_uid);
++
+   // Accesses ShaderGen shader caches asynchronously.
+   // The optional will be empty if this pipeline is now background compiling.
+   std::optional<const AbstractPipeline*> GetPipelineForUidAsync(const GXPipelineUid& uid);
+diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
+index 7c1f9166ce..f680db1ce6 100644
+--- a/Source/Core/VideoCommon/VertexManagerBase.cpp
++++ b/Source/Core/VideoCommon/VertexManagerBase.cpp
+@@ -900,8 +900,8 @@ void VertexManagerBase::UpdatePipelineObject()
+     if (g_ActiveConfig.iShaderCompilationMode == ShaderCompilationMode::AsynchronousUberShaders)
+     {
+       // Specialized shaders not ready, use the ubershaders.
+-      m_current_pipeline_object =
+-          g_shader_cache->GetUberPipelineForUid(m_current_uber_pipeline_config);
++      m_current_pipeline_object = g_shader_cache->GetPipelineForUidMeanwhile(
++          m_current_pipeline_config, m_current_uber_pipeline_config);
+     }
+     else
+     {

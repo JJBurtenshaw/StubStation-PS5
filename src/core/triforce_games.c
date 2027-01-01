@@ -144,24 +144,6 @@ bool triforce_server(const char *path, char *set, size_t set_size, char *out, si
     return true;
 }
 
-/* The player's cabinet for a server's set, the one to play when the server was started: false for any other game, and
- * when the cabinet's set isn't there (the server then runs alone, its demo on the screen) */
-bool triforce_client(const char *path, char *out, size_t size)
-{
-    bool image;
-    const TriforceGame *g = find(path, &image);
-    char name[16];
-    if (!g || image || strncmp(g->version, "server", 6) || strlen(g->name) >= sizeof(name))
-        return false;
-    str_copy(name, sizeof(name), g->name);
-    char *s = strchr(name, 's'); /* avalns25: avalnc25 */
-    if (!s)
-        return false;
-    *s = 'c';
-    const TriforceGame *const client = by_set(name, strlen(name));
-    return client && find_partner(path, client, "client", out, size);
-}
-
 bool arcade_game_info(const char *path, ArcadeGame *out)
 {
     bool image;
@@ -202,7 +184,7 @@ bool arcade_game_info(const char *path, ArcadeGame *out)
         out->non_game = !server_set(g, server, sizeof(server));
         str_copy(out->about, sizeof(out->about),
                  !strncmp(g->version, "server", 6)
-                     ? "The server the cabinets ask for: it runs by itself behind the client's set, the one to start."
+                     ? "The server, alone with its demo on the screen. To play, start the client's set: the server then runs behind it."
                      : out->non_game ? "A card game for linked cabinets: one alone waits for the others."
                                      : "It needs its server's set too (avalns25 for avalnc25), which runs behind it.");
     }

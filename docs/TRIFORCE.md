@@ -144,6 +144,19 @@ F-Zero AX turns its wheel's motor for 45 seconds at each start ("Motor Initializ
 in a frame of the app as fit: until F-Zero AX gives its wheel back to the player (command 7,
 `HW/Triforce/FZeroAX.cpp`), and until Mario Kart draws more than its checks do. The log says how long they took.
 
+## Short stalls
+
+Seen on a console with 0.5.0 beta 1: full speed, with a field of 90 to 300 ms now and then, long enough for the sound to
+break up (The Key of Avalon 2.5 as it loads, Mario Kart Arcade GP 2 in split screen at the start of a race). Two causes
+were found by reading the code, and both are gone in beta 2:
+
+- The media board's reads are made on the emulated CPU's thread, and until the whole disc is in memory they wait for its
+  file, on a network share for a small piece at a time. A read that would wait is now made on a thread of its own, the
+  game going on until its data is there (`AMMediaboard::IsReading`), and the CHD is read 512 KB at a time.
+- A state of the graphics chip not seen before is drawn with an ubershader while its own shader is compiled, but when that
+  ubershader wasn't compiled for the state either, the picture waited for it, the slowest kind there is. It now waits for
+  the small shader instead (`GetPipelineForUidMeanwhile`), and the log says so from 8 ms up.
+
 ## The wheel's motor and the rumble
 
 The driving games send what they want of the wheel's motor over the board's serial port. The patch keeps the last request
@@ -200,15 +213,19 @@ A player's cabinet (a set `avalnc...`, `avalonc...`) does nothing without the se
 of Dolphin runs it hidden: at 1x, unseen, unheard, its pads at rest, its board's saves in `saves/dolphin-server`. The
 server shows only its demo while one player plays the game's own opponents. Each reads its whole disc into memory, 772 MB.
 
-Starting the server's set starts the player's cabinet of its version too (`triforce_client`); without one, the server runs
-alone, its demo on the screen.
+The server's set, picked in the game's version menu, runs the server alone with its demo on the screen, for a look or a
+title picture (the title comes after about four minutes of the demo in 2.5). The menu's first choice stays the client's.
+
+Its text comes from sheets of letters (288x288) that the game rewrites in place, one letter at a time. Dolphin's usual 128
+samples of a texture miss such a change and keep the old letter: 1.3 showed "I0SERT NORE COI0(S)" on a console. All of a
+texture is looked at in this game since 0.5.0 beta 2. On a PC, 2.5 had eight such sheets in its first minute.
 
 On a console (0.1.21, The Wizard Master) the player's cabinet took 1.4 ms a field and the server 3.5 to 26, and the app
 waited for both, down to 35 fps. The console had refused the server's fastmem mappings, `0x980000000`: a range can be
 reserved from about `0x880000000` up, but nothing maps in it. Alone, with fastmem, the same server took 1 to 2.4 ms. Since
 0.1.22 a range is tried before it is taken, and the next is asked for past the app's heap (`MemArenaPS5.cpp`); and the
 player's cabinet no longer waits for the server (`run_field`). On a PC with the server's fastmem off, the server took 26 ms
-a field and the player's cabinet stayed at 60 fps. Not yet seen on a console.
+a field and the player's cabinet stayed at 60 fps. On a console, 0.5.0 beta 1 (2.5): both at 2 to 3 ms, 60 fps.
 
 0.1.21 crashed once as a game was left, after the menu's Screenshot had kept a picture for the shelf: SDL's audio queue was
 being freed, and the freed block before it had had -1 written at its byte 8. What wrote it isn't known: the core alone on a
