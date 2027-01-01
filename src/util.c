@@ -71,6 +71,20 @@ void SwanStationPS5_log_flush(void)
 void SwanStationPS5_log_flush(void) {}
 #endif
 
+/* Whether a game was started in the run that wrote this log ("host: retro_load_game", src/core/host.c) */
+static bool log_has_game(const char *path)
+{
+    FILE *f = fopen(path, "r");
+    if (!f)
+        return false;
+    char line[256];
+    bool found = false;
+    while (!found && fgets(line, sizeof(line), f))
+        found = strstr(line, "host: retro_load_game") != NULL;
+    fclose(f);
+    return found;
+}
+
 void SwanStationPS5_log_open(const char *path)
 {
     SwanStationPS5_log_flush();
@@ -81,6 +95,15 @@ void SwanStationPS5_log_open(const char *path)
     if (n > 4 && !strcmp(path + n - 4, ".log") && n + 5 < sizeof(old_path))
     {
         snprintf(old_path, sizeof(old_path), "%.*s.old.log", (int)(n - 4), path);
+        /* an app that starts again after each game (TriforceStation) would lose the game's log at its second start: the last
+         * one with a game in it is kept as <name>.game.log */
+        char game_path[SwanStationPS5_PATH_MAX];
+        if (log_has_game(old_path) &&
+            snprintf(game_path, sizeof(game_path), "%.*s.game.log", (int)(n - 4), path) < (int)sizeof(game_path))
+        {
+            remove(game_path);
+            rename(old_path, game_path);
+        }
         remove(old_path);
         rename(path, old_path);
     }
