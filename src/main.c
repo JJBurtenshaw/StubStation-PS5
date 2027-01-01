@@ -2434,22 +2434,95 @@ static bool speed_changed; /* fast forward or rewind: not the game's normal spee
 static BlackFramePhase black_frame_phase;
 
 #if defined(STATION_XBASED) || defined(STATION_DOLPHIN)
-/* ChihiroStation, TriforceStation: from the boot until the game's first picture, a card at the bottom with a moving bar
- * (the core says nothing of how far along it is: it reads the disc as the game asks) */
+/* From the boot until the game's first picture (the core says nothing of how far along it is: it reads the disc as the
+ * game asks) */
 #if defined(STATION_DOLPHIN)
+/* TriforceStation: the shelf's loading screen stays up, as RingStation's (its src/rs_ui.c, rs_ui_loading): the game's
+ * name, a bar that goes by how long this game's last start took, the percentage and the seconds. That time is kept in
+ * the cache folder, one small file for each game. */
 bool dolphin_retro_triforce_booting(void);
-#define core_booting dolphin_retro_triforce_booting
+bool dolphin_retro_triforce_first_picture(void);
+
+static struct
+{
+    bool active, booted;
+    uint64_t start, last; /* (us) last: the last frame of it drawn, 0 before the first */
+    float expected, shown; /* the last start's seconds (0: not known), the bar so far */
+    char path[SwanStationPS5_PATH_MAX];
+} loading;
+
+static void loading_begin(const Game *g)
+{
+    memset(&loading, 0, sizeof(loading));
+    char file[120];
+    snprintf(file, sizeof(file), "loading-%.80s.txt", g->id);
+    path_join(loading.path, sizeof(loading.path), app.paths.cache, file);
+    FILE *f = fopen(loading.path, "r");
+    if (f)
+    {
+        float secs;
+        if (fscanf(f, "%f", &secs) == 1 && secs > 0.0f && secs < 3600.0f)
+            loading.expected = secs;
+        fclose(f);
+    }
+    loading.start = plat_ticks_us();
+    loading.active = true;
+}
+
+/* known: how far the core says it is (a cartridge being unpacked), below 0 when it doesn't */
+static void loading_draw(float known)
+{
+    const float secs = (plat_ticks_us() - loading.start) / 1e6f;
+    /* not started before: a bar that slows as it goes (6 s to about two thirds; most games take 4 to 8) */
+    float progress = loading.expected > 0.0f ? secs / loading.expected
+                     : known >= 0.0f         ? known * 0.8f
+                                             : 1.0f - expf(-secs / 6.0f);
+    loading.shown = fmaxf(loading.shown, fminf(progress, 0.99f));
+    const bool longer = loading.expected > 0.0f && secs > loading.expected * 1.15f + 2.0f;
+    char line[160];
+    snprintf(line, sizeof(line), "%d s%s%s", (int)secs, longer ? "  \xc2\xb7  " : "",
+             longer ? tr("longer than the last time") : "");
+    draw_rect(0, 0, (float)plat_width(), (float)plat_height(), 0xff000000u);
+    shelf_draw_loading_screen(tr("Loading"), loading.shown, line, NULL, NULL, 1.0f, true);
+}
+
+static void draw_core_loading(void)
+{
+    if (!loading.active)
+        return;
+    const uint64_t now = plat_ticks_us();
+    /* the game menu was open meanwhile, or the console asleep: that time isn't the game's */
+    if (loading.last && now - loading.last > 1000000)
+        loading.start += now - loading.last;
+    if (dolphin_retro_triforce_booting())
+        loading.booted = true;
+    else if (loading.booted || dolphin_retro_triforce_first_picture() || now - loading.start > 60000000)
+    {
+        loading.active = false;
+        const float secs = (now - loading.start) / 1e6f;
+        if (!dolphin_retro_triforce_first_picture())
+            return; /* (it couldn't start, and a message says so) */
+        SwanStationPS5_log("start: the first picture after %.1f s (the last start: %.1f s)", secs, loading.expected);
+        FILE *f = fopen(loading.path, "w");
+        if (f)
+        {
+            fprintf(f, "%.1f\n", secs);
+            fclose(f);
+        }
+        return;
+    }
+    loading.last = now;
+    loading_draw(-1.0f);
+}
 #else
+/* ChihiroStation: a card at the bottom with a moving bar */
 bool xbased_retro_chihiro_booting(void);
 bool xbased_retro_chihiro_in_test(void);
 static const char *relaunch_text; /* the title is about to start again for the game's test menu, or back: what it says */
-#define core_booting xbased_retro_chihiro_booting
-#endif
 
 static void draw_core_loading(void)
 {
     static uint64_t since;
-#if defined(STATION_XBASED)
     if (relaunch_text)
     {
         const float rw = text_width(26, FONT_BOLD, tr(relaunch_text)) + 56, rh = 76;
@@ -2458,8 +2531,7 @@ static void draw_core_loading(void)
         text_draw(rx + 28, ry + 24, 26, FONT_BOLD, TH_TEXT, ALIGN_LEFT, tr(relaunch_text));
         return;
     }
-#endif
-    if (!core_booting())
+    if (!xbased_retro_chihiro_booting())
     {
         since = 0;
         return;
@@ -2474,11 +2546,7 @@ static void draw_core_loading(void)
     const float w = 520, h = 96, x = plat_width() * 0.5f - w * 0.5f, y = plat_height() - h - 72;
     draw_rrect(x, y, w, h, TH_RADIUS, argb_alpha(TH_CARD_A(0xe8), a));
     char line[64];
-#if defined(STATION_XBASED)
     const char *const loading = xbased_retro_chihiro_in_test() ? "Opening the test menu..." : "Loading the game...";
-#else
-    const char *const loading = "Loading the game...";
-#endif
     snprintf(line, sizeof(line), "%s  %d s", tr(loading), (int)t);
     text_draw(x + 28, y + 22, 26, FONT_BOLD, argb_alpha(TH_TEXT, a), ALIGN_LEFT, line);
     const float bx = x + 28, by = y + h - 30, bw = w - 56, seg = bw * 0.28f;
@@ -2488,6 +2556,7 @@ static void draw_core_loading(void)
     if (r > l)
         draw_rrect(l, by, r - l, 8, 4, argb_alpha(TH_FOCUS | 0xff000000u, a));
 }
+#endif
 #endif
 
 void app_draw_game(uint8_t dim)
@@ -4040,7 +4109,11 @@ static void load_frame(float progress)
         plat_end_frame();
     while (!plat_begin_frame(0xff000000u))
         plat_sleep_us(1000);
+#if defined(STATION_DOLPHIN)
+    loading_draw(progress);
+#else
     shelf_draw_loading(progress);
+#endif
     if (!frame_open)
         plat_end_frame(); /* (a game started outside the main loop's frame: each frame shown here) */
 }
@@ -4133,6 +4206,9 @@ void app_start_game(int index, bool resume)
 #endif
 #if defined(STATION_NAOMI) || defined(STATION_TRIFORCE)
     host_set_load_frame(load_frame);
+#endif
+#if defined(STATION_DOLPHIN)
+    loading_begin(g);
 #endif
     if (!host_load(load_path, g->serial, &app.paths, &app.settings, error, sizeof(error)))
     {

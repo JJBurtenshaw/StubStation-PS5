@@ -2876,6 +2876,7 @@ static const Entry ENTRIES[] = {
     {{"Loading the game...", "Chargement du jeu...", "Carregando o jogo...", "Cargando el juego...", "ゲームを読み込んでいます..."}},
     {{"Loading the state...", "Chargement de la sauvegarde d'état...", "Carregando o estado salvo...", "Cargando el estado guardado...", "ステートを読み込んでいます..."}},
     {{"Resetting...", "Réinitialisation...", "Reiniciando...", "Reiniciando...", "リセットしています..."}},
+    {{"longer than the last time", "plus long que la dernière fois", "mais demorado que da última vez", "más que la última vez", "前回より時間がかかっています"}},
     {{"Starting the game", "Démarrage du jeu", "Iniciando o jogo", "Iniciando el juego", "ゲームを開始しています"}},
     {{"Keep", "Garder", "Manter", "Conservar", "残す"}},
     {{"Quit", "Quitter", "Sair", "Salir", "終了"}},

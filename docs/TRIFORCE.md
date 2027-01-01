@@ -121,7 +121,9 @@ same steps on a PC.
 - MAME's **F-Zero AX Monster Ride** set, `fzeroaxm.zip`, alone: a cartridge's dump, and a whole one. The core puts it
   together in memory as the game starts (`TriforceCartridgeReader` in `DiscIO/TriforceGDBlob.cpp`): the chips
   interleaved in pairs, 16 bytes of checksums after every 512 taken out, the blocks put in the order of `ic9`'s index,
-  then the DES with the PIC's key as for a GD-ROM. The loading screen's bar shows how far it is.
+  then the DES with the PIC's key as for a GD-ROM. The loading screen's bar shows how far it is,
+  the first time; after that it goes by the last start's time, as for every game (`draw_core_loading` in `src/main.c`,
+  kept in the cache folder as `loading-<game>.txt`).
 
 On an NFS share (Settings > System > NFS shares) they are read as in a folder of the console. Dolphin reads the whole
 disc into memory as the game starts, so the app doesn't as well: its two settings for that are left out.

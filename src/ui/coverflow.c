@@ -4631,12 +4631,22 @@ void shelf_screen(uint32_t pressed)
         e = e * e * (3.0f - 2.0f * e);
         start_black = false;
         draw_rect(0, 0, plat_width(), plat_height(), argb_alpha(0xff000000u, e));
+#if defined(STATION_TRIFORCE)
+        const uint32_t tint = argb_alpha(0xffffffffu, 1.0f - e); /* gone by the end: the loading screen is on black, as RingStation's */
+#else
+        const uint32_t tint = 0xffffffffu;
+#endif
         poster_grow_next = 1.0f + POSTER_SELECTED_GROW;
         draw_case(shelf_cover(game), &app.library.games[game], CENTER_X, flow_y(), COVER_H * 1.06f * (1.0f + ZOOM_GROW * e),
-                  0.0f, 0.0f, 0xffffffffu, false);
+                  0.0f, 0.0f, tint, false);
         /* no spinner: the game then starts on this thread, and it would stand still */
         if (!app_game_loading())
+#if defined(STATION_TRIFORCE)
+            /* (the same screen goes on from 0% once the core runs: src/main.c, draw_core_loading) */
+            shelf_draw_loading_screen(tr("Loading"), 0.0f, tr("Starting the game"), NULL, NULL, e, false);
+#else
             shelf_draw_loading_screen(tr("Loading"), -1.0f, tr("Starting the game"), NULL, NULL, e, false);
+#endif
     }
     else
 #endif

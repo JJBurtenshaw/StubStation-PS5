@@ -1886,10 +1886,14 @@ const struct triforce_machine* retro_triforce_machine(void)
   return &machine;
 }
 
-/* the app's loading card: from the boot until the game's first picture */
+/* the app's loading screen: from the boot until the game's first picture */
 bool retro_triforce_booting(void)
 {
   return g_started && !g_picture && !g_failed;
+}
+bool retro_triforce_first_picture(void)
+{
+  return g_picture;
 }
 
 /* the game menu's Buttons page (src/ui/menu_screen.c) */
