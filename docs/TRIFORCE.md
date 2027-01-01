@@ -176,6 +176,21 @@ next, and the first cabinet skipped again. Since beta 3:
 
 On a PC a race now draws a new picture each field for both. Before, the first cabinet drew 52 to 60 in 60 to 67.
 
+## Shaders in a race
+
+Beta 3's log of the same split screen: both players at 60 new pictures a second, and 68 waits of 12 to 35 ms for a
+shader, in groups of up to eleven, each holding both players and the sound. Since beta 4:
+
+- In a race of Mario Kart Arcade GP 2 something whose shader isn't ready is left out of the picture until it is, a few
+  frames, and the game goes on (`VertexManagerBase::MayLeaveOut`). Elsewhere the picture still waits: a menu may draw
+  something once and keep it. The log counts what was left out.
+- Dolphin keeps the drawing states a game has used (`Cache/<ID>.uidcache`) and makes their shaders at the next start. Its
+  file lost its end, and with that was thrown away as a whole at the next start, when the app was closed without leaving
+  the game. Each state is now written at once, and a file with a cut end is used.
+- A linked cabinet also reads the other's file and a single player's.
+- The app brings a list for the game (`cores/dolphin/pipeline-uids/GNL.uidcache`, 187 states), from runs on a PC that
+  saw a few of its courses. A list is these files joined: a longer one from a console is welcome there.
+
 ## The wheel's motor and the rumble
 
 The driving games send what they want of the wheel's motor over the board's serial port. The patch keeps the last request

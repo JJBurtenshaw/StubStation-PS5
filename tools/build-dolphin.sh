@@ -150,6 +150,10 @@ cp "$src"/Data/Sys/Resources/OSD_Font* "$sys/Resources/"
 # what Dolphin sets for a game (F-Zero AX needs FPRF): the Triforce games' IDs end in Sega's 6E or Namco's 82
 mkdir -p "$sys/GameSettings"
 cp "$src"/Data/Sys/GameSettings/G??[EJPW]6E.ini "$src"/Data/Sys/GameSettings/G??[EJPW]82.ini "$sys/GameSettings/"
+# the drawing states seen in a game on a PC (Dolphin's uidcache files joined, each named by the ID's first three letters):
+# their shaders are made as the game starts (ShaderCache::LoadPipelineUIDCache)
+mkdir -p "$sys/PipelineUids"
+cp "$root"/cores/dolphin/pipeline-uids/*.uidcache "$sys/PipelineUids/"
 mkdir -p "$out/licenses"
 cp "$src/COPYING" "$out/licenses/"
 {

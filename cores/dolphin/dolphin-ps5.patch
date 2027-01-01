@@ -5010,20 +5010,25 @@ index 91ba870967..b12a909015 100644
    void ProcessFrameDumping(u64 ticks) const;
  
 diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
-index 2627656d0d..3a416ab01a 100644
+index 2627656d0d..76a72e2b86 100644
 --- a/Source/Core/VideoCommon/ShaderCache.cpp
 +++ b/Source/Core/VideoCommon/ShaderCache.cpp
-@@ -153,6 +153,27 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
+@@ -153,6 +153,32 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
    return {};
  }
  
 +const AbstractPipeline* ShaderCache::GetPipelineForUidMeanwhile(const GXPipelineUid& uid,
-+                                                                const GXUberPipelineUid& uber_uid)
++                                                                const GXUberPipelineUid& uber_uid,
++                                                                bool may_leave_out)
 +{
 +  if (const auto it = m_gx_uber_pipeline_cache.find(uber_uid);
 +      it != m_gx_uber_pipeline_cache.end() && !it->second.second && it->second.first)
 +  {
 +    return it->second.first.get();
++  }
++  else if (may_leave_out)
++  {
++    return nullptr;
 +  }
 +  else if (it == m_gx_uber_pipeline_cache.end())
 +  {
@@ -5041,33 +5046,171 @@ index 2627656d0d..3a416ab01a 100644
  const AbstractPipeline* ShaderCache::GetUberPipelineForUid(const GXUberPipelineUid& uid)
  {
    auto it = m_gx_uber_pipeline_cache.find(uid);
+@@ -815,7 +841,9 @@ void ShaderCache::LoadPipelineUIDCache()
+       const size_t uid_count =
+           static_cast<size_t>(file_size - CACHE_HEADER_SIZE) / sizeof(SerializedGXPipelineUid);
+       const size_t expected_size = uid_count * sizeof(SerializedGXPipelineUid) + CACHE_HEADER_SIZE;
+-      uid_file_valid = file_size == expected_size;
++      // TriforceStation: the app's process is ended rather than left, so the last entry may be cut off. Those before
++      // it are good, and the next one is written over it.
++      uid_file_valid = file_size >= CACHE_HEADER_SIZE;
+       if (uid_file_valid)
+       {
+         for (size_t i = 0; i < uid_count; i++)
+@@ -862,7 +890,32 @@ void ShaderCache::LoadPipelineUIDCache()
+     }
+   }
+ 
+-  INFO_LOG_FMT(VIDEO, "Read {} pipeline UIDs from {}", m_gx_pipeline_cache.size(), filename);
++  // TriforceStation: also what the app brings for the game, and what it has shown in the other folders beside this one
++  // (a linked cabinet's, or a single player's)
++  const size_t own = m_gx_pipeline_cache.size();
++  const std::string& game_id = SConfig::GetInstance().GetGameID();
++  ReadPipelineUIDs(File::GetSysDirectory() + "PipelineUids/" + game_id.substr(0, 3) + ".uidcache");
++  for (const char* const other : {"dolphin", "dolphin-player1", "dolphin-player2"})
++  {
++    ReadPipelineUIDs(File::GetUserPath(D_USER_IDX) + "../" + other + "/Cache/" + game_id +
++                     ".uidcache");
++  }
++  NOTICE_LOG_FMT(VIDEO, "Shaders made ahead: {} this game has used here, {} more", own,
++                 m_gx_pipeline_cache.size() - own);
++}
++
++void ShaderCache::ReadPipelineUIDs(const std::string& filename)
++{
++  File::IOFile file(filename, "rb");
++  u32 magic, version;
++  if (!file || !file.ReadBytes(&magic, sizeof(magic)) || !file.ReadBytes(&version, sizeof(version)) ||
++      magic != 0x44495550 || version != GX_PIPELINE_UID_VERSION)
++  {
++    return;
++  }
++  SerializedGXPipelineUid uid;
++  while (file.ReadBytes(&uid, sizeof(uid)))
++    AddSerializedGXPipelineUID(uid);
+ }
+ 
+ void ShaderCache::ClosePipelineUIDCache()
+@@ -896,7 +949,9 @@ void ShaderCache::AppendGXPipelineUID(const GXPipelineUid& config)
+   {
+     WARN_LOG_FMT(VIDEO, "Writing pipeline UID to cache failed, closing file.");
+     m_gx_pipeline_uid_cache_file.Close();
++    return;
+   }
++  m_gx_pipeline_uid_cache_file.Flush(); // (TriforceStation: the process may end any time)
+ }
+ 
+ void ShaderCache::QueueVertexShaderCompile(const VertexShaderUid& uid, u32 priority)
 diff --git a/Source/Core/VideoCommon/ShaderCache.h b/Source/Core/VideoCommon/ShaderCache.h
-index c76f7dac16..dc2c8d9aac 100644
+index c76f7dac16..c3f5c9b578 100644
 --- a/Source/Core/VideoCommon/ShaderCache.h
 +++ b/Source/Core/VideoCommon/ShaderCache.h
-@@ -66,6 +66,10 @@ public:
+@@ -66,6 +66,11 @@ public:
    const AbstractPipeline* GetPipelineForUid(const GXPipelineUid& uid);
    const AbstractPipeline* GetUberPipelineForUid(const GXUberPipelineUid& uid);
  
 +  // For a pipeline that is still compiled in the background: the ubershaders' if that is there already. If it isn't,
 +  // the pipeline itself is compiled here and now, which takes a fraction of an ubershader's time.
-+  const AbstractPipeline* GetPipelineForUidMeanwhile(const GXPipelineUid& uid, const GXUberPipelineUid& uber_uid);
++  const AbstractPipeline* GetPipelineForUidMeanwhile(const GXPipelineUid& uid, const GXUberPipelineUid& uber_uid,
++                                                     bool may_leave_out);
 +
    // Accesses ShaderGen shader caches asynchronously.
    // The optional will be empty if this pipeline is now background compiling.
    std::optional<const AbstractPipeline*> GetPipelineForUidAsync(const GXPipelineUid& uid);
+@@ -159,6 +164,7 @@ private:
+                                            std::unique_ptr<AbstractPipeline> pipeline);
+   const AbstractPipeline* InsertGXUberPipeline(const GXUberPipelineUid& config,
+                                                std::unique_ptr<AbstractPipeline> pipeline);
++  void ReadPipelineUIDs(const std::string& filename);
+   void AddSerializedGXPipelineUID(const SerializedGXPipelineUid& uid);
+   void AppendGXPipelineUID(const GXPipelineUid& config);
+ 
 diff --git a/Source/Core/VideoCommon/VertexManagerBase.cpp b/Source/Core/VideoCommon/VertexManagerBase.cpp
-index 7c1f9166ce..f680db1ce6 100644
+index 7c1f9166ce..18a829a0c9 100644
 --- a/Source/Core/VideoCommon/VertexManagerBase.cpp
 +++ b/Source/Core/VideoCommon/VertexManagerBase.cpp
-@@ -900,8 +900,8 @@ void VertexManagerBase::UpdatePipelineObject()
+@@ -15,6 +15,7 @@
+ #include "Common/MathUtil.h"
+ #include "Common/SmallVector.h"
+ 
++#include "Core/ConfigManager.h"
+ #include "Core/DolphinAnalytics.h"
+ #include "Core/HW/SystemTimers.h"
+ #include "Core/System.h"
+@@ -860,6 +861,15 @@ void VertexManagerBase::UpdatePipelineConfig()
+   }
+ }
+ 
++// TriforceStation: whether something whose shader isn't ready may be missing from the picture for the few frames until it
++// is, rather than hold the game and, on a split screen, the other player's too for 12 to 35 ms each time. In Mario Kart
++// Arcade GP 2's races everything is drawn again each frame. Elsewhere, as in its menus, something may be drawn once and
++// kept, so the picture waits there. A race's pictures have over a hundred draws, a menu's fewer than ninety.
++bool VertexManagerBase::MayLeaveOut() const
++{
++  return m_last_frame_draws >= 100 && SConfig::GetInstance().GetGameID().starts_with("GNL");
++}
++
+ void VertexManagerBase::UpdatePipelineObject()
+ {
+   if (!m_pipeline_config_changed)
+@@ -900,8 +910,14 @@ void VertexManagerBase::UpdatePipelineObject()
      if (g_ActiveConfig.iShaderCompilationMode == ShaderCompilationMode::AsynchronousUberShaders)
      {
        // Specialized shaders not ready, use the ubershaders.
 -      m_current_pipeline_object =
 -          g_shader_cache->GetUberPipelineForUid(m_current_uber_pipeline_config);
 +      m_current_pipeline_object = g_shader_cache->GetPipelineForUidMeanwhile(
-+          m_current_pipeline_config, m_current_uber_pipeline_config);
++          m_current_pipeline_config, m_current_uber_pipeline_config, MayLeaveOut());
++      if (!m_current_pipeline_object)
++      {
++        // Try again at the next draw
++        m_pipeline_config_changed = true;
++        ++m_left_out;
++      }
      }
      else
      {
+@@ -983,6 +999,19 @@ void VertexManagerBase::OnEFBCopyToRAM()
+ 
+ void VertexManagerBase::OnEndFrame()
+ {
++  if (m_left_out > 0)
++  {
++    m_left_out_draws += m_left_out;
++    ++m_left_out_frames;
++  }
++  else if (m_left_out_frames > 0)
++  {
++    NOTICE_LOG_FMT(VIDEO, "{} draws left out of {} frames while their shaders were made.",
++                   m_left_out_draws, m_left_out_frames);
++    m_left_out_draws = m_left_out_frames = 0;
++  }
++  m_last_frame_draws = m_draw_counter;
++  m_left_out = 0;
+   m_draw_counter = 0;
+   m_last_efb_copy_draw_counter = 0;
+   m_scheduled_command_buffer_kicks.clear();
+diff --git a/Source/Core/VideoCommon/VertexManagerBase.h b/Source/Core/VideoCommon/VertexManagerBase.h
+index 84d0c54460..5439d607aa 100644
+--- a/Source/Core/VideoCommon/VertexManagerBase.h
++++ b/Source/Core/VideoCommon/VertexManagerBase.h
+@@ -259,12 +259,19 @@ private:
+                            std::span<const SubmittedSampledTexture> sampled_textures);
+   void UpdatePipelineConfig();
+   void UpdatePipelineObject();
++  bool MayLeaveOut() const;
+ 
+   bool m_is_flushed = true;
+   FlushStatistics m_flush_statistics = {};
+ 
+   // CPU access tracking
+   u32 m_draw_counter = 0;
++
++  // TriforceStation: see UpdatePipelineObject
++  u32 m_last_frame_draws = 0;
++  u32 m_left_out = 0;        // draws, in this frame
++  u32 m_left_out_draws = 0;  // and in the frames in a row
++  u32 m_left_out_frames = 0;
+   u32 m_last_efb_copy_draw_counter = 0;
+   bool m_unflushed_efb_copy = false;
+   std::vector<u32> m_cpu_accesses_this_frame;
