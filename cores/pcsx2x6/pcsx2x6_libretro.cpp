@@ -281,11 +281,11 @@ static float PadValue(const PadState& pad, GenericInputBinding what)
 	const auto axis = [&pad](int index, float sign) { return std::clamp(pad.axis[index] * sign / 32767.0f, 0.0f, 1.0f); };
 	switch (what)
 	{
-		// the D-pad's directions are the left stick's too: the cabinet has one lever
-		case GenericInputBinding::DPadUp: return std::max(button(RETRO_DEVICE_ID_JOYPAD_UP), axis(1, -1.0f));
-		case GenericInputBinding::DPadDown: return std::max(button(RETRO_DEVICE_ID_JOYPAD_DOWN), axis(1, 1.0f));
-		case GenericInputBinding::DPadLeft: return std::max(button(RETRO_DEVICE_ID_JOYPAD_LEFT), axis(0, -1.0f));
-		case GenericInputBinding::DPadRight: return std::max(button(RETRO_DEVICE_ID_JOYPAD_RIGHT), axis(0, 1.0f));
+		// the app adds the left stick to the D-pad when Left stick as D-pad is on
+		case GenericInputBinding::DPadUp: return button(RETRO_DEVICE_ID_JOYPAD_UP);
+		case GenericInputBinding::DPadDown: return button(RETRO_DEVICE_ID_JOYPAD_DOWN);
+		case GenericInputBinding::DPadLeft: return button(RETRO_DEVICE_ID_JOYPAD_LEFT);
+		case GenericInputBinding::DPadRight: return button(RETRO_DEVICE_ID_JOYPAD_RIGHT);
 		case GenericInputBinding::LeftStickUp: return axis(1, -1.0f);
 		case GenericInputBinding::LeftStickDown: return axis(1, 1.0f);
 		case GenericInputBinding::LeftStickLeft: return axis(0, -1.0f);

@@ -21,6 +21,14 @@
 #define TOUCHPAD_AIM_KEY "touchpad_aim"
 #endif
 
+/* SystemStation's left stick is off as a D-pad from 0.3.28. Every settings file says stick_dpad, chosen or not, so its
+ * key has a new name: the old one's value isn't read */
+#if defined(STATION_SYSTEM246)
+#define STICK_DPAD_KEY "left_stick_dpad"
+#else
+#define STICK_DPAD_KEY "stick_dpad"
+#endif
+
 void config_defaults(Settings *s)
 {
     memset(s, 0, sizeof(*s));
@@ -53,6 +61,9 @@ void config_defaults(Settings *s)
 #endif
 #if defined(STATION_PCE)
     s->pce_turbo_rate = 11; /* 15 presses a second (Turbo rate's 4 + 11) */
+#endif
+#if defined(STATION_SYSTEM246)
+    s->stick_dpad = STICK_DPAD_OFF; /* the D-pad is the lever; the stick is for wheels, guns and twin sticks */
 #endif
     s->saturn_crosshair = true; /* YmirStation: the Virtua Gun's crosshair */
     s->crosshair = 3;           /* Station: a ring and a cross, white, medium */
@@ -215,11 +226,11 @@ static bool config_apply(Settings *s, const char *path)
             s->state_slot = atoi(value) % 10;
         else if (strcmp(key, "last_game") == 0)
             s->last_game = atoi(value);
-        else if (strcmp(key, "stick_dpad") == 0)
+        else if (strcmp(key, STICK_DPAD_KEY) == 0)
             s->stick_dpad = atoi(value) % STICK_DPAD_COUNT;
 #if defined(SwanStationPS5_STATION)
         /* the Saturn's pad is digital: the stick drives its D-pad (On) or not (Off); PS1's Always is On */
-        if (strcmp(key, "stick_dpad") == 0 && s->stick_dpad == STICK_DPAD_ALWAYS)
+        if (strcmp(key, STICK_DPAD_KEY) == 0 && s->stick_dpad == STICK_DPAD_ALWAYS)
             s->stick_dpad = STICK_DPAD_AUTO;
 #endif
         else if (strcmp(key, "menu_combo") == 0)
@@ -813,7 +824,7 @@ bool config_save(const Settings *s, const char *path)
             "smooth=%d\nshow_fps=%d\nregion=%d\n"
             "dithering=%d\ncd_speed=%d\nanalog=%d\nstate_slot=%d\nlast_game=%d\n"
             "cover_style=%d\ncover_download=%d\nui_sound=%d\nui_volume=%d\n"
-            "integer_scale=%d\ninternal_scale=%d\nupscale=%d\nupscale_filter=%d\nstick_dpad=%d\nlanguage=%d\n"
+            "integer_scale=%d\ninternal_scale=%d\nupscale=%d\nupscale_filter=%d\n" STICK_DPAD_KEY "=%d\nlanguage=%d\n"
             "vibration=%d\nsort_mode=%d\nshelf_category=%d\nbackground=%d\nmenu_combo=%d\nmenu_hold=%d\n",
             s->smooth, s->show_fps, s->region, s->dithering,
             s->cd_speed, s->analog, s->state_slot, s->last_game, s->cover_style,

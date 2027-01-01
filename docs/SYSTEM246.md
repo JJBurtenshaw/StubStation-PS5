@@ -184,6 +184,10 @@ From PCSX2X6's own tables for each game (`ACJV.cpp`), applied once a frame (`App
 | Wheel | The left stick; R2 and L2 are pedals, by how far they are pressed; R1 and L1 change gear, Triangle the view |
 | Twin sticks | The sticks, L2 and R2, L1 and R1 |
 
+The D-pad is the lever in the other games. The left stick is too only with Settings > Controls > Left stick as D-pad, off by
+default from 0.3.28 (`left_stick_dpad`: every older settings file says `stick_dpad=0`, on, whether or not it was chosen, so
+that line isn't read). Before, the core added the stick by itself and Off did nothing.
+
 In the test menu the D-pad moves; Circle (light guns) or Square (the rest) is the Enter switch.
 
 No game of the first three kinds was at hand. On a PC the I/O board was asked, as a game asks it, for its switches, analog
