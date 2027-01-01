@@ -358,9 +358,15 @@ Tuned stopped at "RACK ERROR!!" on a PS5 with a System 256 BIOS. PCSX2X6's compa
 0.3.20 the core starts NM00010 and NM00015 with a System 246 BIOS from the same folder, and says so when there is none; the
 other games go on as before.
 
-Tuned then ran, with its gas and brake swapped: PCSX2X6 gives every driving game the accelerator first. From 0.3.21 these two
-get the brake first (they share an I/O board; only Tuned was seen). A swap of L2 and R2 kept from the Buttons page is undone
-once.
+Tuned then ran, with its gas and brake swapped: PCSX2X6 gives every driving game the accelerator first. From 0.3.21 Tuned
+gets the brake first. A swap of L2 and R2 kept from the Buttons page is undone once.
+
+Battle Gear 3 itself has the accelerator first, and 0.3.21 to 0.3.26 had it the wrong way round too. Worse, on its first start
+it asks for each pedal to be pressed and let go, with Start each time, and keeps what it reads: with nothing read both pedals
+did nothing from then on (2.08J, a PS5 and a PC). From 0.3.27 `ACSRAM::SetUpBattleGear3` gives a new game settings with the
+pedals' whole range, so it doesn't ask, and puts the range right in settings already kept. They are 16-bit words in
+`sram.bin`: 0x94 and 0x96 the gas let go and pressed, 0x98 and 0x9A the brake, and at 0xAA a CRC (0x1021, from 0) of 0x54 to
+0xA9.
 
 ## Ace Driver 3
 

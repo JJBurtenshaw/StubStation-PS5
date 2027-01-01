@@ -1422,7 +1422,7 @@ index 1b0ef2c..8c61693 100644
  
      std::vector<u8> m_hunkBuffer;
 diff --git a/pcsx2/DEV9/ACJV.cpp b/pcsx2/DEV9/ACJV.cpp
-index bf68f37..1503bb9 100644
+index bf68f37..c68ee9d 100644
 --- a/pcsx2/DEV9/ACJV.cpp
 +++ b/pcsx2/DEV9/ACJV.cpp
 @@ -371,7 +371,9 @@ static u16 m_jvsButtonState[JVS_PLAYER_COUNT] = {};
@@ -1470,7 +1470,7 @@ index bf68f37..1503bb9 100644
  	const float cx = (mdx < 0.0f) ? 0.0f : (mdx > 1.0f ? 1.0f : mdx);
  	const float cy = (mdy < 0.0f) ? 0.0f : (mdy > 1.0f ? 1.0f : mdy);
  	m_jvsScreenPosX[0] = std::min<u16>(static_cast<u16>(cx * 0xFFFF), 0xFFFE);
-@@ -901,9 +913,19 @@ static void UpdateWheelChannels()
+@@ -901,9 +913,21 @@ static void UpdateWheelChannels()
  		m_jvsWheelChannels[0] = static_cast<u16>(0x8000 + static_cast<int>(steer * 0x7E00));  // Wangan: center 0x8000, +-0x7E00
  	else
  		m_jvsWheelChannels[0] = static_cast<u16>((steer * 0.5f + 0.5f) * 0xFFFF);             // standard JVS: unsigned 16-bit, center 0x8000
@@ -1486,13 +1486,15 @@ index bf68f37..1503bb9 100644
  	const float pedalMax = isWangan ? 32767.0f : static_cast<float>(0xFFFF); // Wangan pedals use the 0..0x7FFF half (else they wrap)
 -	m_jvsWheelChannels[1] = static_cast<u16>(std::clamp(m_wheelGas,   0.0f, 1.0f) * pedalMax); // accelerator
 -	m_jvsWheelChannels[2] = static_cast<u16>(std::clamp(m_wheelBrake, 0.0f, 1.0f) * pedalMax); // brake
-+	// SystemStation: Battle Gear 3's brake is the first pedal and its accelerator the second (Tuned, seen on a PS5)
-+	m_jvsWheelChannels[isBG3 ? 2 : 1] = static_cast<u16>(std::clamp(m_wheelGas,   0.0f, 1.0f) * pedalMax); // accelerator
-+	m_jvsWheelChannels[isBG3 ? 1 : 2] = static_cast<u16>(std::clamp(m_wheelBrake, 0.0f, 1.0f) * pedalMax); // brake
++	// SystemStation: Battle Gear 3 Tuned's brake is the first pedal and its accelerator the second (seen on a PS5), the
++	// other way round from Battle Gear 3 (its own pedal adjustment says so)
++	const bool brake_first = (s_gameid == "NM00015");
++	m_jvsWheelChannels[brake_first ? 2 : 1] = static_cast<u16>(std::clamp(m_wheelGas,   0.0f, 1.0f) * pedalMax); // accelerator
++	m_jvsWheelChannels[brake_first ? 1 : 2] = static_cast<u16>(std::clamp(m_wheelBrake, 0.0f, 1.0f) * pedalMax); // brake
  }
  
  void do_jvs_packet(const u8* input, u8* output) {
-@@ -995,6 +1017,16 @@ void do_jvs_packet(const u8* input, u8* output) {
+@@ -995,6 +1019,16 @@ void do_jvs_packet(const u8* input, u8* output) {
  				(*output++) = isBG3 ? 0x0A : 0x10;               //Bits
  				(*output++) = 0x00;
  				(*dstSize) += 4;
@@ -1586,6 +1588,80 @@ index 84896a7..8abc4ce 100644
  		FileSystem::FSeek64(fp, static_cast<s64>(row) * PAGE, SEEK_SET);
  		for (u32 i = 0; i < count; i++)
  			std::fwrite(data ? data : erased, 1, PAGE, fp);
+diff --git a/pcsx2/DEV9/ACSRAM.cpp b/pcsx2/DEV9/ACSRAM.cpp
+index 4964534..d1ed68e 100644
+--- a/pcsx2/DEV9/ACSRAM.cpp
++++ b/pcsx2/DEV9/ACSRAM.cpp
+@@ -8,6 +8,9 @@
+ #include "ps2/BiosTools.h"
+ #include "ACMACROS.h"
+ 
++#include <algorithm>
++#include <cstring>
++
+ u8 ACSRAM::buffer[ACSRAM_MAX_SIZE];
+ u8 compbuf[ACSRAM_MAX_SIZE] = {0};
+ std::string ACSRAM::filepath = "";
+@@ -107,3 +110,49 @@ void ACSRAM::Write16(u32 addr, u16 val) {
+         ACSRAM::buffer[T] = val;
+     } else OOB_REPORT(T);
+ }
++
++// SystemStation: Battle Gear 3 measures its pedals with the cabinet's owner on its first start ("step on the gas pedal and
++// press start"), and a Start pressed without the pedal leaves both of them dead from then on. The app's pedals always go
++// from 0 to 0xFFFF, so its settings say that: 16-bit words at 0x94 (gas released, pressed) and 0x98 (brake), and at 0xAA a
++// CRC (0x1021, from 0) of 0x54 to 0xA9. Before its first start it gets the settings it writes itself, with the pedals done.
++void ACSRAM::SetUpBattleGear3()
++{
++	static constexpr u8 first[] = {
++	0x54, 0x41, 0x49, 0x54, 0x4f, 0x00, 0x00, 0x00, 0x31, 0x33, 0x30, 0x32, 0x38, 0x30, 0x00, 0x00,
++	0x01, 0x02, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0xcc, 0xa4, 0xc5, 0xd0, 0xcf, 0xbf, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xcc, 0xa4, 0xc5, 0xd0, 0xcf, 0xbf, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0xcc, 0xa4, 0xc5, 0xd0, 0xcf, 0xbf, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x26, 0x99, 0x02, 0x01, 0x02, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x20, 0x02, 0x7f,
++	0x6a, 0x40, 0x01, 0x00, 0xc0, 0xa8, 0x00, 0x0b, 0xff, 0xff, 0xff, 0x00, 0xc0, 0xa8, 0x00, 0x01,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xc0, 0xa8, 0x00, 0x01, 0xc0, 0xa8, 0x00, 0x01,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x9a, 0x5a, 0x5a, 0x5a, 0x10, 0x00, 0xf0, 0x03,
++	0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00,
++	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xb1, 0x52,
++	};
++	const auto crc = [] {
++		u16 value = 0;
++		for (int i = 0x54; i < 0xAA; i++)
++		{
++			value ^= static_cast<u16>(buffer[i] << 8);
++			for (int bit = 0; bit < 8; bit++)
++				value = static_cast<u16>((value << 1) ^ ((value & 0x8000) ? 0x1021 : 0));
++		}
++		return value;
++	};
++	if (std::all_of(buffer, buffer + ACSRAM_MAX_SIZE, [](u8 byte) { return byte == 0; }))
++	{
++		std::memcpy(buffer, first, sizeof(first));
++		Console.WriteLn("ACSRAM: Battle Gear 3's first settings made, with its pedals set up");
++		return;
++	}
++	static constexpr u8 pedals[] = {0x00, 0x00, 0xFF, 0xFF, 0x00, 0x00, 0xFF, 0xFF};
++	if (std::memcmp(buffer, first, 6) != 0 || (buffer[0xAA] | (buffer[0xAB] << 8)) != crc() ||
++		std::memcmp(buffer + 0x94, pedals, sizeof(pedals)) == 0)
++		return; // not settings as known here, or right already
++	std::memcpy(buffer + 0x94, pedals, sizeof(pedals));
++	const u16 value = crc();
++	buffer[0xAA] = static_cast<u8>(value);
++	buffer[0xAB] = static_cast<u8>(value >> 8);
++	Console.WriteLn("ACSRAM: Battle Gear 3's pedals set up again");
++}
+diff --git a/pcsx2/DEV9/ACSRAM.h b/pcsx2/DEV9/ACSRAM.h
+index dd2712b..2327f3c 100644
+--- a/pcsx2/DEV9/ACSRAM.h
++++ b/pcsx2/DEV9/ACSRAM.h
+@@ -29,4 +29,5 @@ namespace ACSRAM
+     int ReadFile();
+     int WriteFile();
+     void Clear(u8 fillerbyte = 0x0);
++    void SetUpBattleGear3(); // SystemStation: its pedals' range
+ }
 diff --git a/pcsx2/DEV9/ACUART.cpp b/pcsx2/DEV9/ACUART.cpp
 index d1713c6..5593ba8 100644
 --- a/pcsx2/DEV9/ACUART.cpp
@@ -3276,6 +3352,19 @@ index b24870c..90e93a1 100644
  
  // --------------------------------------------------------------------------------------
  //  SaveStateBase class
+diff --git a/pcsx2/VMManager.cpp b/pcsx2/VMManager.cpp
+index c1e92e1..947fe4a 100644
+--- a/pcsx2/VMManager.cpp
++++ b/pcsx2/VMManager.cpp
+@@ -1703,6 +1703,8 @@ VMBootResult VMManager::Initialize(const VMBootParameters& boot_params, Error* e
+ 	}
+ 
+ 	ACSRAM::ReadFile();
++	if (s_arcade_gameid == "NM00010")
++		ACSRAM::SetUpBattleGear3();
+ 
+ 	Error cdvd_error;
+ 	Console.WriteLn("Opening CDVD...");
 diff --git a/pcsx2/x86/iR3000A.cpp b/pcsx2/x86/iR3000A.cpp
 index 9be5fe0..acfcd31 100644
 --- a/pcsx2/x86/iR3000A.cpp

@@ -376,11 +376,11 @@ static void game_map_load(const Game *g)
 #if defined(STATION_SYSTEM246)
 static void game_map_keep(void);
 
-/* Battle Gear 3 and Tuned had their pedals the wrong way round until 0.3.21: L2 and R2 swapped on the Buttons page to put
- * them right are swapped back, once for each game (a line "<id>_pedals=1" says it is done) */
+/* Battle Gear 3 Tuned had its pedals the wrong way round until 0.3.21: L2 and R2 swapped on the Buttons page to put them
+ * right are swapped back, once (a line "<id>_pedals=1" says it is done) */
 static void game_map_pedals(void)
 {
-    if (strncmp(game_map_id, "NM00010", 7) != 0 && strncmp(game_map_id, "NM00015", 7) != 0)
+    if (strncmp(game_map_id, "NM00015", 7) != 0)
         return;
     char path[SwanStationPS5_PATH_MAX], key[sizeof(game_map_id) + 8], line[16];
     game_map_file(path, sizeof(path));
