@@ -4829,10 +4829,10 @@ index 91ba870967..b12a909015 100644
    void ProcessFrameDumping(u64 ticks) const;
  
 diff --git a/Source/Core/VideoCommon/ShaderCache.cpp b/Source/Core/VideoCommon/ShaderCache.cpp
-index 2627656d0d..ec0cb66b1c 100644
+index 2627656d0d..3a416ab01a 100644
 --- a/Source/Core/VideoCommon/ShaderCache.cpp
 +++ b/Source/Core/VideoCommon/ShaderCache.cpp
-@@ -153,6 +153,22 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
+@@ -153,6 +153,27 @@ std::optional<const AbstractPipeline*> ShaderCache::GetPipelineForUidAsync(const
    return {};
  }
  
@@ -4843,6 +4843,11 @@ index 2627656d0d..ec0cb66b1c 100644
 +      it != m_gx_uber_pipeline_cache.end() && !it->second.second && it->second.first)
 +  {
 +    return it->second.first.get();
++  }
++  else if (it == m_gx_uber_pipeline_cache.end())
++  {
++    // For the next pipelines in this state
++    QueueUberPipelineCompile(uber_uid, COMPILE_PRIORITY_UBERSHADER_PIPELINE);
 +  }
 +
 +  const auto start = Clock::now();

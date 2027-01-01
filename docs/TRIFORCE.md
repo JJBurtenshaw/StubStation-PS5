@@ -155,7 +155,7 @@ were found by reading the code, and both are gone in beta 2:
   game going on until its data is there (`AMMediaboard::IsReading`), and the CHD is read 512 KB at a time.
 - A state of the graphics chip not seen before is drawn with an ubershader while its own shader is compiled, but when that
   ubershader wasn't compiled for the state either, the picture waited for it, the slowest kind there is. It now waits for
-  the small shader instead (`GetPipelineForUidMeanwhile`), and the log says so from 8 ms up.
+  the small shader instead, the ubershader compiled behind it for the next ones (`GetPipelineForUidMeanwhile`), and the log says so from 8 ms up.
 
 ## The wheel's motor and the rumble
 
@@ -217,7 +217,7 @@ The server's set, picked in the game's version menu, runs the server alone with 
 title picture (the title comes after about four minutes of the demo in 2.5). The menu's first choice stays the client's.
 
 Its text comes from sheets of letters (288x288) that the game rewrites in place, one letter at a time. Dolphin's usual 128
-samples of a texture miss such a change and keep the old letter: 1.3 showed "I0SERT NORE COI0(S)" on a console. All of a
+samples of a texture miss such a change and keep the old letter: 1.3 showed "I0SERT NORE COI0(S)" on a console, and "CREDIT(S) N" for 5 on a PC. All of a
 texture is looked at in this game since 0.5.0 beta 2. On a PC, 2.5 had eight such sheets in its first minute.
 
 On a console (0.1.21, The Wizard Master) the player's cabinet took 1.4 ms a field and the server 3.5 to 26, and the app
