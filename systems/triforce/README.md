@@ -30,23 +30,28 @@ licensed under the [GPL-3.0](LICENSE).
 | **Racing** | F-Zero AX, F-Zero AX Monster Ride, Mario Kart Arcade GP, Mario Kart Arcade GP 2 |
 | **Football** | Virtua Striker 2002, Virtua Striker 4, Virtua Striker 4 Ver.2006 |
 | **Baseball** | Gekitou Pro Yakyuu |
-| **Card game** | The Key of Avalon 2.5, with its server's set |
+| **Card game** | The Key of Avalon: The Wizard Master and 2.5, each with its server's set |
 
-All eight play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
+All nine play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
 the USA's is the one shown when there is one. [`docs/TRIFORCE.md`](docs/TRIFORCE.md) says which versions have been
 tried.
 
-The Key of Avalon needs two sets, the player's cabinet (such as `avalnc25`) and its server (`avalns25`), each with its CHD.
+The Key of Avalon needs two sets, the player's cabinet (such as `avalnc25`) and its server (`avalns25`), each with its
+CHD. 1.2 and 1.3 have both sets in MAME too, but aren't confirmed to play yet.
 Start the cabinet's set, the first in the game's version menu: the server runs by itself behind it. The server's own set
 runs the server alone, with its demo on the screen. The game is in Japanese, and its one-player mode has three opponents
 played by the game.
 
 ## Highlights
 
+- **Split screen**: two players race each other in Mario Kart Arcade GP 2 (USA), on two linked cabinets side by side (see
+  [Split screen](#split-screen)).
 - **Dolphin on the PS5**: its x86-64 recompiler, its Vulkan renderer, the media board and the JVS I/O board, with each
   game's own settings and records kept.
 - **Sharp on a 4K TV**: Settings > Graphics > Internal resolution draws the games' 3D at 2, 3 or 4 times their 640x480.
   Auto, the default, picks 4x on a 4K screen, 3x on 1440p and 2x on 1080p, and each game can keep its own.
+- **A full loading screen**: the game's name, a progress bar, the percentage and the seconds, up to the game's first
+  picture. The bar goes by how long the game took to start last time.
 - **Shorter waits**: F-Zero AX's motor check and Mario Kart Arcade GP's search for other cabinets run faster than on the
   cabinet, and the Mario Karts start without the cabinet's camera.
 - **First starts done for you**: the app calibrates the sticks of both Virtua Striker 4s, and adjusts the wheel and
@@ -61,7 +66,7 @@ played by the game.
   (Settings > Controls > Vibration).
 - **Enable Test Menu** (game menu, off for every game at first): D-pad up presses the board's Test button and D-pad down
   its Service button, for the operator menus. It needs the board's firmware, `segaboot.gcm`.
-- **Save states** from the game menu, loaded as the game runs.
+- **Save states** from the game menu, loaded as the game runs (not in split screen).
 - **Screenshots**: the game menu's Screenshot keeps the game's picture as its title screen on the shelf, as its picture
   in Details, or as a file.
 
@@ -126,7 +131,8 @@ No BIOS is needed. `segaboot.gcm` in `/data/TriforceStation/bios/` adds the test
 /data/TriforceStation/
 ├── games/                    your games: disc images, and MAME zips with their disc folders
 ├── bios/                     segaboot.gcm, if you have it
-├── saves/                    each game's settings and records (in dolphin/Triforce)
+├── saves/                    each game's settings and records (in dolphin/Triforce; split screen's two cabinets and
+│                             The Key of Avalon's server have folders of their own)
 ├── states/                   save states
 ├── screenshots/              pictures saved from the game menu
 ├── covers/, art/             title screens and Details pictures of your own
@@ -151,9 +157,17 @@ year.
 | D-pad up / down, with **Enable Test Menu** on | The board's Test / Service button |
 | L3 + R3, held | The game menu (Settings > Controls changes it) |
 
-The football and baseball games take two players, each with a controller. **Mario Kart Arcade GP 2** (USA) does too:
-two linked cabinets side by side when two controllers are on as it starts (Settings > Controls > **Split screen**), with a
-coin and Start from each player.
+The football and baseball games take two players, each with a controller.
+
+### Split screen
+
+**Mario Kart Arcade GP 2** (the USA disc image) runs as two linked cabinets side by side, one for each player. Turn two
+controllers on before starting it, wait for both halves to finish their link check, then each player puts in a coin and
+presses Start.
+
+Settings > Controls > **Split screen** is on Auto at first: two players when two controllers are on as the game starts.
+Each cabinet keeps its own records, apart from the one-player game's. Save states are off meanwhile, and Auto resolution
+is a step lower. On a course you haven't raced before, something may appear a few frames late the first time it is drawn.
 
 ### Racing wheel
 
@@ -171,12 +185,14 @@ it hasn't been felt on a wheel yet.
 ## Logs
 
 The log is `/data/TriforceStation/logs/TriforceStation.log`, from the last start of the app, and
-`TriforceStation.old.log` from the one before. Leaving a game starts the app again, so a game's log is often the old one.
-To fetch them over etaHEN's FTP server (replace the address with your PS5's):
+`TriforceStation.old.log` from the one before. Leaving a game starts the app again, so a game's log is often the old one;
+after one more start, the last game's log is kept as `TriforceStation.game.log`. To fetch them over etaHEN's FTP server
+(replace the address with your PS5's; curl says so for a file that isn't there yet):
 
 ```bash
 curl -sS --fail -o TriforceStation.log "ftp://192.168.1.10:2121/data/TriforceStation/logs/TriforceStation.log"
 curl -sS --fail -o TriforceStation.old.log "ftp://192.168.1.10:2121/data/TriforceStation/logs/TriforceStation.old.log"
+curl -sS --fail -o TriforceStation.game.log "ftp://192.168.1.10:2121/data/TriforceStation/logs/TriforceStation.game.log"
 ```
 
 ## Building
@@ -193,10 +209,11 @@ SYSTEM=triforce bash tools/station/build-one.sh   # dist/PPSA98664/ and dist/Tri
 - `tools/build-dolphin.sh` fetches Dolphin 2612 (into `DOLPHIN_SOURCE`, `~/dolphin` by default), applies
   `cores/dolphin/dolphin-ps5.patch` (every change made to Dolphin for the PS5), and builds it with the core
   (`cores/dolphin/dolphin_libretro.cpp`) with the PS5's clang.
-- `RC=N` builds a release candidate, `X.Y.Z-rcN`.
+- `RC=N` builds a release candidate, `X.Y.Z-rcN`, and `BETA=N` a beta, `X.Y.Z-betaN`.
 
 ## Not done yet
 
+- Split screen in Mario Kart Arcade GP and F-Zero AX, and for more than two players.
 - The Key of Avalon 2.0, whose server isn't in MAME, and The Key of Avalon with more than one player.
 - Player cards in Virtua Striker 4 Ver.2006, which refuses the blank card Dolphin gives it.
 
