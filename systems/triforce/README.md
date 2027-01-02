@@ -30,17 +30,16 @@ licensed under the [GPL-3.0](LICENSE).
 | **Racing** | F-Zero AX, F-Zero AX Monster Ride, Mario Kart Arcade GP, Mario Kart Arcade GP 2 |
 | **Football** | Virtua Striker 2002, Virtua Striker 4, Virtua Striker 4 Ver.2006 |
 | **Baseball** | Gekitou Pro Yakyuu |
-| **Card game** | The Key of Avalon: The Wizard Master and 2.5, each with its server's set |
+| **Card game** | The Key of Avalon: The Wizard Master, 1.2, 1.3 and 2.5 (in Japanese only) |
 
-All nine play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
+All of these play on a PS5. Each game's other copies (its revisions and regions) are in its version menu on the shelf, and
 the USA's is the one shown when there is one. [`docs/TRIFORCE.md`](docs/TRIFORCE.md) says which versions have been
 tried.
 
-The Key of Avalon needs two sets, the player's cabinet (such as `avalnc25`) and its server (`avalns25`), each with its
-CHD. 1.2 and 1.3 have both sets in MAME too, but aren't confirmed to play yet.
-Start the cabinet's set, the first in the game's version menu: the server runs by itself behind it. The server's own set
-runs the server alone, with its demo on the screen. The game is in Japanese, and its one-player mode has three opponents
-played by the game.
+All of The Key of Avalon's games now play, but only in Japanese. The one exception is 2.0, whose server isn't in MAME.
+Each needs two sets, the player's cabinet (such as `avalnc25`) and its server (`avalns25`), each with its CHD. Start the
+cabinet's set, the first in the game's version menu: the server runs by itself behind it. The server's own set runs the
+server alone, with its demo on the screen. The one-player mode has three opponents played by the game.
 
 ## Highlights
 

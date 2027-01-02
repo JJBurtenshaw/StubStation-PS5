@@ -56,7 +56,7 @@ network: it waits for it as it starts ("Searching cycraft") and for the seat bel
 player's cabinet finds its server, takes a coin and a blank IC card, deals a deck in place of the cards nobody put in, and
 plays, with the pointer: the character, the name, the lessons, a card, a move on the board; and, as two programs, the start
 of a match against three of the game's own players. No match was played to its end. The other versions with both sets in
-MAME (1.0, 1.2, 1.3) start the same way and haven't been tried; 2.0 has no server in MAME, and stays off the shelf.
+MAME (1.0, 1.2, 1.3) start the same way, and play on a console; 2.0 has no server in MAME, and stays off the shelf.
 
 From an NFS server (nfs-ganesha, NFS v3), through the app's own NFS client (0.1.2): F-Zero AX's disc image and the
 made-up MAME-style set, in a folder with a space in its name.

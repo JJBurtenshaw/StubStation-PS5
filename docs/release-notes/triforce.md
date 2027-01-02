@@ -2,8 +2,8 @@
 
 - Two players in split screen in Mario Kart Arcade GP 2 (USA), as on two linked cabinets (Settings > Controls > Split
   screen; Auto when two controllers are on as the game starts)
-- The Key of Avalon plays: The Wizard Master and 2.5 against the game's own players. Start the player's cabinet, and its
-  server's set runs hidden behind it. The left stick moves the pointer and Cross touches
+- The Key of Avalon plays, in Japanese only: The Wizard Master, 1.2, 1.3 and 2.5, against the game's own players. Start
+  the player's cabinet, and its server's set runs hidden behind it. The left stick moves the pointer and Cross touches
 - The Key of Avalon's server can also be run alone, from the game's version menu
 - Force feedback on a Logitech G29 in F-Zero AX and both Mario Karts. The wheel's red dial changes its strength, and
   Settings > Controls has Wheel force feedback and Reverse wheel force
